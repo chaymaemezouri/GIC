@@ -166,7 +166,7 @@ export function OfficeCashFormFields({
         <option value="">{t('fields.noneManualEntry')}</option>
         {reconnus.map((r) => (
           <option key={r.id} value={r.id}>
-            {r.reference ? `${r.reference} — ` : ''}{r.firstName} {r.lastName}
+            {r.firstName} {r.lastName}
           </option>
         ))}
       </Select>

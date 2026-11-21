@@ -93,7 +93,47 @@ function parseDateRange(dateFrom?: string, dateTo?: string) {
 
 function normalizeOwnershipType(v: unknown) {
   const s = String(v || 'personnel').trim().toLowerCase();
-  return s === 'loue' || s === 'loué' || s === 'rented' ? 'loue' : 'personnel';
+  if (s === 'loue' || s === 'loué' || s === 'rented') return 'loue';
+  if (s === 'achete' || s === 'acheté' || s === 'acheteur' || s === 'purchased') return 'achete';
+  return 'personnel';
+}
+
+let enginPurchaseColumn: Promise<void> | null = null;
+
+export function ensureEnginPurchaseColumn() {
+  if (!enginPurchaseColumn) {
+    enginPurchaseColumn = prisma.$executeRawUnsafe('ALTER TABLE Engin ADD COLUMN purchaseId TEXT')
+      .then(() => undefined)
+      .catch((err: unknown) => {
+        const msg = String((err as { message?: string })?.message || err);
+        if (!/duplicate column/i.test(msg)) throw err;
+      });
+  }
+  return enginPurchaseColumn;
+}
+
+export async function saveEnginPurchaseLink(enginId: string, ownershipType: string, purchaseId: unknown) {
+  await ensureEnginPurchaseColumn();
+  const id = ownershipType === 'achete' ? String(purchaseId || '').trim() : '';
+  if (id) {
+    const purchase = await prisma.purchase.findUnique({ where: { id }, select: { id: true } });
+    if (!purchase) return;
+  }
+  await prisma.$executeRawUnsafe('UPDATE Engin SET purchaseId = ? WHERE id = ?', id || null, enginId);
+}
+
+async function readEnginPurchase(enginId: string) {
+  await ensureEnginPurchaseColumn();
+  const rows = await prisma.$queryRawUnsafe<Array<{ purchaseId: string | null }>>(
+    'SELECT purchaseId FROM Engin WHERE id = ?',
+    enginId,
+  );
+  const purchaseId = rows[0]?.purchaseId || null;
+  if (!purchaseId) return null;
+  return prisma.purchase.findUnique({
+    where: { id: purchaseId },
+    select: { id: true, reference: true, designation: true, totalPrice: true, date: true, purchaseType: true },
+  });
 }
 
 function buildEnginWhere(q: string, status: string, genre: string, alert: string, ownershipType = '', kind = '') {
@@ -304,7 +344,7 @@ router.get('/export/csv', async (req, res) => {
   const header =
     'Matricule;Marque;Genre;Propriété;Loueur;Location mensuelle MAD;Prix achat MAD;Statut;GPS;Carburant %;Compteur;Unité;Assurance;Vignette;Visite;Autorisation;Missions;Maintenances';
   const fmt = (d?: Date | null) => (d ? d.toISOString().slice(0, 10) : '');
-  const ownershipLabel = (t?: string | null) => (t === 'loue' ? 'Loué' : 'Personnel');
+  const ownershipLabel = (t?: string | null) => (t === 'loue' ? 'Loué' : t === 'achete' ? 'Acheté' : 'Personnel');
   const rows = engins.map((e) =>
     [
       e.matricule || '',
@@ -347,7 +387,7 @@ router.get('/export/xlsx', async (req, res) => {
     take: 5000,
   });
 
-  const ownershipLabel = (t?: string | null) => (t === 'loue' ? 'Loué' : 'Personnel');
+  const ownershipLabel = (t?: string | null) => (t === 'loue' ? 'Loué' : t === 'achete' ? 'Acheté' : 'Personnel');
   const fmt = (d?: Date | null) => (d ? d.toISOString().slice(0, 10) : '');
 
   sendExcel(
@@ -1217,8 +1257,9 @@ router.post('/', async (req, res) => {
   data.code = await nextReference(data.kind === 'materiel' ? 'MAT' : 'ENG');
   if (!data.designation) data.designation = [data.genre, data.brand].filter(Boolean).join(' ') || null;
   const engin = await prisma.engin.create({ data: data as Prisma.EnginUncheckedCreateInput });
+  await saveEnginPurchaseLink(engin.id, String(data.ownershipType || ''), req.body.purchaseId);
   await audit(req, 'création', 'Engin', engin.id, fleetLabel(engin));
-  res.status(201).json(engin);
+  res.status(201).json({ ...engin, purchase: await readEnginPurchase(engin.id) });
 });
 
 router.get('/:id/maintenances', async (req, res) => {
@@ -1406,6 +1447,7 @@ router.get('/:id', async (req, res) => {
   res.json({
     ...engin,
     label: fleetLabel(engin),
+    purchase: await readEnginPurchase(engin.id),
     currentAssignment: current
       ? { id: current.id, chantierId: current.chantierId, chantierName: current.chantier?.name || null, tranche: current.tranche, startDate: current.startDate, endDate: current.endDate }
       : null,
@@ -1450,6 +1492,9 @@ router.put('/:id', async (req, res) => {
     data.code = await nextReference(data.kind === 'materiel' ? 'MAT' : 'ENG');
   }
   const engin = await prisma.engin.update({ where: { id }, data: data as Prisma.EnginUncheckedUpdateInput });
+  if (data.ownershipType !== undefined || req.body.purchaseId !== undefined) {
+    await saveEnginPurchaseLink(id, String(data.ownershipType || existing.ownershipType), req.body.purchaseId);
+  }
   await audit(req, 'modification', 'Engin', id, fleetLabel(engin));
   if (data.status === undefined) await refreshEnginStatus(id);
   res.json(engin);
@@ -1557,7 +1602,7 @@ router.get('/materiel/positions', async (req, res) => {
       onSite,
     });
     let sites = chantierId ? stock.snap.sites.filter((site) => site.chantierId === chantierId) : stock.snap.sites;
-    if (tranche) sites = sites.filter((site) => (site.tranche || '') === tranche);
+    if (tranche) sites = sites.filter((site) => !site.tranche || site.tranche === tranche);
     for (const site of sites) {
       rows.push({
         enginId: engin.id,
@@ -1574,7 +1619,11 @@ router.get('/materiel/positions', async (req, res) => {
     }
     const related = stock.movements.filter((move) => {
       if (chantierId && move.chantierId !== chantierId && move.fromChantierId !== chantierId) return false;
-      if (tranche && (move.tranche || '') !== tranche && (move.fromTranche || '') !== tranche) return false;
+      if (tranche) {
+        const here = (move.tranche || '') === tranche || (move.fromTranche || '') === tranche;
+        const whole = !(move.tranche || '') && !(move.fromTranche || '');
+        if (!here && !whole) return false;
+      }
       return true;
     });
     movements.push(...related.map((move) => ({ ...move, engin: { id: engin.id, code: engin.code, designation: engin.designation } })));

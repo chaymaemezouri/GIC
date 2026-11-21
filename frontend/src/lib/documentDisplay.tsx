@@ -3,7 +3,8 @@ import { useI18n, tStatic } from '../i18n/I18nContext';
 import type { TranslateFn } from '../i18n/types';
 export { fileUrl } from './photoUrl';
 import { fileUrl } from './photoUrl';
-import { escHtml, printWithCompany } from './companyPrint';
+import { escHtml } from './companyPrint';
+import { requestPrintChoice } from '../components/PrintChoiceModal';
 import { requestPdfPreview } from '../components/PdfPreview';
 
 export type DocEntity = {
@@ -153,7 +154,11 @@ export async function printDocumentFiche(doc: DocEntity, t: TranslateFn = tStati
     <p><span class="k">${escHtml(t('docs.printLinked'))}</span> ${escHtml(link?.label || doc.entityType || '—')}</p>
     <p><span class="k">${escHtml(t('docs.printAdded'))}</span> ${escHtml(formatDate(doc.createdAt))}</p>
   </div>`;
-  return printWithCompany({ title: t('docs.printTitle'), subtitle: doc.name, bodyHtml });
+  requestPrintChoice({
+    title: t('docs.printTitle'),
+    subtitle: doc.name,
+    sections: [{ id: 'infos', label: t('tabs.informations'), html: bodyHtml }],
+  });
 }
 
 /** View / download / print links for an attachment */

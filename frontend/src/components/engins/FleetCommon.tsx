@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, fetchChantierList, fetchEnginList, fetchWorkforceList, formatMad } from '../../lib/api';
 import {
   COST_CATEGORIES,
+  enginChoiceLabel,
   fleetStatusClass,
   fleetStatusLabel,
   type ChantierRef,
@@ -100,7 +101,7 @@ export function EnginSelect({
       <option value="">—</option>
       {list.map((e) => (
         <option key={e.id} value={e.id}>
-          {[e.code, e.designation || [e.genre, e.brand].filter(Boolean).join(' '), e.matricule].filter(Boolean).join(' — ')}
+          {enginChoiceLabel(e)}
           {e.status !== 'disponible' ? ` (${fleetStatusLabel(e.status, t)})` : ''}
         </option>
       ))}

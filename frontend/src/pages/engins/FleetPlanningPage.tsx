@@ -113,7 +113,6 @@ export default function FleetPlanningPage() {
         mac
         title={t('fleet.nav.planning')}
         subtitle={t('fleet.pages.planningSubtitle')}
-        backTo={false}
         actions={
           <>
             <Btn variant="secondary" icon={Printer} onClick={printPlanning} disabled={!data}>{t('common.print')}</Btn>
@@ -186,7 +185,7 @@ export default function FleetPlanningPage() {
                     <Link to={`/engins/${r.id}`} className="mac-table-ref text-[12px] block truncate" title={r.label}>{r.label}</Link>
                     <span className="flex items-center gap-1.5 mt-0.5">
                       <FleetStatusPill status={r.status} />
-                      <span className="text-[10px] text-gic-muted">{t(`fleet.kind.${r.kind === 'materiel' ? 'materiel' : 'engin'}`)} · {t(`fleet.ownership.${r.ownershipType === 'loue' ? 'loue' : 'personnel'}`)}</span>
+                      <span className="text-[10px] text-gic-muted">{t(`fleet.kind.${r.kind === 'materiel' ? 'materiel' : 'engin'}`)} · {ownershipLabel(r.ownershipType, t)}</span>
                     </span>
                   </div>
                   <div

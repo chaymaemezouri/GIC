@@ -1,10 +1,11 @@
-import { extractLegacyPrintBody, printWithCompany } from '../lib/companyPrint';
+import { printFieldGrid, printTable } from '../lib/printBlocks';
+import { requestPrintChoice } from '../components/PrintChoiceModal';
 import { printStandardTable } from '../lib/standardPrint';
 import { appAlert } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Trash2, Printer, Wrench, AlertTriangle, ExternalLink, MapPin, Fuel, ClipboardList, FileText, Info, History, Bell, UserRound, Landmark, CalendarRange, Gauge, Receipt, Calculator, Hammer, RotateCcw, Clock, Wallet, Package } from 'lucide-react';
-import { api, formatDate, formatMad, uploadForm } from '../lib/api';
+import { api, formatDate, formatDateTime, formatMad, uploadForm } from '../lib/api';
 import {
   Btn, Card, EmptyState, Input, KpiCard, MacActionBtn, MacDateInput, Modal, TableWrap, Td, Th, PageBackLink, SectionTitle,
 } from '../components/ui';
@@ -188,23 +189,58 @@ export default function EnginDetailPage() {
     }
   }
 
-  async function printFiche() {
+  function printFiche() {
     if (!engin) return;
     const a = costs?.analytics;
     const dep = costs?.depreciation;
-    await printWithCompany({
+    const docs = engin.documents || [];
+    requestPrintChoice({
       title: `${kindLabel(engin.kind, t)} — ${enginLabel(engin)}`,
-      bodyHtml: extractLegacyPrintBody(`<html><body style="font-family:sans-serif;padding:24px;font-size:12px">
-      <h1>${t('fleet.print.fiche')} — GIC</h1>
-      <h2>${enginLabel(engin)}</h2>
-      <p><b>${t('fleet.fields.kind')} :</b> ${kindLabel(engin.kind, t)} · <b>${t('fleet.fields.mode')} :</b> ${ownershipLabel(engin.ownershipType, t)} · <b>${t('fleet.fields.status')} :</b> ${fleetStatusLabel(engin.status, t)}</p>
-      <p><b>${t('fleet.fields.type')} :</b> ${engin.genre || '—'} · <b>${t('fleet.fields.brand')} :</b> ${engin.brand || '—'} · <b>${t('fleet.fields.model')} :</b> ${engin.model || '—'}</p>
-      <p><b>${t('fleet.fields.serialNumber')} :</b> ${engin.chassisNo || '—'} · <b>${t('fleet.fields.matricule')} :</b> ${engin.matricule || '—'}</p>
-      <p><b>${t('fleet.fields.location')} :</b> ${engin.location || '—'} · <b>${t('fleet.fields.counter')} :</b> ${engin.counterValue ?? '—'} ${engin.counterUnit || ''}</p>
-      ${dep ? `<p><b>${t('fleet.fields.purchasePrice')} :</b> ${formatMad(engin.purchasePrice || 0)} · <b>${t('fleet.fields.annualDepreciation')} :</b> ${formatMad(dep.annual)} · <b>${t('fleet.fields.dailyDepreciation')} :</b> ${formatMad2(dep.daily)} · <b>${t('fleet.fields.netBookValue')} :</b> ${formatMad(dep.netBookValue)}</p>` : ''}
-      ${costs?.rental ? `<p><b>${t('fleet.fields.rentalSupplier')} :</b> ${engin.rentalSupplierRef?.companyName || engin.rentalSupplier || '—'} · <b>${t('fleet.fields.rentalPrice')} :</b> ${engin.rentalPrice ? `${formatMad(engin.rentalPrice)} / ${t(`fleet.rentalUnit.${engin.rentalUnit || 'mois'}`)}` : '—'} · <b>${t('fleet.fields.dailyRate')} :</b> ${costs.rental.dailyRate != null ? formatMad2(costs.rental.dailyRate) : '—'}</p>` : ''}
-      ${a ? `<p><b>${t('fleet.sections.costs')} (${formatDate(costs!.period.from)} → ${formatDate(costs!.period.to)}) :</b> ${formatMad(a.total)} · ${t('fleet.kpi.utilization')} ${a.utilizationRate} % · ${t('fleet.kpi.downtime')} ${a.downtimeDays} j</p>` : ''}
-    </body></html>`, { grid: true }),
+      sections: [
+        {
+          id: 'infos',
+          label: t('tabs.informations'),
+          hint: t('msg.printAllFields'),
+          html: printFieldGrid([
+            [t('fleet.fields.kind'), kindLabel(engin.kind, t)],
+            [t('fleet.fields.mode'), ownershipLabel(engin.ownershipType, t)],
+            [t('fleet.fields.status'), fleetStatusLabel(engin.status, t)],
+            [t('fleet.fields.type'), engin.genre],
+            [t('fleet.fields.brand'), engin.brand],
+            [t('fleet.fields.model'), engin.model],
+            [t('fleet.fields.serialNumber'), engin.chassisNo],
+            [t('fleet.fields.matricule'), engin.matricule],
+            [t('fleet.fields.location'), engin.location],
+            [t('fleet.fields.counter'), `${engin.counterValue ?? '—'} ${engin.counterUnit || ''}`],
+          ]),
+        },
+        {
+          id: 'couts',
+          label: t('fleet.sections.costs'),
+          html: printFieldGrid([
+            [t('fleet.fields.purchasePrice'), dep ? formatMad(engin.purchasePrice || 0) : ''],
+            [t('fleet.fields.annualDepreciation'), dep ? formatMad(dep.annual) : ''],
+            [t('fleet.fields.dailyDepreciation'), dep ? formatMad2(dep.daily) : ''],
+            [t('fleet.fields.netBookValue'), dep ? formatMad(dep.netBookValue) : ''],
+            [t('fleet.fields.rentalSupplier'), costs?.rental ? (engin.rentalSupplierRef?.companyName || engin.rentalSupplier) : ''],
+            [t('fleet.fields.rentalPrice'), costs?.rental && engin.rentalPrice ? formatMad(engin.rentalPrice) : ''],
+            [t('listPrint.period'), a && costs ? `${formatDate(costs.period.from)} → ${formatDate(costs.period.to)}` : ''],
+            [t('columns.amount'), a ? formatMad(a.total) : ''],
+            [t('fleet.kpi.utilization'), a ? `${a.utilizationRate} %` : ''],
+            [t('fleet.kpi.downtime'), a ? `${a.downtimeDays} j` : ''],
+          ]),
+        },
+        {
+          id: 'documents',
+          label: t('tabs.documents'),
+          hint: t('msg.printLines', { count: docs.length }),
+          html: printTable(
+            [t('columns.name'), t('columns.category')],
+            docs.map((d: { name?: string; category?: string }) => [d.name, d.category]),
+            t('msg.noData'),
+          ),
+        },
+      ],
     });
   }
 
@@ -441,6 +477,16 @@ export default function EnginDetailPage() {
                 <div className="grid gap-4 lg:grid-cols-2">
                   <Card>
                     <SectionTitle>{t('fleet.sections.acquisition')}</SectionTitle>
+                    {engin.ownershipType === 'achete' && engin.purchase?.id && (
+                      <InfoRow
+                        label={t('fleet.fields.linkedPurchase')}
+                        value={
+                          <Link to={`/achats/${engin.purchase.id}`} className="text-[#007aff] hover:underline">
+                            {engin.purchase.reference} — {engin.purchase.designation}
+                          </Link>
+                        }
+                      />
+                    )}
                     <InfoRow label={t('fleet.fields.purchasePrice')} value={engin.purchasePrice ? formatMad(engin.purchasePrice) : null} />
                     <InfoRow label={t('fleet.fields.acquisitionDate')} value={engin.acquisitionDate ? formatDate(engin.acquisitionDate) : null} />
                     <InfoRow label={t('fleet.fields.residualValue')} value={engin.residualValue != null ? formatMad(engin.residualValue) : null} />
@@ -722,7 +768,7 @@ export default function EnginDetailPage() {
                 <tbody>
                   {gpsData.history.map((g) => (
                     <tr key={g.id}>
-                      <Td mac className="text-[11px]">{formatDate(g.recordedAt)}</Td>
+                      <Td mac className="text-[11px]">{formatDateTime(g.recordedAt)}</Td>
                       <Td mac>{g.lat}</Td>
                       <Td mac>{g.lng}</Td>
                       <Td mac>{g.source || '—'}</Td>
@@ -774,7 +820,7 @@ export default function EnginDetailPage() {
                   <p className="font-medium capitalize">{h.action} — {h.entity}</p>
                   <p className="text-gic-muted">{h.details || '—'}</p>
                   <p className="text-[10px] text-gic-muted mt-1">
-                    {formatDate(h.createdAt)} · {h.user ? `${h.user.firstName} ${h.user.lastName}` : t('common.system')}
+                    {formatDateTime(h.createdAt)} · {h.user ? `${h.user.firstName} ${h.user.lastName}` : t('common.system')}
                   </p>
                 </div>
               ))}

@@ -1,9 +1,11 @@
-import * as XLSX from 'xlsx';
 import { prisma } from './prisma.js';
+import { mapRows, type ColumnSpec } from './excelColumns.js';
 import { nextReference } from './references.js';
 import { cinOwnerLabel } from './uniqueness.js';
 import { rememberCin, takeCinDuplicate, type ImportDuplicate, type SeenPerson } from './importDuplicates.js';
 import { requiredCinPhoneError } from './requiredContact.js';
+import { roundSalaryAmount } from './salaryAmount.js';
+import { parseCnss } from './cnss.js';
 
 export type WorkforceImportRow = {
   firstName: string;
@@ -31,6 +33,7 @@ export async function importWorkforceRows(rows: WorkforceImportRow[]) {
     const { firstName, lastName, cin, phone1, category, groupe, dailySalary, declared, contractType, cnssNumber } = row;
     if (!firstName || !lastName) {
       skipped++;
+      errors.push(`Ligne ${line} : prénom ou nom manquant`);
       continue;
     }
     const contactError = requiredCinPhoneError({
@@ -40,6 +43,12 @@ export async function importWorkforceRows(rows: WorkforceImportRow[]) {
     if (contactError) {
       skipped++;
       errors.push(`${firstName} ${lastName}: ${contactError}`);
+      continue;
+    }
+    const parsedCnss = parseCnss(cnssNumber);
+    if (parsedCnss.error) {
+      skipped++;
+      errors.push(`Ligne ${line} : ${parsedCnss.error}`);
       continue;
     }
     const incomingName = `${firstName} ${lastName}`.trim();
@@ -55,7 +64,7 @@ export async function importWorkforceRows(rows: WorkforceImportRow[]) {
         dailySalary: dailySalary ?? 0,
         declared: declared ?? false,
         contractType: contractType || 'Journalier',
-        cnssNumber: cnssNumber || null,
+        cnssNumber: parsedCnss.cnss,
         isActive: true,
       },
     };
@@ -79,7 +88,7 @@ export async function importWorkforceRows(rows: WorkforceImportRow[]) {
           dailySalary: dailySalary ?? 0,
           declared: declared ?? false,
           contractType: contractType || 'Journalier',
-          cnssNumber: cnssNumber || null,
+          cnssNumber: parsedCnss.cnss,
           isActive: true,
         },
       });
@@ -129,67 +138,30 @@ export function parseCsvWorkforceRows(csv: string): WorkforceImportRow[] {
   return rows;
 }
 
+const WORKFORCE_COLUMNS: ColumnSpec[] = [
+  { key: 'firstName', aliases: ['prenom', 'firstname'], fallback: 0 },
+  { key: 'lastName', aliases: ['nom', 'lastname'], avoid: ['prenom'], fallback: 1 },
+  { key: 'cin', aliases: ['cin', 'n piece', 'piece', 'n cin'], avoid: ['type'], fallback: 2 },
+  { key: 'phone1', aliases: ['telephone 1', 'telephone', 'tel 1', 'tel1', 'gsm', 'portable', 'mobile', 'phone', 'tel'], fallback: 3 },
+  { key: 'category', aliases: ['categorie', 'category'], fallback: 4 },
+  { key: 'groupe', aliases: ['groupe', 'group'], fallback: 5 },
+  { key: 'dailySalary', aliases: ['salaire j', 'salaire', 'daily'], fallback: 6 },
+  { key: 'declared', aliases: ['declare', 'declared'], fallback: 7 },
+  { key: 'contractType', aliases: ['contrat', 'contract'], fallback: 8 },
+  { key: 'cnssNumber', aliases: ['n cnss', 'num cnss', 'cnss'], fallback: 9 },
+];
+
 export function parseExcelWorkforceRows(buffer: Buffer): WorkforceImportRow[] {
-  const wb = XLSX.read(buffer, { type: 'buffer' });
-  const sheet = wb.Sheets[wb.SheetNames[0]];
-  if (!sheet) return [];
-
-  const raw = XLSX.utils.sheet_to_json<(string | number)[]>(sheet, { header: 1, defval: '' });
-  if (!raw.length) return [];
-
-  const header = raw[0].map((c) => String(c).toLowerCase().trim());
-  const hasHeader =
-    header.some((h) => h.includes('prénom') || h.includes('prenom')) ||
-    header.some((h) => h.includes('nom'));
-
-  const dataRows = hasHeader ? raw.slice(1) : raw;
-  const col = (names: string[]) => {
-    for (const n of names) {
-      const i = header.indexOf(n);
-      if (i >= 0) return i;
-    }
-    return -1;
-  };
-
-  if (hasHeader) {
-    const iFirst = col(['prénom', 'prenom', 'firstname']);
-    const iLast = col(['nom', 'lastname']);
-    const iCin = col(['cin']);
-    const iPhone = col(['téléphone', 'telephone', 'tel', 'phone', 'tél']);
-    const iCat = col(['catégorie', 'categorie', 'category']);
-    const iGrp = col(['groupe', 'group']);
-    const iSalary = col(['salaire', 'salaire/j', 'daily']);
-    const iDeclared = col(['cnss', 'déclaré', 'declare', 'declared']);
-    const iContract = col(['contrat', 'contract']);
-    const iCnss = col(['n° cnss', 'cnss', 'num cnss']);
-    return dataRows
-      .filter((r) => r.some((c) => String(c).trim()))
-      .map((r) => ({
-        firstName: String(iFirst >= 0 ? r[iFirst] : r[0] ?? '').trim(),
-        lastName: String(iLast >= 0 ? r[iLast] : r[1] ?? '').trim(),
-        cin: String(iCin >= 0 ? r[iCin] : r[2] ?? '').trim() || undefined,
-        phone1: String(iPhone >= 0 ? r[iPhone] : r[3] ?? '').trim() || undefined,
-        category: String(iCat >= 0 ? r[iCat] : r[4] ?? '').trim() || undefined,
-        groupe: String(iGrp >= 0 ? r[iGrp] : r[5] ?? '').trim() || undefined,
-        dailySalary: Number(iSalary >= 0 ? r[iSalary] : r[6] ?? 0) || 0,
-        declared: parseDeclared(String(iDeclared >= 0 ? r[iDeclared] : r[7] ?? '')),
-        contractType: String(iContract >= 0 ? r[iContract] : r[8] ?? '').trim() || undefined,
-        cnssNumber: String(iCnss >= 0 ? r[iCnss] : r[9] ?? '').trim() || undefined,
-      }));
-  }
-
-  return dataRows
-    .filter((r) => r.some((c) => String(c).trim()))
-    .map((r) => ({
-      firstName: String(r[0] ?? '').trim(),
-      lastName: String(r[1] ?? '').trim(),
-      cin: String(r[2] ?? '').trim() || undefined,
-      phone1: String(r[3] ?? '').trim() || undefined,
-      category: String(r[4] ?? '').trim() || undefined,
-      groupe: String(r[5] ?? '').trim() || undefined,
-      dailySalary: Number(r[6] ?? 0) || 0,
-      declared: parseDeclared(String(r[7] ?? '')),
-      contractType: String(r[8] ?? '').trim() || undefined,
-      cnssNumber: String(r[9] ?? '').trim() || undefined,
-    }));
+  return mapRows(buffer, WORKFORCE_COLUMNS).map((row) => ({
+    firstName: row.firstName,
+    lastName: row.lastName,
+    cin: row.cin || undefined,
+    phone1: row.phone1 || undefined,
+    category: row.category || undefined,
+    groupe: row.groupe || undefined,
+    dailySalary: roundSalaryAmount(Number(String(row.dailySalary).replace(',', '.')) || 0),
+    declared: parseDeclared(row.declared),
+    contractType: row.contractType || undefined,
+    cnssNumber: row.cnssNumber || undefined,
+  }));
 }

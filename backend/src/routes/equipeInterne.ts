@@ -9,10 +9,12 @@ import { sendExcel } from '../lib/exportExcel.js';
 import { upload } from '../lib/upload.js';
 import { nextReference } from '../lib/references.js';
 import { staffDocHtml, computeStaffNet, monthLabel } from '../lib/staffPrint.js';
+import { roundSalaryAmount } from '../lib/salaryAmount.js';
 import { getOrCreateCompanySettings } from '../lib/companySettings.js';
 import { syncStaffSalaryMovement } from '../lib/cashSync.js';
 import { ensureOfficeCashColumns } from '../lib/officeCashSync.js';
 import { parseRib } from '../lib/rib.js';
+import { parseCnss } from '../lib/cnss.js';
 import { assertUniqueCin, replyIfCinDuplicate } from '../lib/uniqueness.js';
 import { requiredCinPhoneError } from '../lib/requiredContact.js';
 import { entityTypeVariants } from '../lib/documentEntity.js';
@@ -92,10 +94,14 @@ function applyStaffFields(data: Record<string, unknown>, body: Record<string, un
   if (body.department !== undefined) data.department = body.department ? String(body.department).trim() : null;
   if (body.hireDate !== undefined) data.hireDate = parseOptionalDate(body.hireDate);
   if (body.contractType !== undefined) data.contractType = body.contractType ? String(body.contractType).trim() : null;
-  if (body.monthlySalary !== undefined) data.monthlySalary = Number(body.monthlySalary) || 0;
+  if (body.monthlySalary !== undefined) data.monthlySalary = roundSalaryAmount(Number(body.monthlySalary) || 0);
   if (body.salaryPeriod !== undefined) data.salaryPeriod = normalizeSalaryPeriod(body.salaryPeriod);
   if (body.declared !== undefined) data.declared = Boolean(body.declared);
-  if (body.cnssNumber !== undefined) data.cnssNumber = body.cnssNumber ? String(body.cnssNumber).trim() : null;
+  if (body.cnssNumber !== undefined) {
+    const parsed = parseCnss(body.cnssNumber);
+    if (parsed.error) return parsed.error;
+    data.cnssNumber = parsed.cnss;
+  }
   if (body.bankName !== undefined) data.bankName = body.bankName ? String(body.bankName).trim() : null;
   if (body.rib !== undefined || body.bankAccount !== undefined) {
     const parsed = parseRib(body.rib !== undefined ? body.rib : body.bankAccount);
@@ -123,6 +129,15 @@ function buildStaffWhere(q: string, active: string, department: string) {
               { department: { contains: q } },
               { cin: { contains: q } },
               { phone1: { contains: q } },
+              { phone2: { contains: q } },
+              { address: { contains: q } },
+              { contractType: { contains: q } },
+              { cnssNumber: { contains: q } },
+              { bankName: { contains: q } },
+              { bankAccount: { contains: q } },
+              { rib: { contains: q } },
+              { remark: { contains: q } },
+              { emergencyContact: { contains: q } },
             ],
           }
         : {},
@@ -270,10 +285,11 @@ router.get('/salaires/stats', requireRole(...STAFF_ROLES), async (req, res) => {
     const rec = byStaff.get(s.id);
     const period = normalizeSalaryPeriod(s.salaryPeriod);
     const defaultBase = baseSalaryForPeriod(s.monthlySalary, period);
-    const baseSalary = rec?.baseSalary ?? defaultBase;
-    const bonus = rec?.bonus ?? 0;
-    const advance = rec?.advance ?? 0;
-    const netDue = rec?.netSalary ?? computeStaffNet(baseSalary, bonus, rec?.deduction ?? 0, advance).net;
+    const parts = computeStaffNet(rec?.baseSalary ?? defaultBase, rec?.bonus ?? 0, rec?.deduction ?? 0, rec?.advance ?? 0);
+    const baseSalary = parts.base;
+    const bonus = parts.bonus;
+    const advance = parts.advance;
+    const netDue = parts.net;
     const amountPaid = rec?.status === 'payé' ? netDue : 0;
     const remaining = rec?.status === 'payé' ? 0 : netDue;
 
@@ -368,11 +384,17 @@ router.get('/salaires', requireRole(...STAFF_ROLES), async (req, res) => {
     const rec = byStaff.get(s.id);
     const effectiveWeek = rec?.periodWeek ?? (periodWeek || (period !== 'mensuel' && period !== 'trimestriel' ? currentWeekOfMonth() : 0));
     const defaultBase = baseSalaryForPeriod(s.monthlySalary, period);
-    const baseSalary = rec?.baseSalary ?? defaultBase;
-    const bonus = rec?.bonus ?? 0;
-    const deduction = rec?.deduction ?? 0;
-    const advance = rec?.advance ?? 0;
-    const netSalary = rec?.netSalary ?? computeStaffNet(baseSalary, bonus, deduction, advance).net;
+    const parts = computeStaffNet(
+      rec?.baseSalary ?? defaultBase,
+      rec?.bonus ?? 0,
+      rec?.deduction ?? 0,
+      rec?.advance ?? 0,
+    );
+    const baseSalary = parts.base;
+    const bonus = parts.bonus;
+    const deduction = parts.deduction;
+    const advance = parts.advance;
+    const netSalary = parts.net;
     const status = rec?.status ?? 'pending';
     const amountPaid = status === 'payé' ? netSalary : 0;
     const remaining = status === 'payé' ? 0 : netSalary;
@@ -385,7 +407,7 @@ router.get('/salaires', requireRole(...STAFF_ROLES), async (req, res) => {
       jobTitle: s.jobTitle,
       department: s.department,
       isActive: s.isActive,
-      monthlySalary: s.monthlySalary,
+      monthlySalary: roundSalaryAmount(s.monthlySalary),
       salaryPeriod: period,
       salaryPeriodLabel: SALARY_PERIOD_LABELS[period],
       salary: {
@@ -513,11 +535,13 @@ router.post('/salaires/save', requireRole(...STAFF_ROLES), async (req, res) => {
     }
     const salaryPeriod = normalizeSalaryPeriod(staff.salaryPeriod);
     const defaultBase = baseSalaryForPeriod(staff.monthlySalary, salaryPeriod);
-    const baseSalary = row.baseSalary != null ? Number(row.baseSalary) : defaultBase;
-    const bonus = Number(row.bonus) || 0;
-    const deduction = Number(row.deduction) || 0;
-    const advance = Number(row.advance) || 0;
-    const { net } = computeStaffNet(baseSalary, bonus, deduction, advance);
+    const parts = computeStaffNet(
+      row.baseSalary != null ? Number(row.baseSalary) : defaultBase,
+      Number(row.bonus) || 0,
+      Number(row.deduction) || 0,
+      Number(row.advance) || 0,
+    );
+    const { base: baseSalary, bonus, deduction, advance, net } = parts;
     await prisma.internalStaffSalaryRecord.upsert({
       where: { staffId_periodYear_periodMonth_periodWeek: { staffId, periodYear, periodMonth, periodWeek: effectiveWeek } },
       create: {
@@ -722,11 +746,13 @@ router.post('/:id/salary-records', requireRole(...STAFF_ROLES), async (req, res)
   const periodWeek = Number(req.body.periodWeek) || 0;
   const salaryPeriod = normalizeSalaryPeriod(req.body.salaryPeriod ?? staff.salaryPeriod);
   const defaultBase = baseSalaryForPeriod(staff.monthlySalary, salaryPeriod);
-  const baseSalary = req.body.baseSalary != null ? Number(req.body.baseSalary) : defaultBase;
-  const bonus = Number(req.body.bonus) || 0;
-  const deduction = Number(req.body.deduction) || 0;
-  const advance = Number(req.body.advance) || 0;
-  const { net } = computeStaffNet(baseSalary, bonus, deduction, advance);
+  const parts = computeStaffNet(
+    req.body.baseSalary != null ? Number(req.body.baseSalary) : defaultBase,
+    Number(req.body.bonus) || 0,
+    Number(req.body.deduction) || 0,
+    Number(req.body.advance) || 0,
+  );
+  const { base: baseSalary, bonus, deduction, advance, net } = parts;
   const status = String(req.body.status || 'brouillon');
   const record = await prisma.internalStaffSalaryRecord.upsert({
     where: {
@@ -838,6 +864,12 @@ router.get('/:id/print/:docType', requireRole(...STAFF_ROLES), async (req, res) 
     },
   });
   const salaryFallback = computeStaffNet(staff.monthlySalary);
+  const payslip = computeStaffNet(
+    record?.baseSalary ?? staff.monthlySalary,
+    record?.bonus ?? 0,
+    record?.deduction ?? 0,
+    record?.advance ?? 0,
+  );
   const company = await getOrCreateCompanySettings();
   const html = staffDocHtml(docType, {
     reference: staff.reference,
@@ -848,7 +880,7 @@ router.get('/:id/print/:docType', requireRole(...STAFF_ROLES), async (req, res) 
     jobTitle: staff.jobTitle,
     department: staff.department,
     contractType: staff.contractType,
-    monthlySalary: staff.monthlySalary,
+    monthlySalary: roundSalaryAmount(staff.monthlySalary),
     declared: staff.declared,
     cnssNumber: staff.cnssNumber,
     hireDate: staff.hireDate ? staff.hireDate.toISOString().slice(0, 10) : undefined,
@@ -856,11 +888,11 @@ router.get('/:id/print/:docType', requireRole(...STAFF_ROLES), async (req, res) 
     bankName: staff.bankName,
     rib: staff.rib || staff.bankAccount,
     periodLabel: monthLabel(periodYear, periodMonth),
-    baseSalary: record?.baseSalary ?? staff.monthlySalary,
-    bonus: record?.bonus ?? 0,
-    deduction: record?.deduction ?? 0,
-    advance: record?.advance ?? 0,
-    net: record?.netSalary ?? salaryFallback.net,
+    baseSalary: payslip.base,
+    bonus: payslip.bonus,
+    deduction: payslip.deduction,
+    advance: payslip.advance,
+    net: record ? payslip.net : salaryFallback.net,
     remark: record?.remark,
   }, company);
 

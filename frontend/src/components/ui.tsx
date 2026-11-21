@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
 import { ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, Calendar, Search, X } from 'lucide-react';
-import { canGoBackInApp, goBackOrFallback } from '../lib/navigation';
+import { goBackOrFallback } from '../lib/navigation';
 import { useI18n } from '../i18n/I18nContext';
 
 export function Card({
@@ -184,8 +184,7 @@ export function PageHeader({
   const { t } = useI18n();
   const resolvedBackLabel = backLabel ?? t('common.back');
   const showBack = mac && backTo !== false;
-  const canBack = canGoBackInApp();
-  const showBackButton = showBack && (typeof backTo === 'string' || canBack || !!backFallback);
+  const showBackButton = showBack;
 
   if (mac) {
     return (
@@ -319,8 +318,9 @@ export function Input({
   label,
   className = '',
   icon: Icon,
+  inputRef,
   ...props
-}: React.InputHTMLAttributes<HTMLInputElement> & { label?: string; icon?: LucideIcon }) {
+}: React.InputHTMLAttributes<HTMLInputElement> & { label?: string; icon?: LucideIcon; inputRef?: React.Ref<HTMLInputElement> }) {
   return (
     <label className="block">
       {label && <span className="block text-[11px] font-medium text-gic-muted mb-1">{label}</span>}
@@ -329,6 +329,7 @@ export function Input({
           <Icon size={14} strokeWidth={2} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gic-muted pointer-events-none" />
         )}
         <input
+          ref={inputRef}
           className={`w-full rounded-md border border-black/[0.1] bg-black/[0.02] py-1.5 text-[12px] outline-none focus:border-gic-violet focus:bg-white focus:ring-[3px] focus:ring-gic-violet/12 ${Icon ? 'pl-8 pr-2.5' : 'px-2.5'} ${className}`}
           {...props}
         />
@@ -675,8 +676,19 @@ function getCalendarDays(year: number, month: number): (Date | null)[] {
   return days;
 }
 
+const STATUS_LABELS: Record<string, string> = {
+  en_cours: 'En cours',
+  en_cours_paiement: 'En cours de paiement',
+  soldée: 'Soldée',
+  signée: 'Signée',
+  résiliée: 'Résiliée',
+  annulée: 'Annulée',
+  brouillon: 'Brouillon',
+};
+
 export function StatusPill({ status, quiet = false }: { status: string; quiet?: boolean }) {
-  const label = (status ?? '—').replace(/_/g, ' ');
+  const known = STATUS_LABELS[status];
+  const label = known || (status ?? '—').replace(/_/g, ' ');
   if (quiet) {
     const tones: Record<string, string> = {
       soldée: 'mac-status mac-status-ok',
@@ -715,7 +727,7 @@ export function StatusPill({ status, quiet = false }: { status: string; quiet?: 
       retard: 'mac-status mac-status-danger',
       loué: 'mac-status mac-status-info',
     };
-    return <span className={`${status.startsWith('à ') ? '' : 'capitalize '} ${tones[status] || 'mac-status'}`}>{label}</span>;
+    return <span className={`${known || status.startsWith('à ') ? 'normal-case ' : 'capitalize '} ${tones[status] || 'mac-status'}`}>{label}</span>;
   }
   const map: Record<string, string> = {
     actif: 'bg-gic-emerald-soft text-gic-emerald',
@@ -751,7 +763,7 @@ export function StatusPill({ status, quiet = false }: { status: string; quiet?: 
   };
   const cls = map[status] || 'bg-black/[0.04] text-gic-muted';
   return (
-    <span className={`inline-flex items-center rounded-[5px] px-1.5 py-0.5 text-[11px] font-medium capitalize ${cls}`}>
+    <span className={`inline-flex items-center rounded-[5px] px-1.5 py-0.5 text-[11px] font-medium ${known ? 'normal-case' : 'capitalize'} ${cls}`}>
       {label}
     </span>
   );

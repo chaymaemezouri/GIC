@@ -157,7 +157,7 @@ export function RentalFormFields({
                 if (!(p.status === 'disponible' || p.status === 'réservé' || p.id === form.propertyId)) return false;
                 return propertyDealOf(p) === 'location';
               }).map((p) => (
-                <option key={p.id} value={p.id}>{p.reference} — {p.name}</option>
+                <option key={p.id} value={p.id}>{p.name}</option>
               ))}
             </Select>
           )}

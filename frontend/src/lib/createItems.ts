@@ -70,11 +70,11 @@ export const CREATE_GROUPS: CreateNavGroup[] = [
   },
 ];
 
-export function filterCreateGroups(role: string): CreateNavGroup[] {
+export function filterCreateGroups(role: string, modules?: string[] | null): CreateNavGroup[] {
   return CREATE_GROUPS
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => canAccessRoute(role, item.to.split('?')[0])),
+      items: group.items.filter((item) => canAccessRoute(role, item.to.split('?')[0], modules)),
     }))
     .filter((group) => group.items.length > 0);
 }

@@ -60,6 +60,7 @@ const PATH_RULES: { prefix: string; module: PermissionModule }[] = [
   { prefix: '/finance', module: 'finance' },
   { prefix: '/comptabilite', module: 'finance' },
   { prefix: '/salaires', module: 'finance' },
+  { prefix: '/cnss', module: 'finance' },
   { prefix: '/achats', module: 'achats' },
   { prefix: '/fournisseurs', module: 'achats' },
   { prefix: '/chantiers', module: 'ops' },
@@ -77,7 +78,8 @@ const PATH_RULES: { prefix: string; module: PermissionModule }[] = [
   { prefix: '/parametres', module: 'shared' },
 ];
 
-function hasModule(role: string, module: PermissionModule): boolean {
+function hasModule(role: string, module: PermissionModule, custom?: string[] | null): boolean {
+  if (Array.isArray(custom)) return custom.includes(module);
   const allowed = ROLE_MODULES[role];
   if (!allowed) return false;
   if (allowed === '*') return true;
@@ -92,12 +94,12 @@ export function pathnameToModule(pathname: string): PermissionModule {
   return 'shared';
 }
 
-export function canAccessRoute(role: string, pathname: string): boolean {
+export function canAccessRoute(role: string, pathname: string, custom?: string[] | null): boolean {
   if (!isNavPathVisible(pathname)) return false;
   if (role === 'SUPER_ADMIN' || role === 'ADMIN') return true;
   const module = pathnameToModule(pathname);
   if (module === 'shared') return true;
-  return hasModule(role, module);
+  return hasModule(role, module, custom);
 }
 
 export function roleLabel(role: string) {
@@ -108,13 +110,13 @@ export function canManageUsers(role: string) {
   return role === 'SUPER_ADMIN' || role === 'ADMIN';
 }
 
-export function canWriteModule(role: string, pathname: string): boolean {
+export function canWriteModule(role: string, pathname: string, custom?: string[] | null): boolean {
   if (role === 'SUPER_ADMIN' || role === 'ADMIN') return true;
   const module = pathnameToModule(pathname);
   if (module === 'shared' || module === 'dashboard' || module === 'notifications') return false;
-  return hasModule(role, module);
+  return hasModule(role, module, custom);
 }
 
-export function filterByRole<T extends { to: string }>(role: string, items: T[]): T[] {
-  return items.filter((item) => canAccessRoute(role, item.to.split('?')[0]));
+export function filterByRole<T extends { to: string }>(role: string, items: T[], custom?: string[] | null): T[] {
+  return items.filter((item) => canAccessRoute(role, item.to.split('?')[0], custom));
 }

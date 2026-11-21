@@ -5,6 +5,7 @@ import { api, formatDate, uploadDocument } from '../lib/api';
 import { fileUrl } from '../lib/photoUrl';
 import { ENTITY_CHECKLISTS, parseChecklistConfig, type ChecklistConfig } from '../lib/entityChecklists';
 import { DocumentAddButton } from './DocumentAddButton';
+import { DocumentExpiryField } from './DocumentExpiryField';
 import { DocumentFileActions } from './DocumentScanner';
 import { Btn, Input, MacActionBtn, Modal } from './ui';
 import { useI18n } from '../i18n/I18nContext';
@@ -19,7 +20,7 @@ type Doc = {
   expiresAt?: string | null;
 };
 
-type Filter = 'all' | 'missing' | 'deposited' | 'pending' | 'invalid' | 'expired';
+type Filter = 'all' | 'missing' | 'deposited' | 'pending' | 'expired';
 
 const EMPTY: ChecklistConfig = { custom: [], labels: {}, hidden: [], required: {} };
 
@@ -123,8 +124,7 @@ export function EntityDocChecklist({
     if (q && !`${row.label} ${row.doc?.name || ''}`.toLowerCase().includes(q)) return false;
     if (filter === 'missing') return !row.doc;
     if (filter === 'deposited') return !!row.doc;
-    if (filter === 'pending') return row.doc?.status !== 'valid' && row.doc?.status !== 'invalid' && !!row.doc;
-    if (filter === 'invalid') return row.doc?.status === 'invalid';
+    if (filter === 'pending') return !!row.doc && row.doc.status !== 'valid';
     if (filter === 'expired') return isExpired(row.doc?.expiresAt);
     return true;
   });
@@ -209,7 +209,6 @@ export function EntityDocChecklist({
     { id: 'missing', label: t('checklists.missing') },
     { id: 'deposited', label: t('checklists.deposited') },
     { id: 'pending', label: t('checklists.toValidate') },
-    { id: 'invalid', label: t('checklists.refused') },
     { id: 'expired', label: t('checklists.expired') },
   ];
 
@@ -247,7 +246,7 @@ export function EntityDocChecklist({
       </div>
       <div className="space-y-2">
         {visible.map((row) => {
-          const status = row.doc?.status || (row.doc ? 'pending' : '');
+          const status = row.doc?.status === 'valid' ? 'valid' : (row.doc ? 'pending' : '');
           const expired = isExpired(row.doc?.expiresAt);
           return (
             <div key={row.key} className="rounded-lg border border-black/[0.06] px-3 py-2">
@@ -259,7 +258,7 @@ export function EntityDocChecklist({
                   {row.doc ? (
                     <button type="button" className="text-left text-[11px] text-gic-muted hover:text-gic-ink" onClick={() => openDoc(row.doc!.path, row.doc!.name)}>
                       {displayFileName(row.doc.name)}
-                      {row.doc.expiresAt ? ` · ${formatDate(row.doc.expiresAt)}` : ''}
+                      {row.doc.expiresAt ? ` · ${formatDate(row.doc.expiresAt)}` : ` · ${t('fields.documentDoesNotExpire')}`}
                     </button>
                   ) : (
                     <p className="text-[11px] text-gic-muted">{t('checklists.missing')}</p>
@@ -268,7 +267,6 @@ export function EntityDocChecklist({
                     {!row.doc && <span className="mac-chip">{t('checklists.missing')}</span>}
                     {status === 'pending' && <span className="mac-chip mac-chip-orange">{t('checklists.toValidate')}</span>}
                     {status === 'valid' && <span className="mac-chip mac-chip-emerald">{t('projectDocs.stateValid')}</span>}
-                    {status === 'invalid' && <span className="mac-chip mac-chip-orange">{t('checklists.refused')}</span>}
                     {expired && <span className="mac-chip mac-chip-orange">{t('checklists.expired')}</span>}
                   </div>
                 </div>
@@ -309,7 +307,7 @@ export function EntityDocChecklist({
               <div className="flex w-full items-center justify-between gap-2">
                 <button type="button" className="min-w-0 text-left" onClick={() => openDoc(d.path, d.name)}>
                   <p className="mac-row-title truncate">{displayFileName(d.name)}</p>
-                  <p className="mac-row-subtitle">{d.category || '—'}{d.expiresAt ? ` · ${formatDate(d.expiresAt)}` : ''}</p>
+                  <p className="mac-row-subtitle">{d.category || '—'}{d.expiresAt ? ` · ${formatDate(d.expiresAt)}` : ` · ${t('fields.documentDoesNotExpire')}`}</p>
                 </button>
                 <div className="mac-actions">
                   <MacActionBtn icon={Eye} tone="blue" title={t('common.view')} onClick={() => openDoc(d.path, d.name)} />
@@ -350,12 +348,14 @@ export function EntityDocChecklist({
         footer={(
           <>
             <Btn variant="secondary" onClick={() => setDeposit(null)}>{t('common.cancel')}</Btn>
-            <Btn onClick={() => { saveDeposit().catch(() => {}); }}>{t('common.save')}</Btn>
+            <Btn form="deposit-doc-form" type="submit">{t('common.save')}</Btn>
           </>
         )}
       >
-        <p className="mb-3 text-[12px] text-gic-ink">{deposit?.file.name}</p>
-        <Input label={t('fields.expirationDate')} type="date" value={depositExpiry} onChange={(e) => setDepositExpiry(e.target.value)} />
+        <form id="deposit-doc-form" className="grid gap-3" onSubmit={(e) => { e.preventDefault(); saveDeposit().catch(() => {}); }}>
+          <p className="text-[12px] text-gic-ink">{deposit?.file.name}</p>
+          <DocumentExpiryField value={depositExpiry} onChange={setDepositExpiry} />
+        </form>
       </Modal>
       <Modal
         open={!!editDoc}
@@ -364,14 +364,14 @@ export function EntityDocChecklist({
         footer={(
           <>
             <Btn variant="secondary" onClick={() => setEditDoc(null)}>{t('common.cancel')}</Btn>
-            <Btn onClick={() => { saveEdit().catch(() => {}); }}>{t('common.save')}</Btn>
+            <Btn form="edit-checklist-doc-form" type="submit">{t('common.save')}</Btn>
           </>
         )}
       >
-        <div className="grid gap-3">
+        <form id="edit-checklist-doc-form" className="grid gap-3" onSubmit={(e) => { e.preventDefault(); saveEdit().catch(() => {}); }}>
           <Input label={t('fields.displayName')} value={editName} onChange={(e) => setEditName(e.target.value)} />
-          <Input label={t('fields.expirationDate')} type="date" value={editExpiry} onChange={(e) => setEditExpiry(e.target.value)} />
-        </div>
+          <DocumentExpiryField value={editExpiry} onChange={setEditExpiry} savedWithoutDate={!editExpiry} />
+        </form>
       </Modal>
     </div>
   );

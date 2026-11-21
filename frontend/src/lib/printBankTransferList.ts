@@ -1,9 +1,9 @@
 import {
-  buildPrintDocumentHtml,
   escHtml,
-  openPrintWindow,
   type CompanyPrintSettings,
 } from './companyPrint';
+import { requestPrintChoice } from '../components/PrintChoiceModal';
+import type { PrintSection } from './printBlocks';
 
 export type BankTransferPerson = {
   id: string;
@@ -14,6 +14,8 @@ export type BankTransferPerson = {
   bankName?: string | null;
   rib?: string | null;
   category?: string | null;
+  /** Net restant à virer pour la période. */
+  amount?: number | null;
 };
 
 export type { CompanyPrintSettings } from './companyPrint';
@@ -33,52 +35,44 @@ export function printBankTransferList(
     settings.bankLetterIntro ||
     'Madame, Monsieur,\n\nNous vous prions de bien vouloir procéder au virement des salaires au profit des bénéficiaires dont la liste figure ci-après.';
   const footer = settings.bankLetterFooter || '';
-  const rows = people
-    .map(
-      (p, i) => `<tr>
-      <td class="n">${i + 1}</td>
-      <td><strong>${escHtml(p.lastName || '')}</strong> ${escHtml(p.firstName || '')}</td>
-      <td class="mono">${escHtml(p.cin || '—')}</td>
-      <td>${escHtml(p.bankName || '—')}</td>
-      <td class="mono"><strong>${escHtml(p.rib || '—')}</strong></td>
-      <td class="muted">${escHtml(p.source === 'equipe' ? 'Équipe' : 'Ouvrier')}${p.category ? ` · ${escHtml(p.category)}` : ''}</td>
-    </tr>`,
-    )
-    .join('');
-
-  const bodyHtml = `
-    ${opts?.bankFilter ? `<p class="muted">Banque filtrée : <strong>${escHtml(opts.bankFilter)}</strong></p>` : ''}
-    <div class="intro">${nl2br(intro)}</div>
-
-    <table>
-      <thead>
-        <tr>
-          <th>#</th>
-          <th>Nom &amp; prénom</th>
-          <th>CIN</th>
-          <th>Banque</th>
-          <th>RIB</th>
-          <th>Type</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${rows || `<tr><td colspan="6" class="muted">Aucun bénéficiaire sélectionné</td></tr>`}
-      </tbody>
-    </table>
-    <p class="muted">${people.length} bénéficiaire${people.length > 1 ? 's' : ''} — document destiné à l’établissement bancaire</p>
-
-    ${footer ? `<div class="muted">${nl2br(footer)}</div>` : ''}
-
-    <div class="sign">
-      <div class="sign-box">
-        Cachet &amp; signature du promoteur
-        <div class="sign-line">${escHtml(settings.companyName || 'GIC — Expertise & Consulting')}</div>
-      </div>
-    </div>`;
-  return openPrintWindow(buildPrintDocumentHtml({
+  const columns = ['#', 'Nom & prénom', 'CIN', 'Banque', 'RIB', 'Montant à payer', 'Type'];
+  const money = (value: number) => new Intl.NumberFormat('fr-MA', {
+    style: 'currency',
+    currency: 'MAD',
+    maximumFractionDigits: 0,
+  }).format(value);
+  const cells = people.map((p, i) => [
+    String(i + 1),
+    `${p.lastName || ''} ${p.firstName || ''}`.trim(),
+    p.cin || '—',
+    p.bankName || '—',
+    p.rib || '—',
+    money(Number(p.amount) || 0),
+    `${p.source === 'equipe' ? 'Équipe' : 'Ouvrier'}${p.category ? ` · ${p.category}` : ''}`,
+  ]);
+  const total = people.reduce((sum, person) => sum + (Number(person.amount) || 0), 0);
+  const sections: PrintSection[] = [
+    { id: 'intro', label: 'Lettre', html: `<div class="intro">${nl2br(intro)}</div>` },
+    ...columns.map((label, index) => ({ id: `col-${index}`, label, html: '' })),
+    { id: 'sign', label: 'Signature', html: '' },
+  ];
+  requestPrintChoice({
     title,
-    bodyHtml,
-    metaRight: opts?.periodLabel ? `Période : ${opts.periodLabel}` : undefined,
-    settings,
-  }));
+    subtitle: opts?.periodLabel,
+    sections,
+    compose: (chosen) => {
+      const ids = new Set(chosen.map((section) => section.id));
+      const cols = columns.map((label, index) => ({ label, index })).filter((col) => ids.has(`col-${col.index}`));
+      const table = cols.length
+        ? `<table><thead><tr>${cols.map((col) => `<th>${escHtml(col.label)}</th>`).join('')}</tr></thead><tbody>${
+          cells.map((row) => `<tr>${cols.map((col) => `<td>${escHtml(row[col.index])}</td>`).join('')}</tr>`).join('')
+          || '<tr><td class="muted">Aucun bénéficiaire sélectionné</td></tr>'
+        }</tbody></table><p class="muted">${people.length} bénéficiaire${people.length > 1 ? 's' : ''} — total à virer <strong>${escHtml(money(total))}</strong> — document destiné à l’établissement bancaire</p>`
+        : '';
+      const sign = ids.has('sign')
+        ? `<div class="sign"><div class="sign-box">Cachet &amp; signature du promoteur<div class="sign-line">${escHtml(settings.companyName || 'GIC — Expertise & Consulting')}</div></div></div>`
+        : '';
+      return `${opts?.bankFilter ? `<p class="muted">Banque filtrée : <strong>${escHtml(opts.bankFilter)}</strong></p>` : ''}${ids.has('intro') ? `<div class="intro">${nl2br(intro)}</div>` : ''}${table}${footer && ids.has('intro') ? `<div class="muted">${nl2br(footer)}</div>` : ''}${sign}`;
+    },
+  });
 }

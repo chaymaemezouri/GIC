@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   CalendarPlus, CheckCircle, ChevronLeft, ChevronRight, Clock, Lock, Pencil, Printer, RotateCcw, Save, Trash2, UserPlus,
@@ -8,6 +8,7 @@ import { api, formatDate, formatMad, type ApiError } from '../lib/api';
 import { escHtml } from '../lib/companyPrint';
 import { appAlert, appConfirm } from '../lib/dialog';
 import { printRows } from '../lib/listPrint';
+import { overtimeHoursFromPay, overtimePay } from '../lib/overtime';
 import { workforceDetailPathForCategory } from '../lib/workforceScope';
 import {
   Btn, Card, EmptyState, Input, KpiCard, MacActionBtn, MacSearch, MacSelect, Modal, StatusPill, TableWrap, Td, Th,
@@ -56,7 +57,7 @@ type SessionDetail = SessionSummary & {
   lines: SessionLine[];
 };
 
-type RowEdit = { days: string; dayRate: string; advance: string; bonus: string };
+type RowEdit = { days: string; dayRate: string; advance: string; overtimeHours: string };
 
 type SessionRow = { id: string; workforceId: string; worker: Worker; line: SessionLine | null };
 
@@ -230,7 +231,10 @@ export default function PointageSessionManager({
   const [deleteMotif, setDeleteMotif] = useState('');
 
   const [remarkDraft, setRemarkDraft] = useState<string | null>(null);
+  const [pendingIso, setPendingIso] = useState<string | null>(null);
   const selection = useRowSelection<SessionRow>();
+  const jumpSeq = useRef(0);
+  const detailSeq = useRef(0);
 
   const workerPool = useMemo(
     () => workforce.filter((w) => {
@@ -316,14 +320,19 @@ export default function PointageSessionManager({
   }, [chantierId, tranche, hideSiteSelect, category, excludeCategory]);
 
   function loadDetail(id: string) {
+    const seq = ++detailSeq.current;
     api<SessionDetail>(`/chantiers/pointage/sessions/${id}`)
       .then((d) => {
+        if (seq !== detailSeq.current) return;
         setDetail(d);
+        setPendingIso(null);
         setDrafts({});
         setPendingIds([]);
         setRemarkDraft(null);
       })
-      .catch(() => setDetail(null));
+      .catch(() => {
+        if (seq === detailSeq.current) setDetail(null);
+      });
   }
 
   useEffect(() => {
@@ -359,18 +368,21 @@ export default function PointageSessionManager({
 
   async function goTo(id: string | null) {
     if (!id || id === currentId) return;
+    const seq = ++jumpSeq.current;
     if (hasUnsaved && !(await appConfirm(t('pointageMgmt.unsavedConfirm')))) return;
+    if (seq !== jumpSeq.current) return;
     const session = sessions.find((row) => row.id === id);
-    if (session) {
-      try {
-        const filled = await fillAssigned(isoDay(session.date));
-        setCurrentId(filled || id);
-        return;
-      } catch {
-        /* la feuille existante reste consultable */
-      }
-    }
+    if (session) setPendingIso(isoDay(session.date));
     setCurrentId(id);
+    if (!session) return;
+    try {
+      const filled = await fillAssigned(isoDay(session.date));
+      if (seq !== jumpSeq.current) return;
+      if (filled && filled !== id) setCurrentId(filled);
+      else loadDetail(filled || id);
+    } catch {
+      /* la feuille existante reste consultable */
+    }
   }
 
   function sessionsOnDay(value: string) {
@@ -399,29 +411,42 @@ export default function PointageSessionManager({
 
   async function jumpToDate(value: string) {
     if (!value) return;
+    const seq = ++jumpSeq.current;
     if (hasUnsaved && detail && isoDay(detail.date) !== value && !(await appConfirm(t('pointageMgmt.unsavedConfirm')))) {
       return;
     }
+    if (seq !== jumpSeq.current) return;
     const parts = value.split('-').map(Number);
     if (parts.length === 3 && parts.every(Number.isFinite)) {
       setCalCursor({ y: parts[0], m: parts[1] - 1 });
     }
+    setPendingIso(value);
+    const known = sessionsOnDay(value);
+    if (known.length) setCurrentId(known[known.length - 1].id);
     if (chantierId) {
       try {
         const filled = await fillAssigned(value);
+        if (seq !== jumpSeq.current) return;
         if (filled) {
           loadSessions(filled);
-          if (filled === currentId) loadDetail(filled);
+          loadDetail(filled);
           return;
         }
       } catch (err) {
+        if (seq !== jumpSeq.current) return;
+        setPendingIso(null);
         await appAlert(err instanceof Error ? err.message : t('common.error'));
       }
     }
+    if (seq !== jumpSeq.current) return;
     const matches = sessionsOnDay(value);
-    if (!matches.length) return;
+    if (!matches.length) {
+      setPendingIso(null);
+      return;
+    }
     const target = matches[matches.length - 1];
-    if (target.id !== currentId) await goTo(target.id);
+    if (target.id !== currentId) setCurrentId(target.id);
+    else loadDetail(target.id);
   }
 
   function lineDefaults(line: SessionLine): RowEdit {
@@ -429,13 +454,13 @@ export default function PointageSessionManager({
       days: fmtDays(line.dayValue ?? line.totalDay ?? 0),
       dayRate: String(line.dayRate ?? line.workforce.dailySalary ?? ''),
       advance: String(line.advance ?? 0),
-      bonus: String(line.bonus ?? 0),
+      overtimeHours: String(overtimeHoursFromPay(line.bonus ?? 0, line.dayRate ?? line.workforce.dailySalary ?? 0)),
     };
   }
 
   function pendingDefaults(workforceId: string): RowEdit {
     const w = workerPool.find((x) => x.id === workforceId) || workforce.find((x) => x.id === workforceId);
-    return { days: '1', dayRate: String(w?.dailySalary ?? ''), advance: '0', bonus: '0' };
+    return { days: '1', dayRate: String(w?.dailySalary ?? ''), advance: '0', overtimeHours: '0' };
   }
 
   function rowFor(workforceId: string): RowEdit {
@@ -517,7 +542,7 @@ export default function PointageSessionManager({
       days += d;
       brut += d * rate;
       advances += num(e.advance);
-      bonuses += num(e.bonus);
+      bonuses += overtimePay(num(e.overtimeHours), rate);
     }
     return { days, brut, advances, bonuses };
   }, [rows, drafts, detail]);
@@ -582,7 +607,7 @@ export default function PointageSessionManager({
           workforceId: r.workforceId,
           dayValue: Math.min(1, num(e.days)),
           advance: num(e.advance),
-          bonus: num(e.bonus),
+          overtimeHours: num(e.overtimeHours),
           ...(validate ? { validated: true } : {}),
         };
       });
@@ -741,7 +766,7 @@ export default function PointageSessionManager({
     const days = (r: SessionRow) => num(rowFor(r.workforceId).days);
     const rate = (r: SessionRow) => workerRate(r.worker);
     const advance = (r: SessionRow) => num(rowFor(r.workforceId).advance);
-    const bonus = (r: SessionRow) => num(rowFor(r.workforceId).bonus);
+    const bonus = (r: SessionRow) => overtimePay(num(rowFor(r.workforceId).overtimeHours), rate(r));
     const sum = (list: SessionRow[], fn: (r: SessionRow) => number) => list.reduce((s, r) => s + fn(r), 0);
     const selected = rows.filter((r) => selection.isSelected(r.id));
     const sessionStatus = allValidated
@@ -790,7 +815,7 @@ export default function PointageSessionManager({
     return cells;
   }, [calCursor]);
 
-  const selectedIso = detail ? isoDay(detail.date) : '';
+  const selectedIso = pendingIso || (detail ? isoDay(detail.date) : '');
   const today = todayIso();
 
   const pointageCalendar = (
@@ -1172,11 +1197,16 @@ export default function PointageSessionManager({
                           </Td>
                           <Td mac>
                             <input
-                              className={cellClass(locked)}
+                              className={cellClass(locked, 'w-16')}
+                              type="number"
+                              min={0}
+                              step={1}
                               readOnly={locked}
-                              value={e.bonus}
-                              onChange={(ev) => patchRow(r.workforceId, { bonus: ev.target.value })}
+                              title={t('msg.overtimeFormula')}
+                              value={e.overtimeHours}
+                              onChange={(ev) => patchRow(r.workforceId, { overtimeHours: ev.target.value })}
                             />
+                            <span className="mt-0.5 block text-[10px] text-gic-muted">{formatMad(overtimePay(num(e.overtimeHours), rate))}</span>
                           </Td>
                           <Td mac>
                             {locked ? (

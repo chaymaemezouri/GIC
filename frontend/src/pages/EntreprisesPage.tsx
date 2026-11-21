@@ -6,8 +6,10 @@ import { appAlert, appConfirm } from '../lib/dialog';
 import { useCreateQuery } from '../hooks/useCreateQuery';
 import { useI18n } from '../i18n/I18nContext';
 import { clampRib } from '../lib/rib';
-import { Btn, EmptyState, Input, MacActionBtn, Modal, PageHeader, Select, TableWrap, Td, Textarea, Th } from '../components/ui';
-import { MAROC_BANKS } from '../lib/marocBanks';
+import { BankField } from '../components/BankField';
+import { PhoneField } from '../components/PhoneField';
+import { RibField } from '../components/RibField';
+import { Btn, EmptyState, Input, MacActionBtn, Modal, PageHeader, TableWrap, Td, Textarea, Th } from '../components/ui';
 
 type Entreprise = {
   id: string;
@@ -143,16 +145,12 @@ export default function EntreprisesPage() {
       >
         <form id="entreprise-form" onSubmit={save} className="grid gap-3 sm:grid-cols-2">
           <Input className="sm:col-span-2" label={t('fields.companyRequired')} required value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} />
-          <Input label={`${t('fields.phone')} *`} required value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+          <PhoneField label={`${t('fields.phone')} *`} required value={form.phone} onChange={(phone) => setForm({ ...form, phone })} />
           <Input label={t('fields.email')} type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
           <Input className="sm:col-span-2" label={t('fields.address')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
           <Input label={t('fields.ice')} value={form.ice} onChange={(e) => setForm({ ...form, ice: e.target.value })} />
-          <Select label={t('fields.bank')} value={form.bankName} onChange={(e) => setForm({ ...form, bankName: e.target.value })}>
-            <option value="">{t('fields.chooseBank')}</option>
-            {MAROC_BANKS.map((bank) => <option key={bank} value={bank}>{bank}</option>)}
-            {form.bankName && !(MAROC_BANKS as readonly string[]).includes(form.bankName) && <option value={form.bankName}>{form.bankName}</option>}
-          </Select>
-          <Input label={t('fields.rib')} value={form.rib} inputMode="numeric" placeholder={t('fields.ribDigitsPlaceholder')} onChange={(e) => setForm({ ...form, rib: clampRib(e.target.value) })} />
+          <BankField label={t('fields.bank')} value={form.bankName} onChange={(bankName) => setForm({ ...form, bankName })} />
+          <RibField label={t('fields.rib')} value={form.rib} onChange={(rib) => setForm({ ...form, rib })} />
           <Textarea className="sm:col-span-2" label={t('fields.remark')} value={form.remark} onChange={(e) => setForm({ ...form, remark: e.target.value })} />
         </form>
       </Modal>

@@ -381,13 +381,12 @@ export function enginToPickerItem(e: {
   status?: string | null;
   photo?: string | null;
 }): EntityPickerItem {
-  const name = e.designation || [e.brand, e.matricule].filter(Boolean).join(' — ') || 'Engin';
-  const title = e.code ? `${e.code} — ${name}` : name;
-  const subtitle = [e.matricule, e.genre, e.brand].filter(Boolean).join(' · ');
+  const name = e.designation || [e.brand, e.matricule].filter(Boolean).join(' — ') || e.code || 'Engin';
+  const subtitle = [e.code, e.matricule, e.genre, e.brand].filter(Boolean).join(' · ');
   const busy = e.status === 'affecte' || e.status === 'en_utilisation' || e.status === 'en_mission';
   return {
     id: e.id,
-    title,
+    title: name,
     subtitle,
     avatarLabel: (e.code?.slice(-3) || e.matricule?.slice(-3) || e.brand?.slice(0, 3) || 'EN').toUpperCase(),
     photo: e.photo,

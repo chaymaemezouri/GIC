@@ -42,6 +42,7 @@ type Props = {
   onReload: () => void;
   canEdit?: boolean;
   title?: string;
+  reference?: string;
 };
 
 function roundMad(n: number) {
@@ -67,7 +68,7 @@ function isOverdue(s: Schedule) {
     || (due < now && s.status !== 'paid');
 }
 
-export default function PaymentSchedulePanel({ entityType, entityId, schedules, onReload, canEdit = true, title }: Props) {
+export default function PaymentSchedulePanel({ entityType, entityId, schedules, onReload, canEdit = true, title, reference }: Props) {
   const { t, lang } = useI18n();
   const [addOpen, setAddOpen] = useState(false);
   const [genOpen, setGenOpen] = useState(false);
@@ -357,7 +358,9 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-[14px] font-semibold text-gic-ink tracking-tight">{heading}</h2>
-            <p className="text-[12px] text-gic-muted mt-0.5">{t('msg.scheduleSalesOptionalHint')}</p>
+            <p className="text-[12px] text-gic-muted mt-0.5">
+              {reference ? `Réf. ${reference} · ` : ''}{t('msg.scheduleSalesOptionalHint')}
+            </p>
           </div>
           {canEdit && (
             <div className="flex flex-wrap gap-1.5">
@@ -632,7 +635,10 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
       <div className="px-4 py-3 border-b border-gic-border flex flex-wrap justify-between items-center gap-2">
         <div className="flex items-center gap-2">
           <Calendar size={16} className="text-gic-violet" />
-          <h2 className="text-sm font-semibold">{heading}</h2>
+          <div>
+            <h2 className="text-sm font-semibold">{heading}</h2>
+            {reference && <p className="text-[11px] text-gic-muted">Réf. {reference}</p>}
+          </div>
         </div>
         {canEdit && (
           <div className="flex gap-2">

@@ -5,6 +5,7 @@ import { api, formatDate, formatMad, type PaginatedResponse } from '../lib/api';
 import { escHtml } from '../lib/companyPrint';
 import { appAlert, appConfirm } from '../lib/dialog';
 import { printRows, type PrintFilter } from '../lib/listPrint';
+import { overtimeHoursFromPay, overtimePay } from '../lib/overtime';
 import { workforceDetailPathForCategory } from '../lib/workforceScope';
 import {
   Btn, Card, EmptyState, Input, KpiCard, MacActionBtn, MacDateInput, MacSearch, MacSelect, Modal, Select, TableWrap, Td, Textarea, Th,
@@ -54,7 +55,7 @@ type Line = {
   workforce: { dailySalary: number };
 };
 
-type RowEdit = { days: string; dayRate: string; advance: string; bonus: string };
+type RowEdit = { days: string; dayRate: string; advance: string; overtimeHours: string };
 
 const DAY_STEP = 0.125;
 
@@ -212,7 +213,7 @@ export default function PointageWorkerSummary({
       days: fmtDays(l.dayValue ?? l.totalDay ?? 0),
       dayRate: String(l.dayRate ?? l.workforce.dailySalary ?? ''),
       advance: String(l.advance ?? 0),
-      bonus: String(l.bonus ?? 0),
+      overtimeHours: String(overtimeHoursFromPay(l.bonus ?? 0, l.dayRate ?? l.workforce.dailySalary ?? 0)),
     };
   }
 
@@ -319,7 +320,7 @@ export default function PointageWorkerSummary({
       body: JSON.stringify({
         dayValue: num(e.days),
         advance: num(e.advance),
-        bonus: num(e.bonus),
+        overtimeHours: num(e.overtimeHours),
         ...(validatedValue != null ? { validated: validatedValue } : {}),
       }),
     });
@@ -411,7 +412,7 @@ export default function PointageWorkerSummary({
       days += d;
       brut += d * (l.workforce.dailySalary || 0);
       advances += num(e.advance);
-      bonuses += num(e.bonus);
+      bonuses += overtimePay(num(e.overtimeHours), l.workforce.dailySalary || 0);
     }
     return { days, brut, advances, bonuses, remaining: Math.max(0, brut + bonuses - advances) };
   }, [lines, drafts]);
@@ -468,7 +469,7 @@ export default function PointageWorkerSummary({
     const days = (l: Line) => num(rowFor(l).days);
     const rate = (l: Line) => l.workforce.dailySalary || 0;
     const advance = (l: Line) => num(rowFor(l).advance);
-    const bonus = (l: Line) => num(rowFor(l).bonus);
+    const bonus = (l: Line) => overtimePay(num(rowFor(l).overtimeHours), l.workforce.dailySalary || 0);
     const sum = (list: Line[], fn: (l: Line) => number) => list.reduce((s, l) => s + fn(l), 0);
     const picked = lines.filter((l) => lineSelection.isSelected(l.id));
     printRows<Line>({
@@ -718,7 +719,7 @@ export default function PointageWorkerSummary({
                       <span>
                         {payment.tranche || t('msg.wholeSite')}
                         {payment.paidAt ? ` · ${formatDate(payment.paidAt)}` : ''}
-                        {payment.paymentMode === 'virement' ? ` · ${t('fields.modeTransfer')}` : payment.paymentMode === 'cheque' ? ` · ${t('fields.modeCheck')}` : payment.paymentMode ? ` · ${t('fields.modeCash')}` : ''}
+                        {payment.paymentMode === 'virement' ? ` · ${t('fields.modeTransfer')}` : payment.paymentMode === 'cheque' ? ` · ${t('fields.modeCheck')}` : payment.paymentMode === 'versement' ? ` · ${t('fields.modeVersement')}` : payment.paymentMode ? ` · ${t('fields.modeCash')}` : ''}
                       </span>
                       <span className="font-medium">{formatMad(payment.amount)}</span>
                     </li>
@@ -791,17 +792,24 @@ export default function PointageWorkerSummary({
                         <Td mac>
                           <input
                             className={cellClass(locked)}
+                            type="number"
+                            min={0}
+                            step={1}
                             readOnly={locked}
-                            value={e.bonus}
-                            onChange={(ev) => patch(l, { bonus: ev.target.value })}
+                            title={t('msg.overtimeFormula')}
+                            value={e.overtimeHours}
+                            onChange={(ev) => patch(l, { overtimeHours: ev.target.value })}
                           />
+                          <span className="mt-0.5 block text-[10px] text-gic-muted">
+                            {formatMad(overtimePay(num(e.overtimeHours), l.workforce.dailySalary || 0))}
+                          </span>
                         </Td>
                         <Td mac className="font-medium">
-                          {formatMad(amountDue(lineWage(l, e).sum, num(e.advance), num(e.bonus)))}
+                          {formatMad(amountDue(lineWage(l, e).sum, num(e.advance), overtimePay(num(e.overtimeHours), lineWage(l, e).rate)))}
                         </Td>
                         <Td mac>
                           {(() => {
-                            const due = amountDue(lineWage(l, e).sum, num(e.advance), num(e.bonus));
+                            const due = amountDue(lineWage(l, e).sum, num(e.advance), overtimePay(num(e.overtimeHours), lineWage(l, e).rate));
                             const state = payState(due, num(e.advance));
                             const chip = state === 'paid' ? 'mac-chip-green' : state === 'partial' ? 'mac-chip-orange' : 'mac-chip-blue';
                             return (
@@ -903,6 +911,7 @@ export default function PointageWorkerSummary({
               <option value="especes">{t('fields.modeCash')}</option>
               <option value="virement">{t('fields.modeTransfer')}</option>
               <option value="cheque">{t('fields.modeCheck')}</option>
+              <option value="versement">{t('fields.modeVersement')}</option>
             </Select>
             <Textarea label={t('fields.remark')} value={payRemark} onChange={(e) => setPayRemark(e.target.value)} rows={2} />
             <p className="text-[11px] text-gic-muted">{t('msg.debitBalanceHint')}</p>

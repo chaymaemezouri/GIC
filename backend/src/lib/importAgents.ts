@@ -1,5 +1,5 @@
-import * as XLSX from 'xlsx';
 import { prisma } from './prisma.js';
+import { mapRows, type ColumnSpec } from './excelColumns.js';
 import { nextReference } from './references.js';
 import { requiredCinPhoneError } from './requiredContact.js';
 import {
@@ -31,6 +31,7 @@ export async function importAgentRows(rows: AgentImportRow[]) {
     const { firstName, lastName, email, phone1, phone2, address } = row;
     if (!firstName || !lastName) {
       skipped++;
+      errors.push(`Ligne ${line} : prénom ou nom manquant`);
       continue;
     }
     const contactError = requiredCinPhoneError({
@@ -116,16 +117,22 @@ export function parseCsvAgentRows(csv: string): AgentImportRow[] {
   return rows;
 }
 
+const AGENT_COLUMNS: ColumnSpec[] = [
+  { key: 'firstName', aliases: ['prenom', 'firstname'], fallback: 0 },
+  { key: 'lastName', aliases: ['nom', 'lastname'], avoid: ['prenom'], fallback: 1 },
+  { key: 'email', aliases: ['email', 'e-mail', 'mail'], fallback: 2 },
+  { key: 'phone1', aliases: ['telephone 1', 'telephone', 'tel 1', 'tel1', 'gsm', 'portable', 'mobile', 'phone', 'tel'], avoid: ['telephone 2', 'tel 2', 'tel2', 'phone 2', 'phone2'], fallback: 3 },
+  { key: 'phone2', aliases: ['telephone 2', 'tel 2', 'tel2', 'phone 2', 'phone2'], fallback: 4 },
+  { key: 'address', aliases: ['adresse', 'address'], fallback: 5 },
+];
+
 export function parseExcelAgentRows(buffer: Buffer): AgentImportRow[] {
-  const wb = XLSX.read(buffer, { type: 'buffer' });
-  const sheet = wb.Sheets[wb.SheetNames[0]];
-  const data = XLSX.utils.sheet_to_json<Record<string, string>>(sheet, { defval: '' });
-  return data.map((row) => ({
-    firstName: String(row['Prénom'] || row.Prenom || row.firstName || '').trim(),
-    lastName: String(row['Nom'] || row.lastName || '').trim(),
-    email: String(row.Email || row.email || '').trim(),
-    phone1: String(row['Téléphone'] || row.Telephone || row.phone1 || '').trim(),
-    phone2: String(row['Téléphone 2'] || row.phone2 || '').trim(),
-    address: String(row.Adresse || row.address || '').trim(),
-  })).filter((r) => r.firstName && r.lastName);
+  return mapRows(buffer, AGENT_COLUMNS).map((row) => ({
+    firstName: row.firstName,
+    lastName: row.lastName,
+    email: row.email,
+    phone1: row.phone1,
+    phone2: row.phone2,
+    address: row.address,
+  }));
 }

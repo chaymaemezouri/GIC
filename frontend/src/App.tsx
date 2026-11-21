@@ -9,6 +9,7 @@ import ForbiddenPage from './pages/ForbiddenPage';
 import { FEATURE_FLAGS } from './lib/featureFlags';
 import { useI18n } from './i18n/I18nContext';
 import { PdfPreviewHost } from './components/PdfPreview';
+import { PrintChoiceHost } from './components/PrintChoiceModal';
 
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const ClientsPage = lazy(() => import('./pages/ClientsPage'));
@@ -41,6 +42,7 @@ const MandantDetailPage = lazy(() => import('./pages/MandantDetailPage'));
 const LocationsPage = lazy(() => import('./pages/LocationsPage'));
 const LocationDetailPage = lazy(() => import('./pages/LocationDetailPage'));
 const FournisseursPage = lazy(() => import('./pages/FournisseursPage'));
+const FournisseursComptesPage = lazy(() => import('./pages/FournisseursComptesPage'));
 const FournisseurDetailPage = lazy(() => import('./pages/FournisseurDetailPage'));
 const WorkforcePage = lazy(() => import('./pages/WorkforcePage'));
 const WorkforceDetailPage = lazy(() => import('./pages/WorkforceDetailPage'));
@@ -53,6 +55,7 @@ const ProjetsPage = lazy(() => import('./pages/ProjetsPage'));
 const ProjectDetailPage = lazy(() => import('./pages/ProjectDetailPage'));
 const BienDetailPage = lazy(() => import('./pages/BienDetailPage'));
 const SalairesHubPage = lazy(() => import('./pages/SalairesHubPage'));
+const CnssPage = lazy(() => import('./pages/CnssPage'));
 const SalaireDetailPage = lazy(() => import('./pages/SalaireDetailPage'));
 const AuditPage = lazy(() => import('./pages/AuditPage'));
 const AuditDetailPage = lazy(() => import('./pages/AuditDetailPage'));
@@ -114,6 +117,7 @@ export default function App() {
       <DialogProvider>
         <BrowserRouter>
         <PdfPreviewHost />
+        <PrintChoiceHost />
         <Suspense fallback={<PageLoader />}>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
@@ -157,6 +161,7 @@ export default function App() {
               <Route path="caisse/:id" element={<LegacyCaisseToBalance />} />
               {ComptabilitePage && <Route path="comptabilite" element={<ComptabilitePage />} />}
               <Route path="salaires" element={<SalairesHubPage />} />
+              <Route path="cnss" element={<CnssPage />} />
               <Route path="salaires/:id" element={<SalaireDetailPage />} />
               <Route path="avancement" element={<AvancementPage />} />
               <Route path="maintenance" element={<MaintenancePage />} />
@@ -166,6 +171,7 @@ export default function App() {
               <Route path="achats" element={<AchatsPage />} />
               <Route path="achats/:id" element={<AchatDetailPage />} />
               <Route path="fournisseurs" element={<FournisseursPage />} />
+              <Route path="fournisseurs/comptes" element={<FournisseursComptesPage />} />
               <Route path="fournisseurs/:id" element={<FournisseurDetailPage />} />
               <Route path="chantiers" element={<ChantiersPage />} />
               <Route path="chantiers/:id" element={<ChantierDetailPage />} />

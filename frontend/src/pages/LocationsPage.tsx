@@ -344,6 +344,7 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
         [t('listPrint.search'), q],
         [t('fields.tenant'), client ? `${client.reference} — ${client.lastName}` : ''],
         [t('listPrint.status'), statusFilter && statusFilters.find((f) => f.id === statusFilter)?.label],
+        [t('siteOps.paymentOverdue'), payFilter === 'retard' ? t('siteOps.paymentOverdue') : ''],
       ],
       columns: [
         { label: t('columns.ref'), value: (r) => r.reference },
@@ -370,7 +371,7 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
   const payFilters = [
     { id: '', label: t('common.allFeminine') },
     { id: 'paye', label: t('rental.paidPlural') },
-    { id: 'retard', label: t('rental.overdue') },
+    { id: 'retard', label: t('siteOps.paymentOverdue') },
     { id: 'a_payer', label: t('rental.toPay') },
   ];
 
@@ -461,7 +462,7 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
                 }}
                 options={[
                   { value: '', label: t('common.allProperties') },
-                  ...propertyChoices.map((p) => ({ value: p.id, label: `${p.reference} — ${p.name}` })),
+                  ...propertyChoices.map((p) => ({ value: p.id, label: p.name })),
                 ]}
                 className="w-56 shrink-0"
               />
@@ -561,7 +562,7 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
                         load(1, { clientId: c.id, propertyId: '' });
                       }}
                     >
-                      <span className="truncate">{c.reference} — {c.lastName}</span>
+                      <span className="truncate">{c.firstName} {c.lastName}</span>
                       {clientFilter === c.id && <Check size={13} strokeWidth={2.5} className="mac-filter-menu-check" />}
                     </button>
                   ))}
@@ -680,7 +681,7 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
                       </Link>
                       )}
                       <MacActionBtn icon={Pencil} tone="orange" title={r.pending ? t('actions.newRental') : t('common.edit')} onClick={() => (r.pending ? openCreate(r.property.id) : openEdit(r))} />
-                      {!r.pending && r.status === 'active' && (
+                      {!r.pending && (
                         <MacActionBtn icon={Wallet} tone="green" title={t('actions.payment')} onClick={() => setPayOpen(r.id)} />
                       )}
                       {!r.pending && (

@@ -2,7 +2,7 @@ import { appAlert } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Ban, Printer, Wallet, ExternalLink, FileText, Home, User, Building2, Info, Calendar, History, Trash2 } from 'lucide-react';
-import { api, fetchClientList, fetchPropertyList, formatDate, formatMad, uploadForm } from '../lib/api';
+import { api, fetchClientList, fetchPropertyList, formatDate, formatDateTime, formatMad, uploadForm } from '../lib/api';
 import {
   Btn, Card, Input, KpiCard, MacActionBtn, Modal, Select, StatusPill, TableWrap, Td, Th,
   PageBackLink,
@@ -650,6 +650,7 @@ export default function VenteDetailPage() {
           <PaymentSchedulePanel
             entityType="sales"
             entityId={id}
+            reference={sale.reference}
             schedules={sale.schedules || []}
             onReload={load}
             canEdit={!closed}
@@ -849,7 +850,7 @@ export default function VenteDetailPage() {
                     {h.details && <p className="mac-row-subtitle">{h.details}</p>}
                   </div>
                   <div className="mac-row-meta shrink-0 text-right">
-                    <p className="mac-row-meta-value">{formatDate(h.createdAt)}</p>
+                    <p className="mac-row-meta-value">{formatDateTime(h.createdAt)}</p>
                     <p className="mac-row-subtitle !mt-0">
                       {h.user ? `${h.user.firstName} ${h.user.lastName}` : '—'}
                     </p>

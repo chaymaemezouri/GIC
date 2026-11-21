@@ -136,16 +136,19 @@ export default function WorkforcePage({ mode = 'main_oeuvre' }: { mode?: Workfor
     return qs;
   }
 
-  function load(pageNum = page, overrides?: { category?: string; groupe?: string; active?: string; declared?: string; chantierId?: string }) {
+  function load(pageNum = page, overrides?: { q?: string; category?: string; groupe?: string; active?: string; declared?: string; chantierId?: string; sort?: string; order?: SortOrder }) {
     setLoading(true);
     setError('');
     const qs = new URLSearchParams();
-    if (q) qs.set('q', q);
+    const qVal = overrides?.q !== undefined ? overrides.q : q;
     const cat = overrides?.category !== undefined ? overrides.category : (isChauffeur ? CHAUFFEUR_CATEGORY : categoryFilter);
     const grp = overrides?.groupe !== undefined ? overrides.groupe : groupeFilter;
     const act = overrides?.active !== undefined ? overrides.active : activeFilter;
     const decl = overrides?.declared !== undefined ? overrides.declared : declaredFilter;
     const ch = overrides?.chantierId !== undefined ? overrides.chantierId : chantierFilter;
+    const sortVal = overrides?.sort ?? sort;
+    const orderVal = overrides?.order ?? order;
+    if (qVal) qs.set('q', qVal);
     if (!isChauffeur && cat) qs.set('category', cat);
     appendScope(qs);
     if (grp) qs.set('groupe', grp);
@@ -153,8 +156,8 @@ export default function WorkforcePage({ mode = 'main_oeuvre' }: { mode?: Workfor
     if (decl) qs.set('declared', decl);
     if (ch) qs.set('chantierId', ch);
     if (isChauffeur) qs.set('salaryPeriod', driverMode);
-    qs.set('sort', sort);
-    qs.set('order', order);
+    qs.set('sort', sortVal);
+    qs.set('order', orderVal);
     qs.set('page', String(pageNum));
     qs.set('limit', String(PAGE_SIZE));
     Promise.all([
@@ -285,22 +288,48 @@ export default function WorkforcePage({ mode = 'main_oeuvre' }: { mode?: Workfor
 
   async function doImport(e: React.FormEvent) {
     e.preventDefault();
-    let res: { created: number; skipped: number; errors: string[]; duplicates?: ImportDuplicateItem[] };
-    if (importMode === 'xlsx') {
-      if (!importFile) return;
-      const fd = new FormData();
-      fd.append('file', importFile);
-      res = await uploadForm('/chantiers/workforce/import/xlsx', fd);
-      setImportFile(null);
-    } else {
-      res = await api('/chantiers/workforce/import/csv', { method: 'POST', body: JSON.stringify({ csv: importCsv }) });
-      setImportCsv('');
+    try {
+      let res: { created: number; skipped: number; errors: string[]; duplicates?: ImportDuplicateItem[] };
+      if (importMode === 'xlsx') {
+        if (!importFile) return;
+        const fd = new FormData();
+        fd.append('file', importFile);
+        res = await uploadForm('/chantiers/workforce/import/xlsx', fd);
+        setImportFile(null);
+      } else {
+        res = await api('/chantiers/workforce/import/csv', { method: 'POST', body: JSON.stringify({ csv: importCsv }) });
+        setImportCsv('');
+      }
+      const detail = (res.errors || []).slice(0, 3).join(' · ');
+      setImportResult(`${t('msg.createdSkipped', { created: res.created, skipped: res.skipped })}${detail ? ` — ${detail}` : ''}`);
+      setDuplicates(res.duplicates || []);
+      if (res.errors?.length) await alertCinDuplicateLines(res.errors);
+      if (res.created > 0) {
+        setQ('');
+        setCategoryFilter(isChauffeur ? CHAUFFEUR_CATEGORY : '');
+        setGroupeFilter('');
+        setActiveFilter('');
+        setDeclaredFilter('');
+        setChantierFilter('');
+        setSort('createdAt');
+        setOrder('desc');
+        load(1, {
+          q: '',
+          category: isChauffeur ? CHAUFFEUR_CATEGORY : '',
+          groupe: '',
+          active: '',
+          declared: '',
+          chantierId: '',
+          sort: 'createdAt',
+          order: 'desc',
+        });
+      } else {
+        load(1);
+      }
+      setPage(1);
+    } catch (err) {
+      setImportResult(err instanceof Error ? err.message : t('msg.importError'));
     }
-    setImportResult(t('msg.createdSkipped', { created: res.created, skipped: res.skipped }));
-    setDuplicates(res.duplicates || []);
-    if (res.errors?.length) await alertCinDuplicateLines(res.errors);
-    load(1);
-    setPage(1);
   }
 
   function printList() {
@@ -430,7 +459,10 @@ export default function WorkforcePage({ mode = 'main_oeuvre' }: { mode?: Workfor
             />
             <MacSelect
               value={sort}
-              onChange={setSort}
+              onChange={(v) => {
+                setSort(v);
+                if (v === 'createdAt') setOrder('desc');
+              }}
               options={sortOptions}
               className="w-40 shrink-0"
             />
@@ -743,7 +775,7 @@ export default function WorkforcePage({ mode = 'main_oeuvre' }: { mode?: Workfor
               <input type="file" accept=".xlsx,.xls" className="text-[12px]" onChange={(e) => setImportFile(e.target.files?.[0] || null)} />
             </>
           )}
-          {importResult && <p className="text-[12px] text-gic-emerald">{importResult}</p>}
+          {importResult && <p className={`text-[12px] ${importResult.startsWith('0 ') ? 'text-gic-coral' : 'text-gic-emerald'}`}>{importResult}</p>}
         </form>
       </Modal>
       <ImportDuplicatesModal items={duplicates} onClose={() => setDuplicates([])} onChanged={() => load(1)} />

@@ -4,15 +4,63 @@ import { printWithCompany } from '../lib/companyPrint';
 import { joinPrintSections, type PrintSection } from '../lib/printBlocks';
 import { Btn, Modal } from './ui';
 
+export type PrintChoiceRequest = {
+  title: string;
+  subtitle?: string;
+  landscape?: boolean;
+  metaRight?: string;
+  sections: PrintSection[];
+  /** Remplace le découpage en feuilles. Sert aux listes (une seule table, colonnes cochées). */
+  compose?: (chosen: PrintSection[]) => string;
+};
+
+const PRINT_CHOICE_EVENT = 'gic-print-choice';
+
+export function requestPrintChoice(request: PrintChoiceRequest) {
+  window.dispatchEvent(new CustomEvent(PRINT_CHOICE_EVENT, { detail: request }));
+}
+
+export function PrintChoiceHost() {
+  const [request, setRequest] = useState<PrintChoiceRequest | null>(null);
+  useEffect(() => {
+    const onRequest = (event: Event) => {
+      setRequest((event as CustomEvent<PrintChoiceRequest>).detail);
+    };
+    window.addEventListener(PRINT_CHOICE_EVENT, onRequest);
+    return () => window.removeEventListener(PRINT_CHOICE_EVENT, onRequest);
+  }, []);
+  if (!request) return null;
+  return (
+    <PrintChoiceModal
+      open
+      title={request.title}
+      subtitle={request.subtitle}
+      landscape={request.landscape}
+      metaRight={request.metaRight}
+      sections={request.sections}
+      compose={request.compose}
+      onClose={() => setRequest(null)}
+    />
+  );
+}
+
 export function PrintChoiceModal({
   open,
   title,
+  subtitle,
+  landscape,
+  metaRight,
   sections,
+  compose,
   onClose,
 }: {
   open: boolean;
   title: string;
+  subtitle?: string;
+  landscape?: boolean;
+  metaRight?: string;
   sections: PrintSection[];
+  compose?: (chosen: PrintSection[]) => string;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -38,7 +86,10 @@ export function PrintChoiceModal({
     if (!chosen.length) return;
     void printWithCompany({
       title,
-      bodyHtml: joinPrintSections(chosen),
+      subtitle,
+      landscape,
+      metaRight,
+      bodyHtml: compose ? compose(chosen) : joinPrintSections(chosen),
     });
     onClose();
   }

@@ -1,6 +1,6 @@
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Download, Printer, X } from 'lucide-react';
-import { PdfPages, isPdfFile, rawPdfUrl } from '../components/PdfPreview';
+import { PdfPages, isPdfFile, printOriginalFile, rawPdfUrl } from '../components/PdfPreview';
 import { useI18n } from '../i18n/I18nContext';
 
 /** Page pleine pour un PDF ouvert directement (facture, reçu, scan). */
@@ -24,7 +24,7 @@ export default function FilePreviewPage() {
         <a href={isPdfFile(src) ? rawPdfUrl(src) : src} download className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[12px] hover:bg-white/20">
           <Download size={14} /> {t('common.download')}
         </a>
-        <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[12px] hover:bg-white/20" onClick={() => window.print()}>
+        <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[12px] hover:bg-white/20" onClick={() => printOriginalFile(src)}>
           <Printer size={14} /> {t('common.print')}
         </button>
         <button type="button" className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/10 hover:bg-white/20" onClick={() => navigate(-1)} title={t('common.close')}>
@@ -33,7 +33,7 @@ export default function FilePreviewPage() {
       </div>
       <div className="min-h-0 flex-1 overflow-auto px-4 pb-8">
         {isPdfFile(src) ? (
-          <PdfPages url={src} onReady={print ? () => window.print() : undefined} />
+          <PdfPages url={src} onReady={print ? () => printOriginalFile(src) : undefined} />
         ) : (
           <img src={src} alt={name} className="mx-auto block max-h-[85vh] max-w-full bg-white shadow-lg" />
         )}

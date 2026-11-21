@@ -86,7 +86,56 @@ export function rawPdfUrl(src: string) {
 export function requestPdfPreview(src: string, print = false, title?: string) {
   const uploaded = uploadPathname(src);
   const path = previewFilePath(src) || (uploaded && OFFICE_EXT.test(uploaded) ? uploaded : null) || src;
-  window.dispatchEvent(new CustomEvent(EVENT, { detail: { src: path, print, title } }));
+  if (print) {
+    printOriginalFile(path);
+    return;
+  }
+  window.dispatchEvent(new CustomEvent(EVENT, { detail: { src: path, print: false, title } }));
+}
+
+/** Imprime le fichier déposé tel quel, sans feuille d'en-tête ni référence. */
+export function printOriginalFile(src: string) {
+  const path = (previewFilePath(src) || uploadPathname(src) || src).split('?')[0];
+  if (isPdfFile(path)) {
+    printPdfFrame(rawPdfUrl(path));
+    return;
+  }
+  if (PREVIEW_EXT.test(path)) {
+    printImageAsIs(path);
+    return;
+  }
+  window.dispatchEvent(new CustomEvent(EVENT, { detail: { src: path, print: true } }));
+}
+
+function printPdfFrame(url: string) {
+  const frame = document.createElement('iframe');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText = 'position:fixed;width:1px;height:1px;border:0;opacity:0;pointer-events:none';
+  frame.src = url;
+  document.body.appendChild(frame);
+  frame.onload = () => {
+    window.setTimeout(() => {
+      frame.contentWindow?.focus();
+      frame.contentWindow?.print();
+    }, 400);
+    window.setTimeout(() => frame.remove(), 60000);
+  };
+}
+
+function printImageAsIs(url: string) {
+  const win = window.open('', '_blank');
+  if (!win) return;
+  const safe = url.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  win.document.write(`<!doctype html><html><head><title></title><style>
+    @page { margin: 0; size: auto; }
+    html, body { margin: 0; background: #fff; }
+    img { display: block; width: auto; height: auto; }
+  </style></head><body><img src="${safe}" alt="" /></body></html>`);
+  win.document.close();
+  const img = win.document.querySelector('img');
+  if (!img) return;
+  if (img.complete) win.print();
+  else img.addEventListener('load', () => win.print());
 }
 
 type SheetData = { name: string; rows: string[][] };
@@ -397,7 +446,11 @@ export function PdfPreviewHost() {
         <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[12px] hover:bg-white/20" onClick={() => { void saveNamed(downloadUrl, name); }}>
           <Download size={14} /> {t('common.download')}
         </button>
-        <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[12px] hover:bg-white/20" onClick={() => window.print()}>
+        <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[12px] hover:bg-white/20" onClick={() => {
+          const path = item.src.split('?')[0];
+          if (isPdfFile(path) || (PREVIEW_EXT.test(path) && !isSheetFile(path) && !isWordFile(path))) printOriginalFile(item.src);
+          else window.print();
+        }}>
           <Printer size={14} /> {t('common.print')}
         </button>
         <button type="button" className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/10 hover:bg-white/20" onClick={() => setItem(null)} title={t('common.close')}>

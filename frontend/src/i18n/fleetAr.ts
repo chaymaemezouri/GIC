@@ -53,7 +53,7 @@ const fleetAr: Dict = {
   },
   kind: { engin: 'آلية', materiel: 'معدة' },
   kindPlural: { engin: 'الآليات', materiel: 'المعدات' },
-  ownership: { personnel: 'ملكية', loue: 'كراء' },
+  ownership: { personnel: 'ملكية', loue: 'كراء', achete: 'مشترى' },
   mode: { propriete: 'ملكية', location: 'كراء' },
   status: {
     disponible: 'متاحة',
@@ -130,7 +130,7 @@ const fleetAr: Dict = {
     a_reparer: 'تحتاج إصلاحًا',
     hors_service: 'خارج الخدمة',
   },
-  paymentMode: { especes: 'نقدًا', virement: 'تحويل', cheque: 'شيك', carte: 'بطاقة' },
+  paymentMode: { especes: 'نقدًا', virement: 'تحويل', cheque: 'شيك', carte: 'بطاقة', versement: 'تسديد' },
   docCat: {
     carte_grise: 'البطاقة الرمادية',
     assurance: 'التأمين',
@@ -273,6 +273,7 @@ const fleetAr: Dict = {
     plannedHours: 'الساعات المتوقعة',
     provider: 'مقدم الخدمة',
     purchasePrice: 'ثمن الاقتناء',
+    linkedPurchase: 'الشراء المرتبط',
     releaseRental: 'إرجاع إلى المكري (نهاية الكراء)',
     remark: 'ملاحظة',
     rentalContract: 'العقد',

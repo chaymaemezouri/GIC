@@ -6,6 +6,10 @@ import { audit } from '../lib/audit.js';
 import { sendExcel } from '../lib/exportExcel.js';
 import { actionFilterClause, entityFilterClause } from '../lib/auditFilters.js';
 import { syncLateDocumentNotifications } from '../lib/documentFees.js';
+import { roundSalaryAmount } from '../lib/salaryAmount.js';
+import { baseSalaryForPeriod, normalizeSalaryPeriod } from '../lib/staffSalaryPeriod.js';
+import { computeStaffNet } from '../lib/staffPrint.js';
+import { globalSearch } from '../lib/globalSearch.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -45,103 +49,7 @@ function buildDropdownWhere(q: string, category: string, active: string) {
 }
 
 router.get('/search', async (req, res) => {
-  const q = String(req.query.q || '').trim();
-  if (!q || q.length < 2) return res.json({ results: [] });
-
-  const [clients, properties, sales, chantiers, engins, documents, workers] = await Promise.all([
-    prisma.client.findMany({
-      where: {
-        OR: [
-          { firstName: { contains: q } },
-          { lastName: { contains: q } },
-          { reference: { contains: q } },
-          { email: { contains: q } },
-        ],
-      },
-      take: 5,
-    }),
-    prisma.property.findMany({
-      where: {
-        OR: [{ name: { contains: q } }, { reference: { contains: q } }],
-      },
-      take: 5,
-    }),
-    prisma.sale.findMany({
-      where: { reference: { contains: q } },
-      take: 5,
-      include: { client: true },
-    }),
-    prisma.chantier.findMany({
-      where: { name: { contains: q } },
-      take: 5,
-    }),
-    prisma.engin.findMany({
-      where: {
-        OR: [{ matricule: { contains: q } }, { brand: { contains: q } }],
-      },
-      take: 5,
-    }),
-    prisma.document.findMany({
-      where: { name: { contains: q } },
-      take: 5,
-    }),
-    prisma.workforce.findMany({
-      where: {
-        OR: [
-          { firstName: { contains: q } },
-          { lastName: { contains: q } },
-          { cin: { contains: q } },
-        ],
-      },
-      take: 5,
-    }),
-  ]);
-
-  const results = [
-    ...clients.map((c) => ({
-      type: 'client',
-      id: c.id,
-      label: `${c.reference} — ${c.firstName} ${c.lastName}`,
-      path: `/clients/${c.id}`,
-    })),
-    ...properties.map((p) => ({
-      type: 'bien',
-      id: p.id,
-      label: `${p.reference} — ${p.name}`,
-      path: `/biens/${p.id}`,
-    })),
-    ...sales.map((s) => ({
-      type: 'vente',
-      id: s.id,
-      label: `${s.reference} — ${s.client.firstName} ${s.client.lastName}`,
-      path: `/ventes/${s.id}`,
-    })),
-    ...chantiers.map((c) => ({
-      type: 'chantier',
-      id: c.id,
-      label: c.name,
-      path: `/chantiers/${c.id}`,
-    })),
-    ...engins.map((e) => ({
-      type: 'engin',
-      id: e.id,
-      label: `${e.matricule || ''} ${e.brand || ''}`.trim(),
-      path: `/engins/${e.id}`,
-    })),
-    ...workers.map((w) => ({
-      type: 'ouvrier',
-      id: w.id,
-      label: `${w.firstName} ${w.lastName}`,
-      path: w.category === 'Chauffeur' ? `/chauffeurs/${w.id}` : `/main-oeuvre/${w.id}`,
-    })),
-    ...documents.map((d) => ({
-      type: 'document',
-      id: d.id,
-      label: d.name,
-      path: `/documents/${d.id}`,
-    })),
-  ];
-
+  const results = await globalSearch(String(req.query.q || ''));
   res.json({ results });
 });
 
@@ -740,7 +648,14 @@ router.get('/salaires/virement-candidates', async (req, res) => {
     bankName: string | null;
     rib: string | null;
     category?: string | null;
+    amount: number;
   };
+
+  const now = new Date();
+  const periodYear = Number(req.query.periodYear) || now.getFullYear();
+  const periodMonth = Number(req.query.periodMonth) || now.getMonth() + 1;
+  const from = new Date(periodYear, periodMonth - 1, 1);
+  const to = new Date(periodYear, periodMonth, 0, 23, 59, 59, 999);
 
   const rows: Row[] = [];
 
@@ -757,9 +672,49 @@ router.get('/salaires/virement-candidates', async (req, res) => {
         rib: true,
         category: true,
         salaryPeriod: true,
+        dailySalary: true,
+        monthlySalary: true,
       },
     });
+    const workerIds = workers.map((w) => w.id);
+    const [pointages, payrolls] = workerIds.length
+      ? await Promise.all([
+          prisma.pointage.findMany({
+            where: { workforceId: { in: workerIds }, validated: true, date: { gte: from, lte: to } },
+            select: { workforceId: true, totalDay: true, advance: true, bonus: true, dayRate: true },
+          }),
+          prisma.workforcePayrollRecord.findMany({
+            where: { workforceId: { in: workerIds }, periodYear, periodMonth },
+            select: { workforceId: true, amountPaid: true },
+          }),
+        ])
+      : [[], []];
+    const daysByWorker = new Map<string, typeof pointages>();
+    for (const line of pointages) {
+      const list = daysByWorker.get(line.workforceId) || [];
+      list.push(line);
+      daysByWorker.set(line.workforceId, list);
+    }
+    const paidByWorker = new Map<string, number>();
+    for (const record of payrolls) {
+      paidByWorker.set(record.workforceId, (paidByWorker.get(record.workforceId) || 0) + record.amountPaid);
+    }
     for (const w of workers) {
+      const monthly = String(w.salaryPeriod || '').toLowerCase() === 'mois';
+      const lines = daysByWorker.get(w.id) || [];
+      let brut = 0;
+      let advances = 0;
+      let bonuses = 0;
+      for (const line of lines) {
+        const rate = w.dailySalary > 0 ? w.dailySalary : (line.dayRate || 0);
+        brut += line.totalDay * rate;
+        advances += line.advance;
+        bonuses += line.bonus;
+      }
+      const net = monthly
+        ? roundSalaryAmount(Number(w.monthlySalary) || 0)
+        : Math.max(0, roundSalaryAmount(brut) + roundSalaryAmount(bonuses) - roundSalaryAmount(advances));
+      const remaining = Math.max(0, net - roundSalaryAmount(paidByWorker.get(w.id) || 0));
       rows.push({
         id: `w:${w.id}`,
         source: 'ouvrier',
@@ -768,7 +723,8 @@ router.get('/salaires/virement-candidates', async (req, res) => {
         cin: w.cin,
         bankName: w.bankName,
         rib: w.rib,
-        category: w.category || (w.salaryPeriod === 'mois' ? 'Mensuel' : 'Journalier'),
+        category: w.category || (monthly ? 'Mensuel' : 'Journalier'),
+        amount: remaining,
       });
     }
   }
@@ -786,9 +742,35 @@ router.get('/salaires/virement-candidates', async (req, res) => {
         rib: true,
         bankAccount: true,
         jobTitle: true,
+        monthlySalary: true,
+        salaryPeriod: true,
       },
     });
+    const records = staff.length
+      ? await prisma.internalStaffSalaryRecord.findMany({
+          where: { periodYear, periodMonth, staffId: { in: staff.map((s) => s.id) } },
+          select: { staffId: true, baseSalary: true, bonus: true, deduction: true, advance: true, status: true },
+        })
+      : [];
+    const byStaff = new Map<string, typeof records>();
+    for (const record of records) {
+      const list = byStaff.get(record.staffId) || [];
+      list.push(record);
+      byStaff.set(record.staffId, list);
+    }
     for (const s of staff) {
+      const list = byStaff.get(s.id) || [];
+      let net = 0;
+      let paid = 0;
+      if (!list.length) {
+        net = computeStaffNet(baseSalaryForPeriod(s.monthlySalary, normalizeSalaryPeriod(s.salaryPeriod))).net;
+      } else {
+        for (const rec of list) {
+          const due = computeStaffNet(rec.baseSalary, rec.bonus, rec.deduction, rec.advance).net;
+          net += due;
+          if (rec.status === 'payé') paid += due;
+        }
+      }
       rows.push({
         id: `e:${s.id}`,
         source: 'equipe',
@@ -798,6 +780,7 @@ router.get('/salaires/virement-candidates', async (req, res) => {
         bankName: s.bankName,
         rib: s.rib || s.bankAccount,
         category: s.jobTitle,
+        amount: Math.max(0, net - paid),
       });
     }
   }

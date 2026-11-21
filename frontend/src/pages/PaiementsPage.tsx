@@ -279,6 +279,7 @@ export default function PaiementsPage() {
     { id: 'virement', label: t('fields.modeTransfer') },
     { id: 'cheque', label: t('fields.modeCheck') },
     { id: 'carte', label: t('fields.modeCard') },
+    { id: 'versement', label: t('fields.modeVersement') },
   ];
 
   const hasActiveFilters = !!typeFilter || !!modeFilter;

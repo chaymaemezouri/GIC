@@ -1,16 +1,18 @@
-import { extractLegacyPrintBody, printWithCompany } from '../lib/companyPrint';
+import { printFieldGrid, printTable, type PrintSection } from '../lib/printBlocks';
 import { appAlert, appConfirm } from '../lib/dialog';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Plus, Building2, Pencil, Trash2, Printer, Home, Layers, History, Eye, TrendingUp, KeyRound, FileText, ExternalLink, Upload, MapPin, Image, HardHat, Camera, Wallet, Images, LayoutGrid, PanelTop, Info, MessageCircle, CheckCircle2, XCircle, CircleDashed } from 'lucide-react';
-import { api, formatDate, formatMad, uploadForm, uploadDocument } from '../lib/api';
+import { Plus, Building2, Pencil, Trash2, Printer, Home, Layers, History, Eye, TrendingUp, KeyRound, FileText, ExternalLink, Upload, MapPin, Image, HardHat, Camera, Wallet, Images, LayoutGrid, PanelTop, Info, MessageCircle, CheckCircle2, XCircle, CircleDashed, GripVertical } from 'lucide-react';
+import { api, formatDate, formatDateTime, formatMad, uploadForm, uploadDocument } from '../lib/api';
 import { googleMapsSearchUrl, projectLocationQuery } from '../lib/googleMaps';
-import { Btn, PageBackLink, Card, Input, KpiCard, MacActionBtn, Modal, StatusPill, TableWrap, Td, Th } from '../components/ui';
+import { Btn, PageBackLink, Card, Input, KpiCard, MacActionBtn, Modal, StatusPill, TableWrap, Td, Textarea, Th } from '../components/ui';
+import { PrintChoiceModal } from '../components/PrintChoiceModal';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import { useI18n } from '../i18n/I18nContext';
 import { partyLabel } from '../components/PartyNames';
 import { DocumentFileActions } from '../components/DocumentScanner';
 import { DocumentAddButton } from '../components/DocumentAddButton';
+import { DocumentExpiryField } from '../components/DocumentExpiryField';
 import { fileUrl, photoSrc } from '../lib/photoUrl';
 import { requestPdfPreview } from '../components/PdfPreview';
 import { ZoomImage } from '../components/PhotoLightbox';
@@ -57,6 +59,149 @@ function docStateClass(state: ProjectDocStatus) {
   return 'bg-gray-50 text-gic-muted border-gic-border';
 }
 
+type TrancheDraft = {
+  name: string;
+  blocCount: string;
+  floorCount: string;
+  apartmentCount: string;
+  surface: string;
+  maxHeight: string;
+  remark: string;
+};
+
+function countLevels(lots: Array<{
+  floors?: Array<{
+    properties?: Array<{ surface?: number | null }>;
+    _count?: { properties?: number };
+  }>;
+}> = []) {
+  let floors = 0;
+  let apartments = 0;
+  let surface = 0;
+  let withSurface = 0;
+  for (const lot of lots) {
+    for (const floor of lot.floors || []) {
+      floors += 1;
+      const properties = floor.properties || [];
+      apartments += properties.length || floor._count?.properties || 0;
+      for (const property of properties) {
+        const value = Number(property.surface);
+        if (Number.isFinite(value) && value > 0) {
+          surface += value;
+          withSurface += 1;
+        }
+      }
+    }
+  }
+  return { floors, apartments, surface, withSurface };
+}
+
+function countLot(lot: {
+  floors?: Array<{
+    properties?: Array<{ surface?: number | null }>;
+    _count?: { properties?: number };
+  }>;
+}) {
+  const stats = countLevels([lot]);
+  return {
+    floors: stats.floors,
+    apartments: stats.apartments,
+    surface: stats.withSurface > 0 ? Math.round(stats.surface * 100) / 100 : null,
+  };
+}
+
+function countFloor(floor: {
+  properties?: Array<{ surface?: number | null }>;
+  _count?: { properties?: number };
+}) {
+  const properties = floor.properties || [];
+  let surface = 0;
+  let withSurface = 0;
+  for (const property of properties) {
+    const value = Number(property.surface);
+    if (Number.isFinite(value) && value > 0) {
+      surface += value;
+      withSurface += 1;
+    }
+  }
+  return {
+    apartments: properties.length || floor._count?.properties || 0,
+    surface: withSurface > 0 ? Math.round(surface * 100) / 100 : null,
+  };
+}
+
+function countBloc(bloc: {
+  lots?: Array<{
+    floors?: Array<{
+      properties?: Array<{ surface?: number | null }>;
+      _count?: { properties?: number };
+    }>;
+  }>;
+}) {
+  const stats = countLevels(bloc.lots || []);
+  return {
+    lots: (bloc.lots || []).length,
+    floors: stats.floors,
+    apartments: stats.apartments,
+    surface: stats.withSurface > 0 ? Math.round(stats.surface * 100) / 100 : null,
+  };
+}
+
+function countTranche(tranche: {
+  surface?: number | null;
+  blocs?: Array<{
+    lots?: Array<{
+      floors?: Array<{
+        properties?: Array<{ surface?: number | null }>;
+        _count?: { properties?: number };
+      }>;
+    }>;
+  }>;
+}) {
+  let floors = 0;
+  let apartments = 0;
+  let surface = 0;
+  let withSurface = 0;
+  for (const bloc of tranche.blocs || []) {
+    const stats = countLevels(bloc.lots || []);
+    floors += stats.floors;
+    apartments += stats.apartments;
+    surface += stats.surface;
+    withSurface += stats.withSurface;
+  }
+  return {
+    blocs: (tranche.blocs || []).length,
+    floors,
+    apartments,
+    surface: withSurface > 0 ? Math.round(surface * 100) / 100 : tranche.surface ?? null,
+  };
+}
+
+function emptyTrancheDraft(): TrancheDraft {
+  return { name: '', blocCount: '', floorCount: '', apartmentCount: '', surface: '', maxHeight: '', remark: '' };
+}
+
+function trancheToDraft(tranche: {
+  name?: string;
+  blocCount?: number | null;
+  floorCount?: number | null;
+  apartmentCount?: number | null;
+  surface?: number | null;
+  maxHeight?: number | null;
+  remark?: string | null;
+}): TrancheDraft {
+  const text = (value: unknown) => (value == null || value === '' ? '' : String(value));
+  return {
+    name: String(tranche.name || ''),
+    blocCount: text(tranche.blocCount),
+    floorCount: text(tranche.floorCount),
+    apartmentCount: text(tranche.apartmentCount),
+    surface: text(tranche.surface),
+    maxHeight: text(tranche.maxHeight),
+    remark: String(tranche.remark || ''),
+  };
+}
+
 export default function ProjectDetailPage() {
   const { t } = useI18n();
   const { id } = useParams();
@@ -88,9 +233,16 @@ export default function ProjectDetailPage() {
   const [error, setError] = useState('');
   const [modal, setModal] = useState<{ type: string; parentId?: string; editId?: string; editName?: string } | null>(null);
   const [name, setName] = useState('');
+  const [trancheDraft, setTrancheDraft] = useState<TrancheDraft>(emptyTrancheDraft());
+  const [trancheInfoId, setTrancheInfoId] = useState<string | null>(null);
+  const [dragStruct, setDragStruct] = useState<{ kind: string; id: string } | null>(null);
+  const [dragOverStruct, setDragOverStruct] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteMotif, setDeleteMotif] = useState('');
+  const [propertyDeleteId, setPropertyDeleteId] = useState<string | null>(null);
+  const [propertyDeleteMotif, setPropertyDeleteMotif] = useState('');
+  const [printOpen, setPrintOpen] = useState(false);
   const [form, setForm] = useState<ProjectFormData>(emptyProjectForm());
   const [bienOpen, setBienOpen] = useState(false);
   const [editBienId, setEditBienId] = useState<string | null>(null);
@@ -125,6 +277,17 @@ export default function ProjectDetailPage() {
       .then(setProject)
       .catch((err) => setError(err instanceof Error ? err.message : t('common.error')));
   }
+
+  useEffect(() => {
+    if (!trancheInfoId) return;
+    function onPointer(event: MouseEvent) {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('.mac-tranche-pop') || target?.closest('.mac-tranche-open')) return;
+      setTrancheInfoId(null);
+    }
+    document.addEventListener('mousedown', onPointer);
+    return () => document.removeEventListener('mousedown', onPointer);
+  }, [trancheInfoId]);
 
   function loadHistory() {
     if (!id) return;
@@ -420,7 +583,7 @@ export default function ProjectDetailPage() {
     if (!id) return;
     setEditBienId(null);
     setBienFloorLock(null);
-    setBienForm({ ...emptyBienForm(), projectId: id, city: project?.city || '' });
+    setBienForm({ ...emptyBienForm(), projectId: id });
     setBienError('');
     setBienOpen(true);
     setTab('biens');
@@ -430,7 +593,7 @@ export default function ProjectDetailPage() {
     if (!id) return;
     setEditBienId(null);
     setBienFloorLock({ id: floorId, label: floorLabel });
-    setBienForm({ ...emptyBienForm(), projectId: id, floorId, city: project?.city || '' });
+    setBienForm({ ...emptyBienForm(), projectId: id, floorId });
     setBienError('');
     setBienOpen(true);
   }
@@ -480,7 +643,9 @@ export default function ProjectDetailPage() {
 
   async function addOrEditLevel(e: React.FormEvent) {
     e.preventDefault();
-    if (!modal || !name.trim()) return;
+    if (!modal) return;
+    const levelName = modal.type === 'tranche' ? trancheDraft.name : name;
+    if (!levelName.trim()) return;
     try {
       if (modal.editId) {
         const paths: Record<string, string> = {
@@ -489,7 +654,8 @@ export default function ProjectDetailPage() {
           lot: `/immobilier/lots/${modal.editId}`,
           floor: `/immobilier/floors/${modal.editId}`,
         };
-        await api(paths[modal.type], { method: 'PUT', body: JSON.stringify({ name }) });
+        const body = modal.type === 'tranche' ? trancheDraft : { name: levelName };
+        await api(paths[modal.type], { method: 'PUT', body: JSON.stringify(body) });
       } else {
         const paths: Record<string, string> = {
           tranche: `/immobilier/projects/${id}/tranches`,
@@ -497,14 +663,140 @@ export default function ProjectDetailPage() {
           lot: `/immobilier/blocs/${modal.parentId}/lots`,
           floor: `/immobilier/lots/${modal.parentId}/floors`,
         };
-        await api(paths[modal.type], { method: 'POST', body: JSON.stringify({ name }) });
+        const body = modal.type === 'tranche' ? trancheDraft : { name: levelName };
+        await api(paths[modal.type], { method: 'POST', body: JSON.stringify(body) });
       }
       setModal(null);
       setName('');
+      setTrancheDraft(emptyTrancheDraft());
       load();
     } catch (err) {
       await appAlert(err instanceof Error ? err.message : t('common.error'));
     }
+  }
+
+  async function confirmDeleteProperty() {
+    if (!propertyDeleteId || !propertyDeleteMotif.trim()) return;
+    try {
+      await api(`/immobilier/properties/${propertyDeleteId}`, { method: 'DELETE', body: JSON.stringify({ motif: propertyDeleteMotif }) });
+      setPropertyDeleteId(null);
+      setPropertyDeleteMotif('');
+      load();
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    }
+  }
+
+  function placeStructureOrder(current: any, kind: string, parentId: string, list: any[]) {
+    if (kind === 'tranche') return { ...current, tranches: list };
+    return {
+      ...current,
+      tranches: (current.tranches || []).map((tranche: any) => {
+        if (kind === 'bloc') return tranche.id === parentId ? { ...tranche, blocs: list } : tranche;
+        return {
+          ...tranche,
+          blocs: (tranche.blocs || []).map((bloc: any) => {
+            if (kind === 'lot') return bloc.id === parentId ? { ...bloc, lots: list } : bloc;
+            return {
+              ...bloc,
+              lots: (bloc.lots || []).map((lot: any) => (
+                kind === 'floor' && lot.id === parentId ? { ...lot, floors: list } : lot
+              )),
+            };
+          }),
+        };
+      }),
+    };
+  }
+
+  async function moveStructure(kind: string, parentId: string, siblings: { id: string }[], fromId: string, toId: string) {
+    if (!project || fromId === toId) return;
+    const list = [...siblings];
+    const from = list.findIndex((row) => row.id === fromId);
+    const to = list.findIndex((row) => row.id === toId);
+    if (from < 0 || to < 0) return;
+    const [item] = list.splice(from, 1);
+    list.splice(to, 0, item);
+    setProject(placeStructureOrder(project, kind, parentId, list));
+    try {
+      await api(`/immobilier/projects/${id}/structure/order`, {
+        method: 'PUT',
+        body: JSON.stringify({ kind, parentId, ids: list.map((row) => row.id) }),
+      });
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+      load();
+    }
+  }
+
+  function structureGrip(kind: string, idValue: string) {
+    return (
+      <span
+        className="mac-task-grip"
+        draggable
+        title={t('detail.dragTaskOrder')}
+        onDragStart={(e) => {
+          e.stopPropagation();
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', `${kind}:${idValue}`);
+          setDragStruct({ kind, id: idValue });
+        }}
+        onDragEnd={() => { setDragStruct(null); setDragOverStruct(null); }}
+      >
+        <GripVertical size={16} strokeWidth={2.15} />
+      </span>
+    );
+  }
+
+  function structureDrop(kind: string, rowId: string, parentId: string, siblings: { id: string }[]) {
+    return {
+      onDragOver: (e: React.DragEvent) => {
+        if (!dragStruct || dragStruct.kind !== kind || dragStruct.id === rowId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setDragOverStruct(rowId);
+      },
+      onDrop: (e: React.DragEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const raw = e.dataTransfer.getData('text/plain');
+        const splitAt = raw.indexOf(':');
+        const fromKind = splitAt >= 0 ? raw.slice(0, splitAt) : '';
+        const fromId = splitAt >= 0 ? raw.slice(splitAt + 1) : '';
+        if (fromKind === kind && fromId) moveStructure(kind, parentId, siblings, fromId, rowId);
+        setDragStruct(null);
+        setDragOverStruct(null);
+      },
+    };
+  }
+
+  function propertyUnit(p: { id: string; reference: string; name: string; status: string }, tone: 'emerald' | 'amber') {
+    return (
+      <div key={p.id} className="mac-structure-unit">
+        <button type="button" className="mac-structure-unit-open" onClick={() => navigate(`/biens/${p.id}`)}>
+          <Home size={12} className={`shrink-0 ${tone === 'amber' ? 'text-amber-600' : 'text-emerald-600'}`} />
+          <span className="mac-structure-unit-ref">{p.reference}</span>
+          <span className="mac-structure-unit-name truncate">{p.name}</span>
+          <StatusPill status={p.status} quiet />
+        </button>
+        <button
+          type="button"
+          className="mac-structure-unit-edit"
+          title={t('common.edit')}
+          onClick={() => openEditBien(p.id, { keepTab: true })}
+        >
+          <Pencil size={13} />
+        </button>
+        <button
+          type="button"
+          className="mac-structure-unit-delete"
+          title={t('common.delete')}
+          onClick={() => { setPropertyDeleteId(p.id); setPropertyDeleteMotif(''); }}
+        >
+          <Trash2 size={13} />
+        </button>
+      </div>
+    );
   }
 
   async function deleteLevel(type: string, levelId: string) {
@@ -611,85 +903,10 @@ export default function ProjectDetailPage() {
 
 
 
-  async function printStructure() {
-
-    let html = `<h1>${project.name} — Structure</h1>`;
-    for (const t of project.tranches || []) {
-      html += `<h3>Tranche ${t.name}</h3>`;
-      for (const b of t.blocs || []) {
-        html += `<p style="margin-left:16px"><b>Bloc ${b.name}</b></p>`;
-        for (const l of b.lots || []) {
-          html += `<p style="margin-left:32px">Lot ${l.name}</p>`;
-          for (const f of l.floors || []) {
-            html += `<p style="margin-left:48px;font-size:12px">Étage ${f.name}</p>`;
-          }
-        }
-      }
-    }
-    await printWithCompany({ title: `Projet — ${project.name}`, bodyHtml: extractLegacyPrintBody(`<html><head><title>${project.name}</title></head><body style="font-family:sans-serif">${html}</body></html>`, { grid: true }) });
-  }
-
-  async function printFiche() {
+  function openPrint() {
     if (!project) return;
-
-    const totalVal = (project.properties || []).reduce((s: number, p: any) => s + Number(p.price || 0), 0);
-    const chantiersN = project.chantiers?.length ?? 0;
-    const photosN = project.images?.length ?? 0;
-    const ownership = projectOwnershipLabel(project.ownershipType, t);
-    const clientLine = project.client
-      ? `${project.client.reference} — ${project.client.firstName} ${project.client.lastName}`
-      : '—';
-    const biensRows = (project.properties || []).map((p: any) =>
-      `<tr><td>${p.reference || '—'}</td><td>${p.name}</td><td>${p.status}</td><td>${formatMad(p.price)}</td></tr>`
-    ).join('');
-    const chantierRows = (project.chantiers || []).map((ch: any) =>
-      `<tr><td>${ch.name}</td><td>${ch.address || '—'}</td><td>${ch.managerName || '—'}</td><td>${Math.round(ch.progressPct || 0)}%</td></tr>`
-    ).join('');
-    const venteRows = sales.map((s) =>
-      `<tr><td>${s.reference}</td><td>${partyLabel(s.client, s.coClients)}</td><td>${s.property.reference} — ${s.property.name}</td><td>${formatMad(s.netPrice)}</td><td>${s.status}</td></tr>`
-    ).join('');
-    const locationRows = rentals.map((r) =>
-      `<tr><td>${r.reference}</td><td>${partyLabel(r.client, r.coClients)}</td><td>${r.property.reference} — ${r.property.name}</td><td>${formatMad(r.monthlyRent)}</td><td>${r.status}</td></tr>`
-    ).join('');
-    let structureHtml = '';
-    for (const t of project.tranches || []) {
-      structureHtml += `<h4>Tranche ${t.name}</h4>`;
-      for (const b of t.blocs || []) {
-        structureHtml += `<p style="margin-left:12px"><b>Bloc ${b.name}</b></p>`;
-        for (const l of b.lots || []) {
-          structureHtml += `<p style="margin-left:24px">Lot ${l.name}</p>`;
-          for (const f of l.floors || []) {
-            const apps = (f.properties || []).map((p: any) => `${p.reference} ${p.name}`).join(', ');
-            structureHtml += `<p style="margin-left:36px;font-size:11px">Étage ${f.name}${apps ? ` — ${apps}` : ''}</p>`;
-          }
-        }
-      }
-    }
-    await printWithCompany({ title: `Projet — ${project.name}`, bodyHtml: extractLegacyPrintBody(`<html><head><title>Projet ${project.name}</title>
-      <style>body{font-family:sans-serif;padding:24px;font-size:12px}table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid #ccc;padding:6px;text-align:left}h1,h2,h3{margin:12px 0 6px}</style>
-      </head><body>
-      <h1>Fiche projet immobilier 360 — GIC</h1>
-      <h2>${project.reference || '—'} — ${project.name}</h2>
-      <p><b>Type :</b> ${ownership} · <b>Statut :</b> ${project.status}</p>
-      <p><b>Client :</b> ${clientLine}</p>
-      <p><b>Ville :</b> ${project.city || '—'} · <b>Zone catalogue :</b> ${project.location?.name || '—'}</p>
-      <p><b>Adresse :</b> ${project.address || '—'}</p>
-      <p><b>Description :</b> ${project.description || '—'}</p>
-      <p><b>Remarque :</b> ${project.remark || '—'}</p>
-      <h3>Synthèse</h3>
-      <p>Tranches : ${project.tranches?.length ?? 0} · Biens : ${project.properties?.length ?? 0} · Valeur patrimoniale : ${formatMad(totalVal)} · Chantiers : ${chantiersN} · Photos : ${photosN}</p>
-      <h3>Biens (${project.properties?.length ?? 0})</h3>
-      <table><tr><th>Réf.</th><th>Nom</th><th>Statut</th><th>Prix</th></tr>${biensRows || '<tr><td colspan="4">Aucun</td></tr>'}</table>
-      <h3>Chantiers (${chantiersN})</h3>
-      <table><tr><th>Nom</th><th>Adresse</th><th>Chef</th><th>Avancement</th></tr>${chantierRows || '<tr><td colspan="4">Aucun</td></tr>'}</table>
-      <h3>Ventes (${sales.length})</h3>
-      <table><tr><th>Réf.</th><th>Client</th><th>Bien</th><th>Montant</th><th>Statut</th></tr>${venteRows || '<tr><td colspan="5">Aucune</td></tr>'}</table>
-      <h3>Locations (${rentals.length})</h3>
-      <table><tr><th>Réf.</th><th>Locataire</th><th>Bien</th><th>Loyer/mois</th><th>Statut</th></tr>${locationRows || '<tr><td colspan="5">Aucune</td></tr>'}</table>
-      <h3>{t('detail.patrimonialStructure')}</h3>
-      ${structureHtml || '<p>Aucune tranche</p>'}
-      <p style="margin-top:24px;font-size:10px;color:#666">Imprimé le ${new Date().toLocaleString('fr-FR')}</p>
-    </body></html>`, { grid: true }) });
+    loadHistory();
+    setPrintOpen(true);
   }
 
   const imageCount = project?.images?.length ?? project?._count?.images ?? 0;
@@ -821,7 +1038,7 @@ export default function ProjectDetailPage() {
           </div>
         </div>
         <div className="mac-page-actions">
-          <Btn variant="secondary" icon={Printer} onClick={printFiche}>{t('common.print')}</Btn>
+          <Btn variant="secondary" icon={Printer} onClick={openPrint}>{t('common.print')}</Btn>
           <div className="mac-action-group ml-0.5">
             <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={openEditProject} />
             <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => { setDeleteOpen(true); setDeleteMotif(''); }} />
@@ -1031,39 +1248,77 @@ export default function ProjectDetailPage() {
               <Building2 size={16} /> {t('detail.patrimonialStructure')}
             </h2>
             <div className="flex flex-wrap gap-2">
-              <Btn icon={Plus} onClick={() => setModal({ type: 'tranche' })}>{t('actions.addTranche')}</Btn>
-              <Btn variant="secondary" icon={Printer} onClick={printStructure}>{t('actions.printStructure')}</Btn>
+              <Btn icon={Plus} onClick={() => { setTrancheDraft(emptyTrancheDraft()); setModal({ type: 'tranche' }); }}>{t('actions.addTranche')}</Btn>
+              <Btn variant="secondary" icon={Printer} onClick={openPrint}>{t('actions.printStructure')}</Btn>
             </div>
           </div>
 
           <div className="mac-structure-tree">
-            {(project.tranches || []).map((tranche: any) => (
+            {(project.tranches || []).map((tranche: any) => {
+              const stats = countTranche(tranche);
+              return (
               <div key={tranche.id} className="mac-structure-node mac-structure-node-tranche">
-                <div className="mac-structure-row">
+                <div className={`mac-structure-row${dragOverStruct === tranche.id ? ' mac-task-row-over' : ''}`} {...structureDrop('tranche', tranche.id, id || '', project.tranches || [])}>
                   <div className="mac-structure-label">
+                    {structureGrip('tranche', tranche.id)}
                     <span className="mac-structure-badge mac-structure-badge-violet">
                       <Layers size={11} /> {t('fields.tranche')}
                     </span>
-                    <span className="mac-structure-name">{tranche.name}</span>
+                    <button
+                      type="button"
+                      className="mac-tranche-open"
+                      onClick={() => setTrancheInfoId((current) => current === tranche.id ? null : tranche.id)}
+                    >
+                      <span className="mac-structure-name">{tranche.name}</span>
+                    </button>
+                    {trancheInfoId === tranche.id && (
+                      <div className="mac-tranche-pop" role="dialog">
+                        <p className="mac-tranche-pop-title">{tranche.name}</p>
+                        <p><span>{t('fields.blocCount')}</span> {stats.blocs}</p>
+                        <p><span>{t('fields.floorCount')}</span> {stats.floors}</p>
+                        <p><span>{t('fields.apartmentCount')}</span> {stats.apartments}</p>
+                        <p><span>{t('fields.surface')}</span> {stats.surface != null ? `${stats.surface} m²` : '—'}</p>
+                        <p><span>{t('fields.maxHeight')}</span> {tranche.maxHeight != null ? `${tranche.maxHeight} m` : '—'}</p>
+                        <p><span>{t('fields.remarks')}</span> {tranche.remark || '—'}</p>
+                      </div>
+                    )}
                   </div>
                   <div className="mac-structure-actions">
                     <button type="button" className="mac-structure-add" onClick={() => setModal({ type: 'bloc', parentId: tranche.id })}>
                       <Plus size={12} strokeWidth={2.5} /> {t('fields.bloc')}
                     </button>
-                    <MacActionBtn icon={Pencil} tone="orange" title={t('actions.rename')} onClick={() => { setModal({ type: 'tranche', editId: tranche.id }); setName(tranche.name); }} />
+                    <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => { setTrancheDraft(trancheToDraft(tranche)); setModal({ type: 'tranche', editId: tranche.id }); }} />
                     <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => deleteLevel('tranche', tranche.id)} />
                   </div>
                 </div>
 
                 <div className="mac-structure-children">
-                  {(tranche.blocs || []).map((b: any) => (
+                  {(tranche.blocs || []).map((b: any) => {
+                    const blocStats = countBloc(b);
+                    return (
                     <div key={b.id} className="mac-structure-node mac-structure-node-bloc">
-                      <div className="mac-structure-row">
+                      <div className={`mac-structure-row${dragOverStruct === b.id ? ' mac-task-row-over' : ''}`} {...structureDrop('bloc', b.id, tranche.id, tranche.blocs || [])}>
                         <div className="mac-structure-label">
+                          {structureGrip('bloc', b.id)}
                           <span className="mac-structure-badge mac-structure-badge-gray">
                             <Building2 size={11} /> {t('fields.bloc')}
                           </span>
-                          <span className="mac-structure-name">{b.name}</span>
+                          <button
+                            type="button"
+                            className="mac-tranche-open"
+                            onClick={() => setTrancheInfoId((current) => current === b.id ? null : b.id)}
+                          >
+                            <span className="mac-structure-name">{b.name}</span>
+                          </button>
+                          {trancheInfoId === b.id && (
+                            <div className="mac-tranche-pop" role="dialog">
+                              <p className="mac-tranche-pop-title">{b.name}</p>
+                              <p><span>{t('fields.lotCount')}</span> {blocStats.lots}</p>
+                              <p><span>{t('fields.floorCount')}</span> {blocStats.floors}</p>
+                              <p><span>{t('fields.apartmentCount')}</span> {blocStats.apartments}</p>
+                              <p><span>{t('fields.surface')}</span> {blocStats.surface != null ? `${blocStats.surface} m²` : '—'}</p>
+                            </div>
+                          )}
                         </div>
                         <div className="mac-structure-actions">
                           <button type="button" className="mac-structure-add" onClick={() => setModal({ type: 'lot', parentId: b.id })}>
@@ -1075,14 +1330,31 @@ export default function ProjectDetailPage() {
                       </div>
 
                       <div className="mac-structure-children">
-                        {(b.lots || []).map((l: any) => (
+                        {(b.lots || []).map((l: any) => {
+                          const lotStats = countLot(l);
+                          return (
                           <div key={l.id} className="mac-structure-node mac-structure-node-lot">
-                            <div className="mac-structure-row">
+                            <div className={`mac-structure-row${dragOverStruct === l.id ? ' mac-task-row-over' : ''}`} {...structureDrop('lot', l.id, b.id, b.lots || [])}>
                               <div className="mac-structure-label">
+                                {structureGrip('lot', l.id)}
                                 <span className="mac-structure-badge mac-structure-badge-gray">
                                   <LayoutGrid size={11} /> {t('fields.lot')}
                                 </span>
-                                <span className="mac-structure-name">{l.name}</span>
+                                <button
+                                  type="button"
+                                  className="mac-tranche-open"
+                                  onClick={() => setTrancheInfoId((current) => current === l.id ? null : l.id)}
+                                >
+                                  <span className="mac-structure-name">{l.name}</span>
+                                </button>
+                                {trancheInfoId === l.id && (
+                                  <div className="mac-tranche-pop" role="dialog">
+                                    <p className="mac-tranche-pop-title">{l.name}</p>
+                                    <p><span>{t('fields.floorCount')}</span> {lotStats.floors}</p>
+                                    <p><span>{t('fields.apartmentCount')}</span> {lotStats.apartments}</p>
+                                    <p><span>{t('fields.surface')}</span> {lotStats.surface != null ? `${lotStats.surface} m²` : '—'}</p>
+                                  </div>
+                                )}
                               </div>
                               <div className="mac-structure-actions">
                                 <button type="button" className="mac-structure-add" onClick={() => setModal({ type: 'floor', parentId: l.id })}>
@@ -1095,18 +1367,32 @@ export default function ProjectDetailPage() {
 
                             <div className="mac-structure-children">
                               {(l.floors || []).map((f: any) => {
-                                const floorLabel = `Tr.${tranche.name} › Bl.${b.name} › Lot ${l.name} › Étranche.${f.name}`;
-                                const propCount = f._count?.properties ?? (f.properties || []).length;
+                                const floorLabel = `${tranche.name} › ${b.name} › ${l.name} › ${f.name}`;
+                                const floorStats = countFloor(f);
                                 return (
                                   <div key={f.id} className="mac-structure-node mac-structure-node-floor">
-                                    <div className="mac-structure-row">
+                                    <div className={`mac-structure-row${dragOverStruct === f.id ? ' mac-task-row-over' : ''}`} {...structureDrop('floor', f.id, l.id, l.floors || [])}>
                                       <div className="mac-structure-label">
+                                        {structureGrip('floor', f.id)}
                                         <span className="mac-structure-badge mac-structure-badge-gray">
                                           <PanelTop size={11} /> {t('fields.floor')}
                                         </span>
-                                        <span className="mac-structure-name">{f.name}</span>
-                                        {propCount > 0 && (
-                                          <span className="mac-structure-count">{propCount} appart.</span>
+                                        <button
+                                          type="button"
+                                          className="mac-tranche-open"
+                                          onClick={() => setTrancheInfoId((current) => current === f.id ? null : f.id)}
+                                        >
+                                          <span className="mac-structure-name">{f.name}</span>
+                                        </button>
+                                        {floorStats.apartments > 0 && (
+                                          <span className="mac-structure-count">{floorStats.apartments} appart.</span>
+                                        )}
+                                        {trancheInfoId === f.id && (
+                                          <div className="mac-tranche-pop" role="dialog">
+                                            <p className="mac-tranche-pop-title">{f.name}</p>
+                                            <p><span>{t('fields.apartmentCount')}</span> {floorStats.apartments}</p>
+                                            <p><span>{t('fields.surface')}</span> {floorStats.surface != null ? `${floorStats.surface} m²` : '—'}</p>
+                                          </div>
                                         )}
                                       </div>
                                       <div className="mac-structure-actions">
@@ -1120,19 +1406,7 @@ export default function ProjectDetailPage() {
 
                                     {(f.properties || []).length > 0 && (
                                       <div className="mac-structure-units">
-                                        {(f.properties || []).map((p: { id: string; reference: string; name: string; status: string }) => (
-                                          <button
-                                            key={p.id}
-                                            type="button"
-                                            className="mac-structure-unit"
-                                            onClick={() => openEditBien(p.id, { keepTab: true })}
-                                          >
-                                            <Home size={12} className="shrink-0 text-emerald-600" />
-                                            <span className="mac-structure-unit-ref">{p.reference}</span>
-                                            <span className="mac-structure-unit-name truncate">{p.name}</span>
-                                            <StatusPill status={p.status} quiet />
-                                          </button>
-                                        ))}
+                                        {(f.properties || []).map((p: { id: string; reference: string; name: string; status: string }) => propertyUnit(p, 'emerald'))}
                                       </div>
                                     )}
                                   </div>
@@ -1140,18 +1414,21 @@ export default function ProjectDetailPage() {
                               })}
                             </div>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
-            ))}
+              );
+            })}
             {!project.tranches?.length && (
               <div className="mac-structure-empty">
                 <Layers size={28} className="text-gic-muted opacity-40" />
                 <p className="text-[12px] text-gic-muted mt-2">{t('msg.emptyTranchesHint')}</p>
-                <Btn icon={Plus} className="mt-3" onClick={() => setModal({ type: 'tranche' })}>{t('actions.addTranche')}</Btn>
+                <Btn icon={Plus} className="mt-3" onClick={() => { setTrancheDraft(emptyTrancheDraft()); setModal({ type: 'tranche' }); }}>{t('actions.addTranche')}</Btn>
               </div>
             )}
           </div>
@@ -1171,19 +1448,7 @@ export default function ProjectDetailPage() {
                 <Btn icon={Plus} variant="secondary" onClick={openCreateBien}>{t('actions.newProperty')}</Btn>
               </div>
               <div className="mac-structure-units mac-structure-unassigned-list">
-                {unassignedProperties.map((p: { id: string; reference: string; name: string; status: string }) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className="mac-structure-unit"
-                    onClick={() => openEditBien(p.id, { keepTab: true })}
-                  >
-                    <Home size={12} className="shrink-0 text-amber-600" />
-                    <span className="mac-structure-unit-ref">{p.reference}</span>
-                    <span className="mac-structure-unit-name truncate">{p.name}</span>
-                    <StatusPill status={p.status} quiet />
-                  </button>
-                ))}
+                {unassignedProperties.map((p: { id: string; reference: string; name: string; status: string }) => propertyUnit(p, 'amber'))}
               </div>
             </div>
           )}
@@ -1245,6 +1510,7 @@ export default function ProjectDetailPage() {
                     <Td mac className="mac-td-actions">
                       <div className="mac-actions" onClick={(e) => e.stopPropagation()}>
                         <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => openEditBien(p.id)} />
+                        <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => { setPropertyDeleteId(p.id); setPropertyDeleteMotif(''); }} />
                         <Link to={`/biens/${p.id}`} title={t('actions.openFiche')} className="mac-action-btn mac-action-btn-blue">
                           <ExternalLink size={14} strokeWidth={2.15} />
                         </Link>
@@ -1431,7 +1697,7 @@ export default function ProjectDetailPage() {
               <tbody>
                 {history.map((h) => (
                   <tr key={h.id}>
-                    <Td mac className="text-[11px]">{formatDate(h.createdAt)}</Td>
+                    <Td mac className="text-[11px]">{formatDateTime(h.createdAt)}</Td>
                     <Td mac className="capitalize">{h.action}</Td>
                     <Td mac className="text-[11px] text-gic-muted">
                       {h.user ? `${h.user.firstName} ${h.user.lastName}` : '—'}
@@ -1467,11 +1733,10 @@ export default function ProjectDetailPage() {
             required
             autoFocus
           />
-          <Input
-            label={t('fields.expirationDate')}
-            type="date"
+          <DocumentExpiryField
             value={renameDoc?.expiresAt || ''}
-            onChange={(e) => setRenameDoc((prev) => (prev ? { ...prev, expiresAt: e.target.value } : prev))}
+            savedWithoutDate={!renameDoc?.expiresAt}
+            onChange={(expiresAt) => setRenameDoc((prev) => (prev ? { ...prev, expiresAt } : prev))}
           />
         </form>
       </Modal>
@@ -1483,12 +1748,14 @@ export default function ProjectDetailPage() {
         footer={(
           <>
             <Btn variant="secondary" onClick={() => setPendingDoc(null)}>{t('common.cancel')}</Btn>
-            <Btn onClick={() => { savePendingDoc().catch(() => {}); }} disabled={docUploading}>{t('common.save')}</Btn>
+            <Btn form="pending-doc-form" type="submit" disabled={docUploading}>{t('common.save')}</Btn>
           </>
         )}
       >
-        <p className="mb-3 text-[12px] text-gic-ink">{pendingDoc?.file.name}</p>
-        <Input label={t('fields.expirationDate')} type="date" value={pendingExpiry} onChange={(e) => setPendingExpiry(e.target.value)} />
+        <form id="pending-doc-form" className="grid gap-3" onSubmit={(e) => { e.preventDefault(); savePendingDoc().catch(() => {}); }}>
+          <p className="text-[12px] text-gic-ink">{pendingDoc?.file.name}</p>
+          <DocumentExpiryField value={pendingExpiry} onChange={setPendingExpiry} />
+        </form>
       </Modal>
 
       <Modal
@@ -1629,12 +1896,25 @@ export default function ProjectDetailPage() {
 
       <Modal
         open={!!modal}
-        title={modal?.editId ? t('actions.rename') : t('common.add')}
-        onClose={() => { setModal(null); setName(''); }}
+        title={modal?.type === 'tranche' ? (modal.editId ? t('common.edit') : t('actions.addTranche')) : (modal?.editId ? t('actions.rename') : t('common.add'))}
+        onClose={() => { setModal(null); setName(''); setTrancheDraft(emptyTrancheDraft()); }}
         footer={<Btn form="level-form" type="submit">{modal?.editId ? t('common.save') : t('common.add')}</Btn>}
       >
-        <form id="level-form" onSubmit={addOrEditLevel}>
-          <Input label={t('fields.name')} required value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+        <form id="level-form" onSubmit={addOrEditLevel} className="grid gap-3 sm:grid-cols-2">
+          {modal?.type === 'tranche' ? (
+            <>
+              <div className="sm:col-span-2">
+                <Input label={`${t('fields.name')} *`} required value={trancheDraft.name} onChange={(e) => setTrancheDraft({ ...trancheDraft, name: e.target.value })} autoFocus />
+              </div>
+              <Input label={`${t('fields.surface')} (m²)`} type="number" min={0} step="0.01" value={trancheDraft.surface} onChange={(e) => setTrancheDraft({ ...trancheDraft, surface: e.target.value })} />
+              <Input label={`${t('fields.maxHeight')} (m)`} type="number" min={0} step="0.01" value={trancheDraft.maxHeight} onChange={(e) => setTrancheDraft({ ...trancheDraft, maxHeight: e.target.value })} />
+              <div className="sm:col-span-2">
+                <Textarea label={t('fields.remarks')} value={trancheDraft.remark} onChange={(e) => setTrancheDraft({ ...trancheDraft, remark: e.target.value })} />
+              </div>
+            </>
+          ) : (
+            <Input className="sm:col-span-2" label={t('fields.name')} required value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+          )}
         </form>
       </Modal>
 
@@ -1832,6 +2112,25 @@ export default function ProjectDetailPage() {
       </Modal>
 
       <Modal
+        open={!!propertyDeleteId}
+        title={t('common.delete')}
+        onClose={() => setPropertyDeleteId(null)}
+        footer={
+          <>
+            <Btn variant="secondary" onClick={() => setPropertyDeleteId(null)}>{t('common.cancel')}</Btn>
+            <Btn variant="danger" onClick={confirmDeleteProperty} disabled={!propertyDeleteMotif.trim()}>{t('common.delete')}</Btn>
+          </>
+        }
+      >
+        <textarea
+          className="w-full h-24 rounded-xl border border-gic-border p-3 text-[12px]"
+          placeholder={t('msg.motifDeletePlaceholder')}
+          value={propertyDeleteMotif}
+          onChange={(e) => setPropertyDeleteMotif(e.target.value)}
+        />
+      </Modal>
+
+      <Modal
         open={deleteOpen}
         title={t('actions.deleteProject')}
         onClose={() => setDeleteOpen(false)}
@@ -1852,6 +2151,187 @@ export default function ProjectDetailPage() {
           onChange={(e) => setDeleteMotif(e.target.value)}
         />
       </Modal>
+
+      <PrintChoiceModal
+        open={printOpen}
+        title={project?.name || t('pages.projects')}
+        sections={projectPrintSections()}
+        onClose={() => setPrintOpen(false)}
+      />
     </div>
   );
+
+  function projectPrintSections(): PrintSection[] {
+    if (!project) return [];
+    const when = (value: unknown) => (value ? formatDate(value as string) : '—');
+    const lines = (count: number) => t('msg.printLines', { count });
+    const empty = t('msg.noData');
+    const conditionLabel = (value: unknown) => (
+      value === 'seconde_main' ? t('fields.conditionSecondHand') : value === 'neuf' ? t('fields.conditionNew') : '—'
+    );
+    const properties = project.properties || [];
+    const chantiers = project.chantiers || [];
+    const images = project.images || [];
+    const totalVal = properties.reduce((sum: number, p: { price?: number }) => sum + Number(p.price || 0), 0);
+    const structureRows: string[][] = [];
+    for (const tranche of project.tranches || []) {
+      for (const bloc of tranche.blocs || []) {
+        for (const lot of bloc.lots || []) {
+          const floors = lot.floors || [];
+          if (!floors.length) {
+            structureRows.push([[tranche.name, bloc.name, lot.name].filter(Boolean).join(' › '), '']);
+            continue;
+          }
+          for (const floor of floors) {
+            const apps = (floor.properties || []).map((p: { reference?: string; name?: string }) => [p.reference, p.name].filter(Boolean).join(' ')).join(', ');
+            structureRows.push([[tranche.name, bloc.name, lot.name, floor.name].filter(Boolean).join(' › '), apps]);
+          }
+        }
+      }
+    }
+    return [
+      {
+        id: 'infos',
+        label: t('tabs.informations'),
+        hint: t('msg.printAllFields'),
+        html: printFieldGrid([
+          [t('fields.reference'), project.reference],
+          [t('fields.name'), project.name],
+          [t('columns.type'), projectOwnershipLabel(project.ownershipType, t)],
+          [t('fields.status'), project.status],
+          [t('columns.client'), project.client ? `${project.client.reference} — ${project.client.firstName} ${project.client.lastName}` : ''],
+          [t('fields.city'), project.city],
+          [t('fields.localization'), project.location?.name],
+          [t('fields.address'), project.address],
+          [t('fields.description'), project.description],
+          [t('fields.remark'), project.remark],
+          [t('fields.createdAt'), when(project.createdAt)],
+        ]),
+      },
+      {
+        id: 'synthese',
+        label: t('msg.printSummary'),
+        html: printFieldGrid([
+          [t('fields.tranche'), project.tranches?.length ?? 0],
+          [t('tabs.properties'), properties.length],
+          [t('detail.patrimonialStructure'), formatMad(totalVal)],
+          [t('nav.sites'), chantiers.length],
+          [t('tabs.sales'), sales.length],
+          [t('tabs.rentals'), rentals.length],
+          [t('tabs.gallery'), images.length],
+          [t('fields.collected'), formatMad(sales.reduce((sum: number, sale: { totalPaid?: number }) => sum + Number(sale.totalPaid || 0), 0))],
+          [t('columns.remaining'), formatMad(sales.reduce((sum: number, sale: { remaining?: number }) => sum + Number(sale.remaining || 0), 0))],
+        ]),
+      },
+      {
+        id: 'biens',
+        label: t('tabs.properties'),
+        hint: lines(properties.length),
+        html: printTable(
+          [t('columns.ref'), t('columns.designation'), t('fields.propertyCondition'), t('columns.status'), t('fields.price')],
+          properties.map((p: { reference?: string; name?: string; condition?: string; status?: string; price?: number }) => [
+            p.reference, p.name, conditionLabel(p.condition), p.status, formatMad(p.price),
+          ]),
+          empty,
+        ),
+      },
+      {
+        id: 'structure',
+        label: t('detail.patrimonialStructure'),
+        hint: lines(structureRows.length),
+        html: `${printTable(
+          [t('fields.tranche'), t('fields.blocCount'), t('fields.floorCount'), t('fields.apartmentCount'), t('fields.surface'), t('fields.maxHeight'), t('fields.remarks')],
+          (project.tranches || []).map((tranche: { name?: string; surface?: number | null; maxHeight?: number | null; remark?: string | null; blocs?: [] }) => {
+            const stats = countTranche(tranche);
+            return [
+              tranche.name,
+              stats.blocs,
+              stats.floors,
+              stats.apartments,
+              stats.surface != null ? `${stats.surface} m²` : '',
+              tranche.maxHeight != null ? `${tranche.maxHeight} m` : '',
+              tranche.remark,
+            ];
+          }),
+          empty,
+        )}${printTable(
+          [t('tabs.structure'), t('tabs.properties')],
+          structureRows,
+          empty,
+        )}`,
+      },
+      {
+        id: 'chantiers',
+        label: t('nav.sites'),
+        hint: lines(chantiers.length),
+        html: printTable(
+          [t('columns.name'), t('fields.address'), t('fields.siteManagerAccount'), t('nav.progress')],
+          chantiers.map((ch: { name?: string; address?: string; managerName?: string; progressPct?: number }) => [
+            ch.name, ch.address, ch.managerName, `${Math.round(ch.progressPct || 0)} %`,
+          ]),
+          empty,
+        ),
+      },
+      {
+        id: 'ventes',
+        label: t('tabs.sales'),
+        hint: lines(sales.length),
+        html: printTable(
+          [t('columns.ref'), t('columns.client'), t('columns.property'), t('common.amount'), t('columns.status')],
+          sales.map((s) => [s.reference, partyLabel(s.client, s.coClients), `${s.property?.reference || ''} — ${s.property?.name || ''}`, formatMad(s.netPrice), s.status]),
+          empty,
+        ),
+      },
+      {
+        id: 'locations',
+        label: t('tabs.rentals'),
+        hint: lines(rentals.length),
+        html: printTable(
+          [t('columns.ref'), t('fields.tenant'), t('columns.property'), t('fields.monthlyRent'), t('columns.status')],
+          rentals.map((r) => [r.reference, partyLabel(r.client, r.coClients), `${r.property?.reference || ''} — ${r.property?.name || ''}`, formatMad(r.monthlyRent), r.status]),
+          empty,
+        ),
+      },
+      {
+        id: 'galerie',
+        label: t('tabs.gallery'),
+        hint: lines(images.length),
+        html: printTable(
+          [t('columns.name')],
+          images.map((img: { path?: string }, index: number) => [img.path?.split('/').pop() || `${t('tabs.gallery')} ${index + 1}`]),
+          empty,
+        ),
+      },
+      {
+        id: 'documents',
+        label: t('tabs.documents'),
+        hint: lines(projectDocBundle.checklist.length),
+        html: printTable(
+          [t('columns.name'), t('columns.status'), t('projectDocs.required'), t('fields.file')],
+          projectDocBundle.checklist.map((item) => [
+            item.label,
+            docStateLabel(t, item.state),
+            item.required ? t('common.yes') : t('common.no'),
+            item.document?.name,
+          ]),
+          empty,
+        ),
+      },
+      {
+        id: 'historique',
+        label: t('tabs.history'),
+        hint: lines(history.length),
+        html: printTable(
+          [t('columns.date'), t('columns.action'), t('columns.user'), t('columns.details')],
+          history.map((h) => [
+            formatDateTime(h.createdAt),
+            h.action,
+            h.user ? `${h.user.firstName || ''} ${h.user.lastName || ''}`.trim() : '',
+            h.details,
+          ]),
+          empty,
+        ),
+      },
+    ];
+  }
 }

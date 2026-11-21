@@ -4,7 +4,7 @@ import { appAlert } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Trash2, Users, Printer, Mail, Phone, FileText, Hash, Calendar, MapPin, TrendingUp, Home, Info as InfoIcon, MessageCircle, History } from 'lucide-react';
-import { api, formatDate, uploadForm } from '../lib/api';
+import { api, formatDate, formatDateTime, uploadForm } from '../lib/api';
 import {
   Btn, Card, KpiCard, MacActionBtn, Modal, StatusPill, TableWrap, Td, Th,
   PageBackLink,
@@ -335,7 +335,7 @@ export default function AgentDetailPage() {
               <tbody>
                 {history.map((h) => (
                   <tr key={h.id}>
-                    <Td mac className="text-[11px]">{formatDate(h.createdAt)}</Td>
+                    <Td mac className="text-[11px]">{formatDateTime(h.createdAt)}</Td>
                     <Td mac className="capitalize">{h.action}</Td>
                     <Td mac className="mac-table-muted text-[11px]">
                       {h.user ? `${h.user.firstName} ${h.user.lastName}` : '—'}
@@ -450,7 +450,7 @@ export default function AgentDetailPage() {
         hint: lines(history.length),
         html: printTable(
           [t('columns.date'), t('columns.action'), t('columns.details'), t('columns.user')],
-          history.map((h) => [when(h.createdAt), h.action, h.details, h.user ? `${h.user.firstName} ${h.user.lastName}` : '']),
+          history.map((h) => [formatDateTime(h.createdAt), h.action, h.details, h.user ? `${h.user.firstName} ${h.user.lastName}` : '']),
           empty,
         ),
       },

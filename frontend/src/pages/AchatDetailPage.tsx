@@ -5,7 +5,7 @@ import {
   Pencil, Trash2, Printer, History, FileText, Eye, CheckCircle, RotateCcw, ShoppingCart, Hash, Calendar, Truck, GitBranch,
   HardHat, Layers, Wallet, Info as InfoIcon, Package, Upload, Plus, User, UserCheck, Building2, Receipt, ClipboardCheck, BadgeCheck,
 } from 'lucide-react';
-import { api, fetchSupplierList, fetchChantierList, formatDate, formatMad, openPrintUrl, uploadForm } from '../lib/api';
+import { api, fetchSupplierList, fetchChantierList, formatDate, formatDateTime, formatMad, openPrintUrl, uploadForm } from '../lib/api';
 import { Btn, Card, Input, KpiCard, MacActionBtn, Modal, Select, TableWrap, Td, Textarea, Th, PageBackLink } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import { useI18n } from '../i18n/I18nContext';
@@ -746,7 +746,7 @@ export default function AchatDetailPage() {
               <p className="mt-1 text-[15px] font-semibold text-gic-ink">{t(`purchase.status.${focus}`)}</p>
               <p className="mt-1 text-[12px] text-gic-muted">{reached ? t(`purchase.statusHint.${focus}`) : t('purchase.workflow.notYet')}</p>
               {reached && entry && (
-                <p className="mt-2 text-[12px] text-gic-ink">{formatDate(entry.createdAt)}{entry.userName ? ` · ${entry.userName}` : ''}{entry.comment ? ` · ${entry.comment}` : ''}</p>
+                <p className="mt-2 text-[12px] text-gic-ink">{formatDateTime(entry.createdAt)}{entry.userName ? ` · ${entry.userName}` : ''}{entry.comment ? ` · ${entry.comment}` : ''}</p>
               )}
               {reached && focus === 'livre' && (
                 <p className="mt-2 text-[12px] text-[#007aff]">{t('purchase.detail.qtySummary', { accepted: p.totals.acceptedQty, ordered: p.totals.orderedQty })}</p>
@@ -836,7 +836,7 @@ export default function AchatDetailPage() {
                           <span className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] text-white ${current ? 'bg-[#007aff]' : 'bg-[#34c759]'}`}>{idx >= 0 ? idx + 1 : '•'}</span>
                           {t(`purchase.status.${h.newStatus}`)}
                         </span>
-                        <span className="text-gic-muted">{formatDate(h.createdAt)}{h.userName ? ` · ${h.userName}` : ''}{h.comment ? ` · ${h.comment}` : ''}</span>
+                        <span className="text-gic-muted">{formatDateTime(h.createdAt)}{h.userName ? ` · ${h.userName}` : ''}{h.comment ? ` · ${h.comment}` : ''}</span>
                       </div>
                     );
                   })}

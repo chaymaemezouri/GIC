@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Printer, History, Paperclip, Wallet, TrendingDown, TrendingUp, Info as InfoIcon } from 'lucide-react';
-import { api, formatDate, formatMad } from '../lib/api';
+import { api, formatDate, formatDateTime, formatMad } from '../lib/api';
 import { Btn, Card, KpiCard, PageBackLink, TableWrap, Td, Textarea, Th } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import { useI18n } from '../i18n/I18nContext';
@@ -241,7 +241,7 @@ export default function FinanceDetailPage() {
                 <tbody>
                   {history.map((h) => (
                     <tr key={h.id}>
-                      <Td mac className="mac-table-muted">{formatDate(h.createdAt)}</Td>
+                      <Td mac className="mac-table-muted">{formatDateTime(h.createdAt)}</Td>
                       <Td mac className="capitalize">{h.action}</Td>
                       <Td mac className="mac-table-muted">
                         {h.user ? `${h.user.firstName} ${h.user.lastName}` : '—'}

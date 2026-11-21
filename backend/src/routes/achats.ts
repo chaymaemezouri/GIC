@@ -9,6 +9,7 @@ import { sendExcel } from '../lib/exportExcel.js';
 import { assertUniqueCin, replyIfCinDuplicate } from '../lib/uniqueness.js';
 import { requiredCinPhoneError } from '../lib/requiredContact.js';
 import { parseRib } from '../lib/rib.js';
+import { parseIce, parseIf } from '../lib/supplierIds.js';
 import { supplierDocHtml } from '../lib/supplierPrint.js';
 import { getOrCreateCompanySettings } from '../lib/companySettings.js';
 import purchasesRoutes from './purchases.js';
@@ -32,6 +33,11 @@ function buildSupplierWhere(q: string, source: string, active: string, withPorta
               { email: { contains: q } },
               { phone1: { contains: q } },
               { phone2: { contains: q } },
+              { address: { contains: q } },
+              { bankName: { contains: q } },
+              { rib: { contains: q } },
+              { remark: { contains: q } },
+              { source: { contains: q } },
             ],
           }
         : {},
@@ -41,6 +47,119 @@ function buildSupplierWhere(q: string, source: string, active: string, withPorta
     ],
   };
 }
+
+function roundMoney(n: number) {
+  return Math.round(Number(n || 0) * 100) / 100;
+}
+
+const supplierAccountInclude = {
+  id: true,
+  reference: true,
+  designation: true,
+  date: true,
+  totalPrice: true,
+  paidAmount: true,
+  lines: { select: { id: true, quantity: true, amountTTC: true, product: true } },
+  deliveries: {
+    orderBy: { date: 'desc' as const },
+    select: {
+      id: true,
+      date: true,
+      number: true,
+      remark: true,
+      items: { select: { lineId: true, quantity: true, rejectedQuantity: true } },
+    },
+  },
+  payments: {
+    orderBy: { date: 'desc' as const },
+    select: { id: true, date: true, amount: true, mode: true, kind: true, reference: true, remark: true },
+  },
+};
+
+function receivedOfPurchase(purchase: {
+  lines: { id: string; quantity: number; amountTTC: number; product: string }[];
+  deliveries: { items: { lineId: string; quantity: number; rejectedQuantity: number }[] }[];
+}) {
+  const byLine = new Map(purchase.lines.map((line) => [line.id, line]));
+  let received = 0;
+  for (const delivery of purchase.deliveries) {
+    for (const item of delivery.items) {
+      const line = byLine.get(item.lineId);
+      if (!line || line.quantity <= 0) continue;
+      const accepted = Math.max(0, Number(item.quantity || 0) - Number(item.rejectedQuantity || 0));
+      received += (accepted / line.quantity) * Number(line.amountTTC || 0);
+    }
+  }
+  return roundMoney(received);
+}
+
+function deliveryRows(purchase: {
+  reference: string;
+  id: string;
+  designation: string;
+  lines: { id: string; quantity: number; amountTTC: number; product: string }[];
+  deliveries: { id: string; date: Date; number: string | null; remark: string | null; items: { lineId: string; quantity: number; rejectedQuantity: number }[] }[];
+}) {
+  const byLine = new Map(purchase.lines.map((line) => [line.id, line]));
+  return purchase.deliveries.map((delivery) => {
+    let amount = 0;
+    const products: string[] = [];
+    for (const item of delivery.items) {
+      const line = byLine.get(item.lineId);
+      if (!line) continue;
+      const accepted = Math.max(0, Number(item.quantity || 0) - Number(item.rejectedQuantity || 0));
+      if (line.quantity > 0) amount += (accepted / line.quantity) * Number(line.amountTTC || 0);
+      if (accepted > 0) products.push(line.product);
+    }
+    return {
+      id: delivery.id,
+      date: delivery.date,
+      number: delivery.number,
+      remark: delivery.remark,
+      amount: roundMoney(amount),
+      products: [...new Set(products)].join(', '),
+      purchaseId: purchase.id,
+      purchaseReference: purchase.reference,
+      designation: purchase.designation,
+    };
+  }).filter((row) => row.amount > 0);
+}
+
+router.get('/suppliers/accounts', async (_req, res) => {
+  const suppliers = await prisma.supplier.findMany({
+    orderBy: { companyName: 'asc' },
+    select: {
+      id: true,
+      reference: true,
+      companyName: true,
+      phone1: true,
+      purchases: { select: supplierAccountInclude },
+    },
+  });
+  const rows = suppliers.map((supplier) => {
+    const ordered = roundMoney(supplier.purchases.reduce((sum, p) => sum + Number(p.totalPrice || 0), 0));
+    const paid = roundMoney(supplier.purchases.reduce((sum, p) => sum + Number(p.paidAmount || 0), 0));
+    const received = roundMoney(supplier.purchases.reduce((sum, p) => sum + receivedOfPurchase(p), 0));
+    return {
+      id: supplier.id,
+      reference: supplier.reference,
+      companyName: supplier.companyName,
+      phone1: supplier.phone1,
+      purchases: supplier.purchases.length,
+      ordered,
+      paid,
+      received,
+      remaining: roundMoney(Math.max(0, ordered - paid)),
+    };
+  });
+  const totals = rows.reduce((acc, row) => ({
+    ordered: roundMoney(acc.ordered + row.ordered),
+    paid: roundMoney(acc.paid + row.paid),
+    received: roundMoney(acc.received + row.received),
+    remaining: roundMoney(acc.remaining + row.remaining),
+  }), { ordered: 0, paid: 0, received: 0, remaining: 0 });
+  res.json({ totals, suppliers: rows.sort((a, b) => b.remaining - a.remaining || a.companyName.localeCompare(b.companyName)) });
+});
 
 router.get('/suppliers/stats', async (req, res) => {
   const q = String(req.query.q || '').trim();
@@ -84,7 +203,7 @@ router.get('/suppliers/export/csv', async (req, res) => {
     orderBy: { companyName: 'asc' },
     include: { _count: { select: { purchases: true } } },
   });
-  const header = 'Référence;Raison sociale;Contact;Tél.1;Tél.2;Email;CIN;ICE;Source;Banque;RIB;Actif;Achats;Portail';
+  const header = 'Référence;Raison sociale;Contact;Tél.1;Tél.2;Email;IF;ICE;Source;Banque;RIB;Actif;Achats;Portail';
   const rows = suppliers.map(
     (s) =>
       `${s.reference};${s.companyName};${s.contactName || ''};${s.phone1 || ''};${s.phone2 || ''};${s.email || ''};${s.cin || ''};${s.ice || ''};${s.source || ''};${s.bankName || ''};${s.rib || ''};${s.isActive ? 'Oui' : 'Non'};${s._count.purchases};${s.passwordHash ? 'Oui' : 'Non'}`
@@ -131,14 +250,16 @@ router.get('/suppliers', async (req, res) => {
 
 router.post('/suppliers', async (req, res) => {
   const contactError = requiredCinPhoneError({
-    cin: { value: req.body.cin, required: true },
     phone1: { value: req.body.phone1, required: true },
   });
   if (contactError) return res.status(400).json({ message: contactError });
+  const ice = parseIce(req.body.ice, true);
+  if (ice.error) return res.status(400).json({ message: ice.error });
   const rib = parseRib(req.body.rib);
   if (rib.error) return res.status(400).json({ message: rib.error });
+  const fiscalId = parseIf(req.body.cin);
   try {
-    await assertUniqueCin('supplier', req.body.cin);
+    if (fiscalId) await assertUniqueCin('supplier', fiscalId);
   } catch (err) {
     if (replyIfCinDuplicate(res, err)) return;
     throw err;
@@ -153,8 +274,8 @@ router.post('/suppliers', async (req, res) => {
       phone2: req.body.phone2,
       email: req.body.email,
       address: req.body.address,
-      cin: req.body.cin || null,
-      ice: req.body.ice || null,
+      cin: fiscalId,
+      ice: ice.ice,
       source: req.body.source || null,
       bankName: req.body.bankName,
       rib: rib.rib,
@@ -203,6 +324,40 @@ router.get('/suppliers/:id/documents', async (req, res) => {
   res.json({ uploaded, generated, purchaseFiles });
 });
 
+router.get('/suppliers/:id/account', async (req, res) => {
+  const supplier = await prisma.supplier.findUnique({
+    where: { id: String(req.params.id) },
+    select: {
+      id: true,
+      reference: true,
+      companyName: true,
+      phone1: true,
+      purchases: { orderBy: { date: 'desc' }, select: supplierAccountInclude },
+    },
+  });
+  if (!supplier) return res.status(404).json({ message: 'Fournisseur introuvable' });
+  const ordered = roundMoney(supplier.purchases.reduce((sum, p) => sum + Number(p.totalPrice || 0), 0));
+  const paid = roundMoney(supplier.purchases.reduce((sum, p) => sum + Number(p.paidAmount || 0), 0));
+  const received = roundMoney(supplier.purchases.reduce((sum, p) => sum + receivedOfPurchase(p), 0));
+  const payments = supplier.purchases.flatMap((purchase) => purchase.payments.map((payment) => ({
+    ...payment,
+    purchaseId: purchase.id,
+    purchaseReference: purchase.reference,
+    designation: purchase.designation,
+  }))).sort((a, b) => +new Date(b.date) - +new Date(a.date));
+  const deliveries = supplier.purchases.flatMap((purchase) => deliveryRows(purchase))
+    .sort((a, b) => +new Date(b.date) - +new Date(a.date));
+  res.json({
+    ordered,
+    paid,
+    received,
+    remaining: roundMoney(Math.max(0, ordered - paid)),
+    toReceive: roundMoney(Math.max(0, ordered - received)),
+    payments,
+    deliveries,
+  });
+});
+
 router.get('/suppliers/:id/history', async (req, res) => {
   const supplierId = String(req.params.id);
   const logs = await prisma.auditLog.findMany({
@@ -244,10 +399,10 @@ router.put('/suppliers/:id', async (req, res) => {
   delete data.id;
   delete data.hasPortal;
   const contactError = requiredCinPhoneError({
-    cin: { value: data.cin, required: 'cin' in data },
     phone1: { value: data.phone1, required: 'phone1' in data },
   });
   if (contactError) return res.status(400).json({ message: contactError });
+  if ('cin' in data) data.cin = parseIf(data.cin);
   try {
     if (data.cin) await assertUniqueCin('supplier', data.cin, id);
   } catch (err) {
@@ -256,7 +411,11 @@ router.put('/suppliers/:id', async (req, res) => {
   }
   delete data._count;
   delete data.purchases;
-  if ('ice' in data) data.ice = data.ice ? String(data.ice).trim() : null;
+  if ('ice' in data) {
+    const ice = parseIce(data.ice, true);
+    if (ice.error) return res.status(400).json({ message: ice.error });
+    data.ice = ice.ice;
+  }
   if ('rib' in data) {
     const rib = parseRib(data.rib);
     if (rib.error) return res.status(400).json({ message: rib.error });
@@ -371,7 +530,7 @@ router.get('/suppliers/export/xlsx', async (req, res) => {
       Référence: s.reference,
       Raison_sociale: s.companyName,
       Contact: s.contactName || '',
-      CIN: s.cin || '',
+      IF: s.cin || '',
       ICE: s.ice || '',
       Source: s.source || '',
       Tél1: s.phone1 || '',

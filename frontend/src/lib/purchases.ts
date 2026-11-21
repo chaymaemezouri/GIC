@@ -1,9 +1,9 @@
-export const PURCHASE_TYPES = ['outil', 'materiel', 'marchandise'] as const;
+export const PURCHASE_TYPES = ['outil', 'materiel', 'engin', 'marchandise'] as const;
 export type PurchaseType = (typeof PURCHASE_TYPES)[number];
 
 export function parsePurchaseType(value: unknown): PurchaseType {
   const s = String(value || '');
-  if (s === 'outil' || s === 'materiel' || s === 'marchandise') return s;
+  if (s === 'outil' || s === 'materiel' || s === 'engin' || s === 'marchandise') return s;
   return 'marchandise';
 }
 
@@ -26,7 +26,7 @@ export const PURCHASE_DOC_TYPES = [
   'autre',
 ] as const;
 
-export const PURCHASE_PAYMENT_MODES = ['especes', 'virement', 'cheque', 'carte'] as const;
+export const PURCHASE_PAYMENT_MODES = ['especes', 'virement', 'cheque', 'carte', 'versement'] as const;
 export const PURCHASE_PAYMENT_KINDS = ['avance', 'complement', 'solde'] as const;
 
 export type PurchaseLine = {

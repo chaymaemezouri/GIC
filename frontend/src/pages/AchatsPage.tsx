@@ -422,9 +422,11 @@ export default function AchatsPage() {
     ? t('nav.purchaseTools')
     : lockedType === 'materiel'
       ? t('nav.purchaseMaterial')
-      : lockedType === 'marchandise'
-        ? t('nav.purchaseGoods')
-        : t('pages.purchases');
+      : lockedType === 'engin'
+        ? t('nav.purchaseEngins')
+        : lockedType === 'marchandise'
+          ? t('nav.purchaseGoods')
+          : t('pages.purchases');
 
   return (
     <div className="space-y-0">
@@ -452,7 +454,7 @@ export default function AchatsPage() {
             { id: 'all', label: t('common.all') },
             ...PURCHASE_TYPES.map((id) => ({
               id,
-              label: t(id === 'outil' ? 'nav.purchaseTools' : id === 'materiel' ? 'nav.purchaseMaterial' : 'nav.purchaseGoods'),
+              label: t(id === 'outil' ? 'nav.purchaseTools' : id === 'materiel' ? 'nav.purchaseMaterial' : id === 'engin' ? 'nav.purchaseEngins' : 'nav.purchaseGoods'),
             })),
           ]}
           scope={lockedType || 'all'}
@@ -503,7 +505,7 @@ export default function AchatsPage() {
               onChange={(v) => applyFilters({ supplierId: v })}
               options={[
                 { value: '', label: t('common.allSuppliers') },
-                ...suppliers.map((s) => ({ value: s.id, label: `${s.reference} — ${s.companyName}` })),
+                ...suppliers.map((s) => ({ value: s.id, label: s.companyName })),
               ]}
               className="w-44 shrink-0"
             />

@@ -12,7 +12,7 @@ import {
   parseExcelMandantRows,
 } from '../lib/importMandants.js';
 import { assertUniqueCin, replyIfCinDuplicate } from '../lib/uniqueness.js';
-import { requiredCinPhoneError } from '../lib/requiredContact.js';
+import { isCinIdentityType, requiredCinPhoneError } from '../lib/requiredContact.js';
 import { applyBankField, applyRibField } from '../lib/rib.js';
 import { entityTypeVariants } from '../lib/documentEntity.js';
 
@@ -33,8 +33,17 @@ function buildMandantWhere(q: string, identityType: string, linked = '') {
               { lastName: { contains: q } },
               { email: { contains: q } },
               { phone1: { contains: q } },
+              { phone2: { contains: q } },
               { identityNumber: { contains: q } },
+              { identityType: { contains: q } },
               { reference: { contains: q } },
+              { address: { contains: q } },
+              { remark: { contains: q } },
+              { bankName: { contains: q } },
+              { rib: { contains: q } },
+              { clients: { some: { client: { firstName: { contains: q } } } } },
+              { clients: { some: { client: { lastName: { contains: q } } } } },
+              { clients: { some: { client: { reference: { contains: q } } } } },
             ],
           }
         : {},
@@ -157,7 +166,7 @@ router.post('/', async (req, res) => {
     return res.status(400).json({ message: 'Prénom et nom obligatoires' });
   }
   const contactError = requiredCinPhoneError({
-    cin: { value: req.body.identityNumber, required: true },
+    cin: { value: req.body.identityNumber, required: true, format: isCinIdentityType(req.body.identityType) },
     phone1: { value: req.body.phone1, required: true },
   });
   if (contactError) return res.status(400).json({ message: contactError });
@@ -282,7 +291,7 @@ router.get('/:id', async (req, res) => {
 router.put('/:id', async (req, res) => {
   const id = String(req.params.id);
   const contactError = requiredCinPhoneError({
-    cin: { value: req.body.identityNumber, required: 'identityNumber' in (req.body || {}) },
+    cin: { value: req.body.identityNumber, required: 'identityNumber' in (req.body || {}), format: isCinIdentityType(req.body.identityType) },
     phone1: { value: req.body.phone1, required: 'phone1' in (req.body || {}) },
   });
   if (contactError) return res.status(400).json({ message: contactError });

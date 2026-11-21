@@ -2,9 +2,9 @@ import { PrintChoiceModal } from '../components/PrintChoiceModal';
 import { printFieldGrid, printTable, type PrintSection } from '../lib/printBlocks';
 import { alertCinDuplicate, appAlert } from '../lib/dialog';
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Pencil, Trash2, History, Key, Printer, ShoppingCart, Truck, Plus, Mail, Phone, FileText, Hash, Calendar, MapPin, Building2, CreditCard, Info as InfoIcon, MessageCircle } from 'lucide-react';
-import { api, fetchChantierList, formatDate, formatMad, openPrintUrl } from '../lib/api';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Pencil, Trash2, History, Key, Printer, ShoppingCart, Truck, Plus, Mail, Phone, FileText, Hash, Calendar, MapPin, Building2, CreditCard, Info as InfoIcon, MessageCircle, Wallet } from 'lucide-react';
+import { api, fetchChantierList, formatDate, formatDateTime, formatMad, openPrintUrl } from '../lib/api';
 import { Btn, Card, Input, KpiCard, MacActionBtn, Modal, TableWrap, Td, Th, PageBackLink } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import { useI18n } from '../i18n/I18nContext';import { EntityDocChecklist } from '../components/EntityDocChecklist';
@@ -15,7 +15,17 @@ import { PurchaseFormFields, emptyPurchaseForm, purchaseFormToBody, validatePurc
 import { PurchasePaymentPill, PurchaseStatusPill } from '../components/PurchaseBadges';
 import ConversationsPanel from '../components/ConversationsPanel';
 
-type Tab = 'achats' | 'infos' | 'documents' | 'echanges' | 'historique';
+type Tab = 'achats' | 'compte' | 'infos' | 'documents' | 'echanges' | 'historique';
+
+type SupplierAccount = {
+  ordered: number;
+  paid: number;
+  received: number;
+  remaining: number;
+  toReceive: number;
+  payments: Array<{ id: string; date: string; amount: number; mode?: string | null; kind?: string | null; reference?: string | null; purchaseId: string; purchaseReference: string; designation: string }>;
+  deliveries: Array<{ id: string; date: string; number?: string | null; amount: number; products?: string; purchaseId: string; purchaseReference: string; designation: string }>;
+};
 
 type SupplierDocBundle = {
   uploaded: Array<{ id: string; name: string; category?: string | null; path: string; createdAt: string }>;
@@ -42,12 +52,14 @@ export default function FournisseurDetailPage() {
   const { t } = useI18n();
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const [supplier, setSupplier] = useState<any>(null);
   const [history, setHistory] = useState<any[]>([]);
   const [printOpen, setPrintOpen] = useState(false);
   const [docBundle, setDocBundle] = useState<SupplierDocBundle>({ uploaded: [], generated: [], purchaseFiles: [] });
   const [docReload] = useState(0);
   const [tab, setTab] = useState<Tab>('achats');
+  const [account, setAccount] = useState<SupplierAccount | null>(null);
   const [error, setError] = useState('');
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -82,6 +94,11 @@ export default function FournisseurDetailPage() {
   }
 
   useEffect(() => {
+    const asked = (location.state as { tab?: Tab } | null)?.tab;
+    if (asked) setTab(asked);
+  }, [location.state]);
+
+  useEffect(() => {
     load();
     loadDocuments();
     fetchChantierList<{ id: string; name: string }>().then(setChantiers).catch(() => {});
@@ -101,6 +118,9 @@ export default function FournisseurDetailPage() {
   useEffect(() => {
     if (tab === 'historique') loadHistory();
     if (tab === 'documents') loadDocuments();
+    if (tab === 'compte' && id) {
+      api<SupplierAccount>(`/achats/suppliers/${id}/account`).then(setAccount).catch(() => setAccount(null));
+    }
   }, [tab, id]);
 
   function openEdit() {
@@ -288,6 +308,7 @@ export default function FournisseurDetailPage() {
             ariaLabel={t('detail.sectionsSupplierAria')}
             items={[
               { id: 'achats', label: t('tabs.purchases'), icon: ShoppingCart, badge: purchases.length },
+              { id: 'compte', label: t('supplierAccount.title'), icon: Wallet },
               { id: 'infos', label: t('tabs.informations'), icon: InfoIcon },
               { id: 'documents', label: t('tabs.documents'), icon: FileText, badge: docCount },
               { id: 'echanges', label: t('tabs.exchanges'), icon: MessageCircle },
@@ -305,7 +326,7 @@ export default function FournisseurDetailPage() {
             <Info icon={Mail} label={t('fields.email')} value={supplier.email || '—'} link={supplier.email ? `mailto:${supplier.email}` : undefined} />
             <Info icon={Phone} label={t('fields.phone1')} value={supplier.phone1 || '—'} link={supplier.phone1 ? `tel:${supplier.phone1}` : undefined} />
             <Info icon={Phone} label={t('fields.phone2')} value={supplier.phone2 || '—'} link={supplier.phone2 ? `tel:${supplier.phone2}` : undefined} />
-            <Info icon={Hash} label={t('fields.cin')} value={supplier.cin || '—'} />
+            <Info icon={Hash} label={t('fields.if')} value={supplier.cin || '—'} />
             <Info icon={Hash} label={t('fields.ice')} value={supplier.ice || '—'} />
             <Info icon={Building2} label={t('fields.source')} value={supplier.source || '—'} />
             <Info icon={CreditCard} label={t('fields.bank')} value={supplier.bankName || '—'} />
@@ -368,6 +389,73 @@ export default function FournisseurDetailPage() {
                 </tbody>
               </TableWrap>
             )}
+          </div>
+        )}
+
+        {tab === 'compte' && (
+          <div className="mt-1 space-y-4">
+            <div className="mac-kpi-grid mac-kpi-grid-4">
+              <KpiCard title={t('supplierAccount.ordered')} value={formatMad(account?.ordered || 0)} icon={ShoppingCart} tone="violet" compact />
+              <KpiCard title={t('supplierAccount.received')} value={formatMad(account?.received || 0)} icon={Truck} tone="emerald" compact />
+              <KpiCard title={t('supplierAccount.paid')} value={formatMad(account?.paid || 0)} icon={Wallet} tone="coral" compact />
+              <KpiCard title={t('supplierAccount.remaining')} value={formatMad(account?.remaining || 0)} icon={Wallet} tone="amber" compact />
+            </div>
+            <div>
+              <p className="text-[13px] font-medium text-gic-ink mb-2">{t('supplierAccount.payments')}</p>
+              {(account?.payments.length || 0) === 0 ? (
+                <p className="text-[12px] text-gic-muted">{t('supplierAccount.noPayments')}</p>
+              ) : (
+                <TableWrap mac>
+                  <thead>
+                    <tr>
+                      <Th mac>{t('columns.date')}</Th>
+                      <Th mac>{t('columns.ref')}</Th>
+                      <Th mac>{t('columns.designation')}</Th>
+                      <Th mac>{t('columns.mode')}</Th>
+                      <Th mac className="text-right">{t('columns.amount')}</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {account?.payments.map((payment) => (
+                      <tr key={payment.id} className="cursor-pointer" onClick={() => navigate(`/achats/${payment.purchaseId}`)}>
+                        <Td mac>{formatDate(payment.date)}</Td>
+                        <Td mac className="text-[#007aff]">{payment.purchaseReference}</Td>
+                        <Td mac>{payment.designation}</Td>
+                        <Td mac>{payment.mode ? t(`purchase.mode.${payment.mode}`) : '—'}</Td>
+                        <Td mac className="text-right">{formatMad(payment.amount)}</Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </TableWrap>
+              )}
+            </div>
+            <div>
+              <p className="text-[13px] font-medium text-gic-ink mb-2">{t('supplierAccount.deliveries')}</p>
+              {(account?.deliveries.length || 0) === 0 ? (
+                <p className="text-[12px] text-gic-muted">{t('supplierAccount.noDeliveries')}</p>
+              ) : (
+                <TableWrap mac>
+                  <thead>
+                    <tr>
+                      <Th mac>{t('columns.date')}</Th>
+                      <Th mac>{t('columns.ref')}</Th>
+                      <Th mac>{t('columns.designation')}</Th>
+                      <Th mac className="text-right">{t('columns.amount')}</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {account?.deliveries.map((delivery) => (
+                      <tr key={delivery.id} className="cursor-pointer" onClick={() => navigate(`/achats/${delivery.purchaseId}`)}>
+                        <Td mac>{formatDate(delivery.date)}</Td>
+                        <Td mac className="text-[#007aff]">{delivery.purchaseReference}</Td>
+                        <Td mac>{delivery.products || delivery.designation}</Td>
+                        <Td mac className="text-right text-gic-emerald">{formatMad(delivery.amount)}</Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </TableWrap>
+              )}
+            </div>
           </div>
         )}
 
@@ -460,7 +548,7 @@ export default function FournisseurDetailPage() {
               <tbody>
                 {history.map((h) => (
                   <tr key={h.id}>
-                    <Td mac className="text-[11px]">{formatDate(h.createdAt)}</Td>
+                    <Td mac className="text-[11px]">{formatDateTime(h.createdAt)}</Td>
                     <Td mac className="capitalize">{h.action}</Td>
                     <Td mac className="mac-table-muted text-[11px]">
                       {h.user ? `${h.user.firstName} ${h.user.lastName}` : '—'}
@@ -557,7 +645,7 @@ export default function FournisseurDetailPage() {
           [t('fields.phone1'), supplier.phone1],
           [t('fields.phone2'), supplier.phone2],
           [t('fields.email'), supplier.email],
-          [t('fields.cin'), supplier.cin],
+          [t('fields.if'), supplier.cin],
           [t('fields.ice'), supplier.ice],
           [t('fields.address'), supplier.address],
           [t('fields.source'), supplier.source],
@@ -597,7 +685,7 @@ export default function FournisseurDetailPage() {
         hint: lines(history.length),
         html: printTable(
           [t('columns.date'), t('columns.action'), t('columns.details'), t('columns.user')],
-          history.map((h) => [when(h.createdAt), h.action, h.details, h.user ? `${h.user.firstName || ''} ${h.user.lastName || ''}`.trim() : '']),
+          history.map((h) => [formatDateTime(h.createdAt), h.action, h.details, h.user ? `${h.user.firstName || ''} ${h.user.lastName || ''}`.trim() : '']),
           empty,
         ),
       },

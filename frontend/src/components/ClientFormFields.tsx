@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useI18n } from '../i18n/I18nContext';
-import { MAROC_BANKS } from '../lib/marocBanks';
+import { clampCin, isCinIdentityType } from '../lib/cin';
 import { clampRib } from '../lib/rib';
+import { BankField } from './BankField';
+import { PhoneField } from './PhoneField';
+import { CinField } from './CinField';
+import { RibField } from './RibField';
 import { FormPhotoField, emptyPhotoFields, photoFieldsFrom } from './FormPhotoField';
 import { Input, Select } from './ui';
 
@@ -117,26 +121,41 @@ export function ClientFormFields({
       <p className="sm:col-span-2 text-[11px] font-semibold text-gic-violet uppercase tracking-wide">{t('fields.sectionIdentity')}</p>
       <Input label={`${t('fields.firstName')} *`} required value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} />
       <Input label={`${t('fields.lastName')} *`} required value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} />
-      <Select label={t('fields.identityType')} value={form.identityType} onChange={(e) => setForm({ ...form, identityType: e.target.value })}>
+      <Select
+        label={t('fields.identityType')}
+        value={form.identityType}
+        onChange={(e) => {
+          const identityType = e.target.value;
+          setForm({
+            ...form,
+            identityType,
+            identityNumber: isCinIdentityType(identityType) ? clampCin(form.identityNumber) : form.identityNumber,
+          });
+        }}
+      >
         {(identityTypes.length ? identityTypes : ['CIN', 'Passeport', 'Carte de séjour', 'Autre']).map((type) => (
           <option key={type} value={type}>{type}</option>
         ))}
       </Select>
-      <Input label={`${t('fields.identityPieceNumber')} *`} required value={form.identityNumber} onChange={(e) => setForm({ ...form, identityNumber: e.target.value })} />
+      {isCinIdentityType(form.identityType) ? (
+        <CinField
+          label={`${t('fields.identityPieceNumber')} *`}
+          value={form.identityNumber}
+          onChange={(identityNumber) => setForm({ ...form, identityNumber })}
+        />
+      ) : (
+        <Input label={`${t('fields.identityPieceNumber')} *`} required value={form.identityNumber} onChange={(e) => setForm({ ...form, identityNumber: e.target.value })} />
+      )}
       <Input label={t('fields.birthDate')} type="date" value={form.birthDate} onChange={(e) => setForm({ ...form, birthDate: e.target.value })} />
       <Input label={t('fields.nb')} value={form.nb} onChange={(e) => setForm({ ...form, nb: e.target.value })} placeholder={t('fields.nbPlaceholder')} />
 
       <p className="sm:col-span-2 text-[11px] font-semibold text-gic-violet uppercase tracking-wide mt-1">{t('fields.sectionContact')}</p>
       <Input label={`${t('fields.email')} *`} type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-      <Input label={`${t('fields.phone1')} *`} required value={form.phone1} onChange={(e) => setForm({ ...form, phone1: e.target.value })} />
-      <Input label={t('fields.phone2')} value={form.phone2} onChange={(e) => setForm({ ...form, phone2: e.target.value })} />
+      <PhoneField label={`${t('fields.phone1')} *`} required value={form.phone1} onChange={(phone1) => setForm({ ...form, phone1 })} />
+      <PhoneField label={t('fields.phone2')} value={form.phone2} onChange={(phone2) => setForm({ ...form, phone2 })} />
       <Input className="sm:col-span-2" label={t('fields.address')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
-      <Select label={t('fields.bank')} value={form.bankName} onChange={(e) => setForm({ ...form, bankName: e.target.value })}>
-        <option value="">{t('fields.chooseBank')}</option>
-        {MAROC_BANKS.map((bank) => <option key={bank} value={bank}>{bank}</option>)}
-        {form.bankName && !(MAROC_BANKS as readonly string[]).includes(form.bankName) && <option value={form.bankName}>{form.bankName}</option>}
-      </Select>
-      <Input label={t('fields.rib')} value={form.rib} inputMode="numeric" placeholder={t('fields.ribDigitsPlaceholder')} onChange={(e) => setForm({ ...form, rib: clampRib(e.target.value) })} />
+      <BankField label={t('fields.bank')} value={form.bankName} onChange={(bankName) => setForm({ ...form, bankName })} />
+      <RibField label={t('fields.rib')} value={form.rib} onChange={(rib) => setForm({ ...form, rib })} />
 
       <p className="sm:col-span-2 text-[11px] font-semibold text-gic-violet uppercase tracking-wide mt-1">{t('fields.sectionClassification')}</p>
       <label className="flex items-center gap-2 text-[12px]">

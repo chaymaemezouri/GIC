@@ -8,6 +8,9 @@ import { sendExcel } from '../lib/exportExcel.js';
 import { findMovementBySource } from '../lib/cashSync.js';
 import { parseRib } from '../lib/rib.js';
 import { CHAUFFEUR_CATEGORY } from '../lib/workforceScope.js';
+import {
+  CnssError, cnssBoard, deleteCnssLine, reopenCnssLine, saveCnssLine, setCnssMonthly,
+} from '../lib/cnss.js';
 import { ENGAGED_STATUSES } from '../lib/purchaseWorkflow.js';
 
 function buildMovementWhere(
@@ -28,6 +31,12 @@ function buildMovementWhere(
             OR: [
               { designation: { contains: q } },
               { remark: { contains: q } },
+              { notation: { contains: q } },
+              { mode: { contains: q } },
+              { sourceType: { contains: q } },
+              { account: { name: { contains: q } } },
+              { account: { bankName: { contains: q } } },
+              { account: { rib: { contains: q } } },
             ],
           }
         : {},
@@ -1109,6 +1118,71 @@ router.get('/decaissements', async (req, res) => {
     pages: Math.ceil(total / limit) || 1,
     totals: { amount: totalAmount, remaining: totalRemaining },
   });
+});
+
+function cnssFail(res: import('express').Response, err: unknown) {
+  if (err instanceof CnssError) {
+    res.status(err.status).json({ message: err.message });
+    return true;
+  }
+  return false;
+}
+
+router.get('/cnss', async (req, res) => {
+  try {
+    res.json(await cnssBoard({
+      year: req.query.year,
+      month: req.query.month,
+      scope: String(req.query.scope || 'all'),
+    }));
+  } catch (err) {
+    if (cnssFail(res, err)) return;
+    throw err;
+  }
+});
+
+router.put('/cnss/monthly', async (req, res) => {
+  try {
+    const saved = await setCnssMonthly(req.body || {});
+    await audit(req, 'UPDATE', 'CnssPersonSetting', `${saved.personKind}:${saved.personId}`, saved.monthly ? 'tous les mois' : saved.months.join(','));
+    res.json(saved);
+  } catch (err) {
+    if (cnssFail(res, err)) return;
+    throw err;
+  }
+});
+
+router.post('/cnss/lines', async (req, res) => {
+  try {
+    const line = await saveCnssLine(req.body || {}, req);
+    await audit(req, line?.validated ? 'VALIDATE' : 'UPDATE', 'CnssMonth', line?.id, req.body?.personId);
+    res.json({ line });
+  } catch (err) {
+    if (cnssFail(res, err)) return;
+    throw err;
+  }
+});
+
+router.post('/cnss/lines/reopen', async (req, res) => {
+  try {
+    const result = await reopenCnssLine(req.body || {});
+    await audit(req, 'REOPEN', 'CnssMonth', String(req.body?.personId || ''));
+    res.json(result);
+  } catch (err) {
+    if (cnssFail(res, err)) return;
+    throw err;
+  }
+});
+
+router.delete('/cnss/lines', async (req, res) => {
+  try {
+    const result = await deleteCnssLine(req.body || {});
+    await audit(req, 'DELETE', 'CnssMonth', String(req.body?.personId || ''));
+    res.json(result);
+  } catch (err) {
+    if (cnssFail(res, err)) return;
+    throw err;
+  }
 });
 
 export default router;

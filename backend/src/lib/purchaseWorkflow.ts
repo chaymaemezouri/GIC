@@ -51,7 +51,7 @@ export const PURCHASE_DOC_LABELS: Record<string, string> = {
 export const INVOICE_DOC_CATEGORIES = ['facture_fournisseur', 'facture'];
 
 export const PURCHASE_PAYMENT_KINDS = ['avance', 'complement', 'solde'] as const;
-export const PURCHASE_PAYMENT_MODES = ['especes', 'virement', 'cheque', 'carte'] as const;
+export const PURCHASE_PAYMENT_MODES = ['especes', 'virement', 'cheque', 'carte', 'versement'] as const;
 
 const LEGACY_STATUS_MAP: Record<string, PurchaseStatus> = {
   brouillon: 'elabore',

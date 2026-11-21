@@ -27,6 +27,9 @@ function buildWhere(q: string, active = '') {
               { reference: { contains: q } },
               { relation: { contains: q } },
               { address: { contains: q } },
+              { bankName: { contains: q } },
+              { rib: { contains: q } },
+              { remark: { contains: q } },
             ],
           }
         : {},

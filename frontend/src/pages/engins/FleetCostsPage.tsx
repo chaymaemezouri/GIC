@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Download, Printer } from 'lucide-react';
 import { api, downloadCsv, fetchProjectList, formatDate, formatMad } from '../../lib/api';
-import { printWithCompany } from '../../lib/companyPrint';
-import { enginLabel, queryString, todayISO, yearStartISO } from '../../lib/engins';
+import { requestPrintChoice } from '../../components/PrintChoiceModal';
+import { sectionsFromHeadings } from '../../lib/printBlocks';
+import { enginChoiceLabel, enginLabel, queryString, todayISO, yearStartISO } from '../../lib/engins';
 import { buildFiltersHtml } from '../../lib/listPrint';
 import { useI18n } from '../../i18n/I18nContext';
 import { Btn, Card, MacDateInput, MacSelect, PageHeader, Tabs } from '../../components/ui';
@@ -43,17 +44,18 @@ export default function FleetCostsPage() {
 
   function printReport() {
     if (!data) return;
-    printWithCompany({
-      title: t('fleet.nav.couts'),
-      landscape: true,
-      bodyHtml: `${buildFiltersHtml([
+    const bodyHtml = `${buildFiltersHtml([
         [t('fields.project'), filters.projectId && projects.find((p) => p.id === filters.projectId)?.name],
         [t('fleet.fields.chantier'), filters.chantierId && chantiers.find((c) => c.id === filters.chantierId)?.name],
         [t('fleet.fields.tranche'), filters.tranche],
         [t('fleet.fields.engin'), filters.enginId && enginLabel(engins.find((e) => e.id === filters.enginId))],
         [t('fleet.fields.kind'), filters.kind && t(`fleet.kindPlural.${filters.kind}`)],
         [t('listPrint.period'), (filters.dateFrom || filters.dateTo) && `${filters.dateFrom ? formatDate(filters.dateFrom) : '…'} → ${filters.dateTo ? formatDate(filters.dateTo) : '…'}`],
-      ])}${costsReportHtml(data, t)}`,
+      ])}${costsReportHtml(data, t)}`;
+    requestPrintChoice({
+      title: t('fleet.nav.couts'),
+      landscape: true,
+      sections: sectionsFromHeadings(bodyHtml),
     });
   }
 
@@ -63,7 +65,6 @@ export default function FleetCostsPage() {
         mac
         title={t('fleet.nav.couts')}
         subtitle={t('fleet.pages.coutsSubtitle')}
-        backTo={false}
         actions={
           <>
             <Btn variant="secondary" icon={Printer} onClick={printReport} disabled={!data}>{t('common.print')}</Btn>
@@ -78,7 +79,7 @@ export default function FleetCostsPage() {
           {filters.chantierId && (
             <MacSelect value={filters.tranche} onChange={(v) => set({ tranche: v })} className="w-40 shrink-0" options={[{ value: '', label: t('fleet.filters.allTranches') }, ...tranches.map((tr) => ({ value: tr.name, label: tr.name }))]} />
           )}
-          <MacSelect value={filters.enginId} onChange={(v) => set({ enginId: v })} className="w-48 shrink-0" options={[{ value: '', label: t('fleet.filters.allEngins') }, ...engins.map((e) => ({ value: e.id, label: [e.code, e.designation || e.brand].filter(Boolean).join(' — ') }))]} />
+          <MacSelect value={filters.enginId} onChange={(v) => set({ enginId: v })} className="w-48 shrink-0" options={[{ value: '', label: t('fleet.filters.allEngins') }, ...engins.map((e) => ({ value: e.id, label: enginChoiceLabel(e) }))]} />
           <MacSelect value={filters.kind} onChange={(v) => set({ kind: v })} className="w-36 shrink-0" options={[{ value: '', label: t('fleet.filters.allKinds') }, { value: 'engin', label: t('fleet.kindPlural.engin') }, { value: 'materiel', label: t('fleet.kindPlural.materiel') }]} />
           <MacDateInput value={filters.dateFrom} onChange={(v) => set({ dateFrom: v })} placeholder={t('fields.from')} className="w-36 shrink-0" />
           <MacDateInput value={filters.dateTo} onChange={(v) => set({ dateTo: v })} placeholder={t('fields.to')} className="w-36 shrink-0" />

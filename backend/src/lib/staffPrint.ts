@@ -1,4 +1,5 @@
 import { wrapCompanyPrintHtml } from './companyPrintShell.js';
+import { roundSalaryAmount } from './salaryAmount.js';
 import type { CompanyPrintSettings } from './companySettings.js';
 
 export function staffDocHtml(
@@ -78,8 +79,13 @@ ${data.declared && data.cnssNumber ? `<p>Immatriculation CNSS : ${data.cnssNumbe
 }
 
 export function computeStaffNet(base: number, bonus = 0, deduction = 0, advance = 0) {
-  const net = Math.max(0, base + bonus - deduction - advance);
-  return { base, bonus, deduction, advance, net };
+  const rounded = {
+    base: roundSalaryAmount(base),
+    bonus: roundSalaryAmount(bonus),
+    deduction: roundSalaryAmount(deduction),
+    advance: roundSalaryAmount(advance),
+  };
+  return { ...rounded, net: Math.max(0, rounded.base + rounded.bonus - rounded.deduction - rounded.advance) };
 }
 
 export function monthLabel(year: number, month: number) {

@@ -502,6 +502,7 @@ export function ChantierPaymentPanel({
     if (mode === 'virement') return t('fields.modeTransfer');
     if (mode === 'cheque') return t('fields.modeCheck');
     if (mode === 'especes') return t('fields.modeCash');
+    if (mode === 'versement') return t('fields.modeVersement');
     return '';
   }
 
@@ -883,6 +884,7 @@ export function ChantierPaymentPanel({
             <option value="especes">{t('fields.modeCash')}</option>
             <option value="virement">{t('fields.modeTransfer')}</option>
             <option value="cheque">{t('fields.modeCheck')}</option>
+            <option value="versement">{t('fields.modeVersement')}</option>
           </Select>
           <Textarea label={t('fields.remark')} value={payRemark} onChange={(e) => setPayRemark(e.target.value)} rows={2} />
           <p className="text-[11px] text-gic-muted">{t('msg.debitBalanceHint')}</p>
@@ -955,6 +957,8 @@ export function ChantierPaymentPanel({
                   <option value="especes">{t('fields.modeCash')}</option>
                   <option value="virement">{t('fields.modeTransfer')}</option>
                   <option value="cheque">{t('fields.modeCheck')}</option>
+                  <option value="versement">{t('fields.modeVersement')}</option>
+            <option value="versement">{t('fields.modeVersement')}</option>
                 </Select>
                 <Textarea label={t('fields.remark')} value={histEdit.remark} onChange={(e) => setHistEdit({ ...histEdit, remark: e.target.value })} rows={2} />
               </>

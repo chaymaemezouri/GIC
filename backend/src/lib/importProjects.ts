@@ -1,5 +1,5 @@
-import * as XLSX from 'xlsx';
 import { prisma } from './prisma.js';
+import { mapRows, type ColumnSpec } from './excelColumns.js';
 import { nextReference } from './references.js';
 import {
   collapseName,
@@ -37,6 +37,7 @@ export async function importProjectRows(rows: ProjectImportRow[]) {
     const trimmed = name?.trim();
     if (!trimmed) {
       skipped++;
+      errors.push(`Ligne ${line} : nom manquant`);
       continue;
     }
     const replay = {
@@ -110,19 +111,24 @@ export function parseCsvProjectRows(csv: string): ProjectImportRow[] {
   return rows;
 }
 
+const PROJECT_COLUMNS: ColumnSpec[] = [
+  { key: 'name', aliases: ['projet', 'nom', 'name'], avoid: ['prenom'], fallback: 0 },
+  { key: 'ownershipType', aliases: ['type', 'ownership'], fallback: 1 },
+  { key: 'city', aliases: ['ville', 'city'], fallback: 2 },
+  { key: 'address', aliases: ['adresse', 'address'], fallback: 3 },
+  { key: 'description', aliases: ['description'], fallback: 4 },
+  { key: 'remark', aliases: ['remarque', 'remark'], fallback: 5 },
+  { key: 'status', aliases: ['statut', 'status'], fallback: 6 },
+];
+
 export function parseExcelProjectRows(buffer: Buffer): ProjectImportRow[] {
-  const wb = XLSX.read(buffer, { type: 'buffer' });
-  const sheet = wb.Sheets[wb.SheetNames[0]];
-  const data = XLSX.utils.sheet_to_json<Record<string, string>>(sheet, { defval: '' });
-  return data
-    .map((row) => ({
-      name: String(row.Nom || row.name || '').trim(),
-      ownershipType: String(row.Type || row.ownershipType || '').trim(),
-      city: String(row.Ville || row.city || '').trim(),
-      address: String(row.Adresse || row.address || '').trim(),
-      description: String(row.Description || row.description || '').trim(),
-      remark: String(row.Remarque || row.remark || '').trim(),
-      status: String(row.Statut || row.status || '').trim(),
-    }))
-    .filter((r) => r.name);
+  return mapRows(buffer, PROJECT_COLUMNS).map((row) => ({
+    name: row.name,
+    ownershipType: row.ownershipType,
+    city: row.city,
+    address: row.address,
+    description: row.description,
+    remark: row.remark,
+    status: row.status,
+  }));
 }

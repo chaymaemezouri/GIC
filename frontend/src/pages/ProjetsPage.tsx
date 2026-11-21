@@ -79,23 +79,26 @@ export default function ProjetsPage() {
   const [error, setError] = useState('');
   const selection = useRowSelection<Project>();
 
-  function buildQuery(pageNum = page, overrides?: { status?: string; locationId?: string; ownershipType?: string }) {
+  function buildQuery(pageNum = page, overrides?: { q?: string; status?: string; locationId?: string; ownershipType?: string; sort?: string; order?: SortOrder }) {
     const qs = new URLSearchParams();
+    const qVal = overrides?.q !== undefined ? overrides.q : q;
     const status = overrides?.status ?? statusFilter;
     const locationId = overrides?.locationId ?? locationFilter;
     const ownershipType = overrides?.ownershipType ?? ownershipFilter;
-    if (q) qs.set('q', q);
+    const sortVal = overrides?.sort ?? sort;
+    const orderVal = overrides?.order ?? order;
+    if (qVal) qs.set('q', qVal);
     if (status) qs.set('status', status);
     if (locationId) qs.set('locationId', locationId);
     if (ownershipType) qs.set('ownershipType', ownershipType);
-    qs.set('sort', sort);
-    qs.set('order', order);
+    qs.set('sort', sortVal);
+    qs.set('order', orderVal);
     qs.set('page', String(pageNum));
     qs.set('limit', String(PAGE_SIZE));
     return qs;
   }
 
-  function load(pageNum = page, overrides?: { status?: string; locationId?: string; ownershipType?: string }) {
+  function load(pageNum = page, overrides?: { q?: string; status?: string; locationId?: string; ownershipType?: string; sort?: string; order?: SortOrder }) {
     setLoading(true);
     setError('');
     const qs = buildQuery(pageNum, overrides);
@@ -201,9 +204,21 @@ export default function ProjetsPage() {
       } else {
         res = await api('/immobilier/projects/import/csv', { method: 'POST', body: JSON.stringify({ csv: importCsv }) });
       }
-      setImportResult(t('msg.createdSkipped', { created: res.created, skipped: res.skipped }));
+      const detail = (res.errors || []).slice(0, 3).join(' · ');
+      setImportResult(`${t('msg.createdSkipped', { created: res.created, skipped: res.skipped })}${detail ? ` — ${detail}` : ''}`);
       setDuplicates(res.duplicates || []);
-      load(page);
+      if (res.created > 0) {
+        setQ('');
+        setStatusFilter('');
+        setLocationFilter('');
+        setOwnershipFilter('');
+        setSort('createdAt');
+        setOrder('desc');
+        load(1, { q: '', status: '', locationId: '', ownershipType: '', sort: 'createdAt', order: 'desc' });
+      } else {
+        load(1);
+      }
+      setPage(1);
     } catch (err) {
       setImportResult(err instanceof Error ? err.message : t('msg.importError'));
     }
@@ -553,7 +568,7 @@ export default function ProjetsPage() {
           ) : (
             <input type="file" accept=".xlsx,.xls" onChange={(e) => setImportFile(e.target.files?.[0] || null)} className="text-[12px]" />
           )}
-          {importResult && <p className="text-[11px] text-gic-emerald">{importResult}</p>}
+          {importResult && <p className={`text-[11px] ${importResult.startsWith('0 ') ? 'text-gic-coral' : 'text-gic-emerald'}`}>{importResult}</p>}
         </form>
       </Modal>
 

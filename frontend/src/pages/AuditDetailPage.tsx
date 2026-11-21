@@ -1,4 +1,5 @@
-import { extractLegacyPrintBody, printWithCompany } from '../lib/companyPrint';
+import { printFieldGrid } from '../lib/printBlocks';
+import { requestPrintChoice } from '../components/PrintChoiceModal';
 import { Link, useParams } from 'react-router-dom';
 import { Printer, Shield, ExternalLink, Users, Layers, Activity } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -31,18 +32,30 @@ export default function AuditDetailPage() {
       .catch((err) => setError(err instanceof Error ? err.message : t('common.error')));
   }, [id, t]);
 
-  async function printFiche() {
+  function printFiche() {
     if (!item) return;
-
-    await printWithCompany({ title: `Audit — ${item.action}`, bodyHtml: extractLegacyPrintBody(`<html><body style="font-family:sans-serif;padding:24px;font-size:12px">
-      <h1>Entrée audit — GIC</h1>
-      <p><b>Date :</b> ${formatAuditDateTime(item.createdAt)}</p>
-      <p><b>Utilisateur :</b> ${item.user ? `${item.user.firstName} ${item.user.lastName}` : 'Système'}</p>
-      <p><b>Action :</b> ${item.action}</p>
-      <p><b>Entité :</b> ${auditEntityLabel(item.entity)} ${item.entityId || ''}</p>
-      <p><b>Détails :</b> ${item.details || '—'}</p>
-      <p><b>IP :</b> ${item.ipAddress || '—'}</p>
-    </body></html>`, { grid: true }) });
+    requestPrintChoice({
+      title: `Audit — ${item.action}`,
+      sections: [
+        {
+          id: 'infos',
+          label: t('tabs.informations'),
+          hint: t('msg.printAllFields'),
+          html: printFieldGrid([
+            [t('columns.date'), formatAuditDateTime(item.createdAt)],
+            [t('columns.user'), item.user ? `${item.user.firstName} ${item.user.lastName}` : 'Système'],
+            [t('columns.action'), item.action],
+            [t('columns.entity'), `${auditEntityLabel(item.entity)} ${item.entityId || ''}`],
+            [t('columns.ip'), item.ipAddress],
+          ]),
+        },
+        {
+          id: 'details',
+          label: t('columns.details'),
+          html: printFieldGrid([[t('columns.details'), item.details]]),
+        },
+      ],
+    });
   }
 
   if (!item && !error) return <p className="text-[12px] text-gic-muted p-6">{t('common.loading')}</p>;

@@ -3,8 +3,9 @@ import { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Trash2, Send, Inbox, Info as InfoIcon, History, Printer
 } from 'lucide-react';
-import { api, formatDate, uploadForm } from '../lib/api';
-import { escHtml, printWithCompany } from '../lib/companyPrint';
+import { api, formatDate, formatDateTime, uploadForm } from '../lib/api';
+import { requestPrintChoice } from '../components/PrintChoiceModal';
+import { printFieldGrid, printTable } from '../lib/printBlocks';
 import { Btn, Card, Input, KpiCard, MacActionBtn, Modal, TableWrap, Td, Th, PageBackLink } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import { useI18n } from '../i18n/I18nContext';
@@ -147,29 +148,46 @@ export default function ArchiveDetailPage() {
     const directionText = entry.direction === 'sortant'
       ? t('fields.outgoing')
       : entry.direction === 'entrant' ? t('fields.incoming') : entry.direction || '—';
-    const row = (label: string, value: unknown) => `<p><span class="k">${escHtml(label)} :</span> ${escHtml(value || '—')}</p>`;
-    void printWithCompany({
-      title: `${t('kpi.bureauOrdre')} — ${entry.registerNo ? `N° ${entry.registerNo}` : entry.subject}`,
-      subtitle: entry.subject,
-      bodyHtml: async () => {
-        const rows = history.length ? history : await api<any[]>(`/documents/archives/${id}/history`).catch(() => []);
-        return `<div class="grid">
-          ${row(t('fields.registerNo'), entry.registerNo)}
-          ${row(t('fields.date'), formatDate(entry.date))}
-          ${row(t('fields.subject'), entry.subject)}
-          ${row(t('fields.direction'), directionText)}
-          ${row(t('fields.sender'), entry.sender)}
-          ${row(t('fields.recipient'), entry.recipient)}
-          ${row(t('fields.category'), entry.category)}
-          ${row(t('fields.file'), entry.filePath ? entry.filePath.split(/[\\/]/).pop() : '')}
-        </div>
-        ${entry.remark ? `<h2>${escHtml(t('fields.remark'))}</h2><p class="intro">${escHtml(entry.remark)}</p>` : ''}
-        <h2>${escHtml(t('tabs.history'))}</h2>
-        ${rows.length ? `<table><thead><tr><th>${escHtml(t('columns.date'))}</th><th>${escHtml(t('columns.action'))}</th><th>${escHtml(t('columns.user'))}</th><th>${escHtml(t('columns.details'))}</th></tr></thead><tbody>${rows
-          .map((h) => `<tr><td>${escHtml(formatDate(h.createdAt))}</td><td>${escHtml(h.action || '—')}</td><td>${escHtml(h.user ? `${h.user.firstName} ${h.user.lastName}` : '—')}</td><td>${escHtml(h.details || '—')}</td></tr>`)
-          .join('')}</tbody></table>` : `<p class="muted">${escHtml(t('msg.emptyHistory'))}</p>`}`;
-      },
-    });
+    void (async () => {
+      const rows = history.length ? history : await api<any[]>(`/documents/archives/${id}/history`).catch(() => []);
+      requestPrintChoice({
+        title: `${t('kpi.bureauOrdre')} — ${entry.registerNo ? `N° ${entry.registerNo}` : entry.subject}`,
+        subtitle: entry.subject,
+        sections: [
+          {
+            id: 'infos',
+            label: t('tabs.informations'),
+            hint: t('msg.printAllFields'),
+            html: printFieldGrid([
+              [t('fields.registerNo'), entry.registerNo],
+              [t('fields.date'), formatDate(entry.date)],
+              [t('fields.subject'), entry.subject],
+              [t('fields.direction'), directionText],
+              [t('fields.sender'), entry.sender],
+              [t('fields.recipient'), entry.recipient],
+              [t('fields.category'), entry.category],
+              [t('fields.file'), entry.filePath ? entry.filePath.split(/[\\/]/).pop() : ''],
+              [t('fields.remark'), entry.remark],
+            ]),
+          },
+          {
+            id: 'historique',
+            label: t('tabs.history'),
+            hint: t('msg.printLines', { count: rows.length }),
+            html: printTable(
+              [t('columns.date'), t('columns.action'), t('columns.user'), t('columns.details')],
+              rows.map((h) => [
+                formatDateTime(h.createdAt),
+                h.action,
+                h.user ? `${h.user.firstName} ${h.user.lastName}` : '',
+                h.details,
+              ]),
+              t('msg.emptyHistory'),
+            ),
+          },
+        ],
+      });
+    })();
   }
 
   if (!entry && !error) {
@@ -285,7 +303,7 @@ export default function ArchiveDetailPage() {
                 <tbody>
                   {history.map((h) => (
                     <tr key={h.id}>
-                      <Td mac className="mac-table-muted">{formatDate(h.createdAt)}</Td>
+                      <Td mac className="mac-table-muted">{formatDateTime(h.createdAt)}</Td>
                       <Td mac className="capitalize">{h.action}</Td>
                       <Td mac className="mac-table-muted">
                         {h.user ? `${h.user.firstName} ${h.user.lastName}` : '—'}

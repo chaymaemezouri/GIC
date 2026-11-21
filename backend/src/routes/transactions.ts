@@ -1,11 +1,10 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
-import { nextReference } from '../lib/references.js';
+import { nextContractPaymentReceipt, nextReference } from '../lib/references.js';
 import { requireAuth } from '../middleware/auth.js';
 import { requirePermission } from '../middleware/permissions.js';
 import { audit } from '../lib/audit.js';
 import {
-  assertUniquePaymentRefs,
   normalizePaymentRef,
   uniquePaymentViolationMessage,
 } from '../lib/uniqueness.js';
@@ -239,7 +238,45 @@ async function recalculateRentalBalances(rentalId: string) {
   });
 }
 
-async function buildSaleWhere(q: string, status: string, clientId: string, projectId = '', propertyId = '') {
+async function overdueSaleIds() {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const rows = await prisma.paymentSchedule.findMany({
+    where: { saleId: { not: null }, dueDate: { lt: start } },
+    select: { saleId: true, amount: true, payments: { select: { amount: true } } },
+  });
+  const ids = new Set<string>();
+  for (const row of rows) {
+    if (!row.saleId) continue;
+    const paid = row.payments.reduce((sum, pay) => sum + Number(pay.amount || 0), 0);
+    const amount = Number(row.amount || 0);
+    if (amount > 0 && paid + 0.01 < amount) ids.add(row.saleId);
+  }
+  return [...ids];
+}
+
+const SALE_PAYMENT_MODE_ALIASES: Record<string, string[]> = {
+  especes: ['especes', 'espèces', 'espece'],
+  virement_national: ['virement_national', 'virement'],
+  virement_international: ['virement_international'],
+  cheque: ['cheque', 'chèque'],
+  carte: ['carte'],
+  mandat: ['mandat'],
+  versement: ['versement'],
+};
+
+async function saleIdsByPaymentMode(mode: string) {
+  const aliases = SALE_PAYMENT_MODE_ALIASES[mode];
+  if (!aliases) return [];
+  const rows = await prisma.payment.findMany({
+    where: { saleId: { not: null }, operationType: { in: aliases } },
+    select: { saleId: true },
+    distinct: ['saleId'],
+  });
+  return rows.map((row) => row.saleId).filter((id): id is string => !!id);
+}
+
+async function buildSaleWhere(q: string, status: string, clientId: string, projectId = '', propertyId = '', pay = '', mode = '') {
   const { nameHits, partyOfClient } = await saleSearchExtras(q, clientId);
   return {
     AND: [
@@ -252,6 +289,14 @@ async function buildSaleWhere(q: string, status: string, clientId: string, proje
               { client: { reference: { contains: q } } },
               { property: { name: { contains: q } } },
               { property: { reference: { contains: q } } },
+              { property: { city: { contains: q } } },
+              { property: { project: { name: { contains: q } } } },
+              { status: { contains: q } },
+              { client: { email: { contains: q } } },
+              { client: { phone1: { contains: q } } },
+              { client: { identityNumber: { contains: q } } },
+              { client: { agent: { firstName: { contains: q } } } },
+              { client: { agent: { lastName: { contains: q } } } },
               ...(nameHits.length ? [{ id: { in: nameHits } }] : []),
             ],
           }
@@ -262,6 +307,8 @@ async function buildSaleWhere(q: string, status: string, clientId: string, proje
         : {},
       projectId ? { property: { projectId } } : {},
       propertyId ? { propertyId } : {},
+      pay === 'retard' ? { id: { in: await overdueSaleIds() } } : {},
+      mode ? { id: { in: await saleIdsByPaymentMode(mode) } } : {},
     ],
   };
 }
@@ -273,12 +320,14 @@ function saleListFilters(req: { query: Record<string, unknown> }) {
     clientId: String(req.query.clientId || ''),
     projectId: String(req.query.projectId || ''),
     propertyId: String(req.query.propertyId || ''),
+    pay: String(req.query.pay || ''),
+    mode: String(req.query.mode || ''),
   };
 }
 
 router.get('/sales/export/csv', async (req, res) => {
-  const { q, status, clientId, projectId, propertyId } = saleListFilters(req);
-  const where = await buildSaleWhere(q, status, clientId, projectId, propertyId);
+  const { q, status, clientId, projectId, propertyId, pay, mode } = saleListFilters(req);
+  const where = await buildSaleWhere(q, status, clientId, projectId, propertyId, pay, mode);
   const sales = await attachCoClients('Sale', await prisma.sale.findMany({
     where,
     include: { client: true, property: true },
@@ -297,8 +346,8 @@ router.get('/sales/export/csv', async (req, res) => {
 });
 
 router.get('/sales/export/xlsx', async (req, res) => {
-  const { q, status, clientId, projectId, propertyId } = saleListFilters(req);
-  const where = await buildSaleWhere(q, status, clientId, projectId, propertyId);
+  const { q, status, clientId, projectId, propertyId, pay, mode } = saleListFilters(req);
+  const where = await buildSaleWhere(q, status, clientId, projectId, propertyId, pay, mode);
   const sales = await attachCoClients('Sale', await prisma.sale.findMany({
     where,
     include: { client: true, property: true },
@@ -322,8 +371,8 @@ router.get('/sales/export/xlsx', async (req, res) => {
 });
 
 router.get('/sales/export/pdf', async (req, res) => {
-  const { q, status, clientId, projectId, propertyId } = saleListFilters(req);
-  const where = await buildSaleWhere(q, status, clientId, projectId, propertyId);
+  const { q, status, clientId, projectId, propertyId, pay, mode } = saleListFilters(req);
+  const where = await buildSaleWhere(q, status, clientId, projectId, propertyId, pay, mode);
   const sales = await attachCoClients('Sale', await prisma.sale.findMany({
     where,
     include: { client: true, property: true },
@@ -354,8 +403,8 @@ router.get('/sales/export/pdf', async (req, res) => {
 });
 
 router.get('/sales/stats', async (req, res) => {
-  const { q, status, clientId, projectId, propertyId } = saleListFilters(req);
-  const baseWhere = await buildSaleWhere(q, status, clientId, projectId, propertyId);
+  const { q, status, clientId, projectId, propertyId, pay, mode } = saleListFilters(req);
+  const baseWhere = await buildSaleWhere(q, status, clientId, projectId, propertyId, pay, mode);
   const activeFilter = { AND: [baseWhere, { status: { notIn: ['annulée', 'résiliée'] } }] };
   const [total, soldees, enCours, agg] = await Promise.all([
     prisma.sale.count({ where: activeFilter }),
@@ -377,7 +426,7 @@ router.get('/sales/stats', async (req, res) => {
 });
 
 router.get('/sales', async (req, res) => {
-  const { q, status, clientId, projectId, propertyId } = saleListFilters(req);
+  const { q, status, clientId, projectId, propertyId, pay, mode } = saleListFilters(req);
   const sort = String(req.query.sort || 'createdAt');
   const order = req.query.order === 'asc' ? 'asc' : 'desc';
   const page = Math.max(1, Number(req.query.page) || 1);
@@ -390,7 +439,7 @@ router.get('/sales', async (req, res) => {
         ? { remaining: order as 'asc' | 'desc' }
         : { createdAt: order as 'asc' | 'desc' };
 
-  const where = await buildSaleWhere(q, status, clientId, projectId, propertyId);
+  const where = await buildSaleWhere(q, status, clientId, projectId, propertyId, pay, mode);
   const [items, total] = await Promise.all([
     prisma.sale.findMany({
       where,
@@ -406,7 +455,7 @@ router.get('/sales', async (req, res) => {
     }),
     prisma.sale.count({ where }),
   ]);
-  res.json({ items: await attachCoClients('Sale', items), total, page, limit, pages: Math.ceil(total / limit) || 1 });
+  res.json({ items: await attachCoClients('Sale', await reflectSaleStatuses(items)), total, page, limit, pages: Math.ceil(total / limit) || 1 });
 });
 
 router.post('/sales', async (req, res) => {
@@ -427,20 +476,13 @@ router.post('/sales', async (req, res) => {
   }
   const netPrice = Number(salePrice) - Number(discount || 0);
   const advanceAmount = Math.max(0, Number(advance || 0));
-  const paidRaw = req.body.advancePaid;
-  const advancePaidNow = paidRaw === undefined || paidRaw === null || paidRaw === ''
-    ? advanceAmount
-    : Math.max(0, Number(paidRaw));
-  if (!Number.isFinite(advanceAmount) || !Number.isFinite(advancePaidNow)) {
+  if (!Number.isFinite(advanceAmount)) {
     return res.status(400).json({ message: 'Montant d\'avance invalide' });
   }
-  if (advancePaidNow > advanceAmount + 0.01) {
-    return res.status(400).json({ message: 'L\'avance versée dépasse l\'avance demandée' });
+  if (advanceAmount > netPrice + 0.01) {
+    return res.status(400).json({ message: 'L\'avance demandée dépasse le prix net' });
   }
-  if (advancePaidNow > netPrice + 0.01) {
-    return res.status(400).json({ message: 'L\'avance versée dépasse le prix net' });
-  }
-  const remaining = netPrice - advancePaidNow;
+  const remaining = netPrice;
   const reference = await nextReference('VNT');
   const sale = await prisma.$transaction(async (tx) => {
     const created = await tx.sale.create({
@@ -452,12 +494,16 @@ router.post('/sales', async (req, res) => {
         discount: Number(discount || 0),
         advance: advanceAmount,
         netPrice,
-        totalPaid: advancePaidNow,
+        totalPaid: 0,
         remaining,
         contractType,
         paymentPlan,
         description,
-        status: status || 'en_cours',
+        status: deriveSaleStatus({
+          status: status && ['brouillon', 'signée'].includes(String(status)) ? String(status) : 'en_cours',
+          totalPaid: 0,
+          remaining,
+        }),
         contractDate: req.body.contractDate ? new Date(req.body.contractDate) : new Date(),
         sellerSignatureDate: req.body.sellerSignatureDate || null,
         sellerLegalizationNo: req.body.sellerLegalizationNo || null,
@@ -483,32 +529,7 @@ router.post('/sales', async (req, res) => {
   } catch { /* type column */ }
   await audit(req, 'création', 'Sale', sale.id, reference);
 
-  let advancePaymentId: string | null = null;
-  if (advancePaidNow > 0) {
-    const receiptNo = await nextReference('REC');
-    const client = sale.client;
-    const payment = await prisma.payment.create({
-      data: {
-        receiptNo,
-        saleId: sale.id,
-        amount: advancePaidNow,
-        nature: 'acompte',
-        operationType: req.body.advanceMode || req.body.paymentMode || 'especes',
-        bank: req.body.advanceBank || null,
-        payerName: client ? `${client.firstName} ${client.lastName}`.trim() : null,
-        date: sale.contractDate ?? undefined,
-      },
-    });
-    advancePaymentId = payment.id;
-    await audit(req, 'création', 'Payment', payment.id, `${receiptNo} — acompte ${reference}`);
-    const full = await prisma.payment.findUnique({
-      where: { id: payment.id },
-      include: { sale: { select: { reference: true } }, rental: { select: { reference: true } } },
-    });
-    if (full) await syncEncaissementMovement(full, req);
-  }
-
-  res.status(201).json({ ...sale, advancePaymentId });
+  res.status(201).json({ ...sale, advancePaymentId: null });
 });
 
 router.get('/sales/:id/documents', async (req, res) => {
@@ -573,7 +594,7 @@ router.get('/sales/:id', async (req, res) => {
     },
   });
   if (!sale) return res.status(404).json({ message: 'Vente introuvable' });
-  const [enriched] = await attachCoClients('Sale', [sale]);
+  const [enriched] = await attachCoClients('Sale', [await reflectSaleStatus(sale)]);
   enriched.schedules = await attachScheduleKinds(enriched.schedules || []);
   res.json(enriched);
 });
@@ -650,7 +671,11 @@ router.put('/sales/:id', async (req, res) => {
     data.paymentPlan = req.body.paymentPlan;
   }
   if (req.body.contractDate != null) data.contractDate = new Date(req.body.contractDate);
-  if (req.body.status != null) data.status = req.body.status;
+  if (req.body.status != null && ['résiliée', 'annulée', 'brouillon'].includes(String(req.body.status))) {
+    data.status = req.body.status;
+  } else if (req.body.status === 'signée' && Number(sale.totalPaid) <= 0.009) {
+    data.status = 'signée';
+  }
   if (req.body.sellerSignatureDate !== undefined) data.sellerSignatureDate = req.body.sellerSignatureDate || null;
   if (req.body.sellerLegalizationNo !== undefined) data.sellerLegalizationNo = req.body.sellerLegalizationNo || null;
   if (req.body.buyerSignatureDate !== undefined) data.buyerSignatureDate = req.body.buyerSignatureDate || null;
@@ -661,7 +686,8 @@ router.put('/sales/:id', async (req, res) => {
     await savePartyIds('Sale', id, parties.ids);
     await markParties(parties.ids, 'buyer');
   }
-  const updated = await prisma.sale.update({ where: { id }, data });
+  const saved = await prisma.sale.update({ where: { id }, data });
+  const updated = await reflectSaleStatus(saved);
   await applyPropertyOccupancy(updated.propertyId, req.body.propertyStatus, 'vente');
   await audit(req, 'modification', 'Sale', id, updated.reference);
   res.json(updated);
@@ -785,23 +811,28 @@ async function rentPayIndex() {
   const [schedules, rentals] = await Promise.all([
     prisma.paymentSchedule.findMany({
       where: { rentalId: { not: null } },
-      select: { rentalId: true, dueDate: true, label: true, status: true },
+      select: { rentalId: true, dueDate: true, label: true, status: true, amount: true, payments: { select: { amount: true } } },
       orderBy: { dueDate: 'asc' },
     }),
     prisma.rental.findMany({ select: { id: true, startDate: true, contractDate: true } }),
   ]);
-  const grouped = new Map<string, { dueDate: Date; label: string | null; status: string }[]>();
+  const grouped = new Map<string, { dueDate: Date; label: string | null; settled: boolean }[]>();
   for (const row of schedules) {
     if (!row.rentalId) continue;
+    const paid = row.payments.reduce((sum, pay) => sum + Number(pay.amount || 0), 0);
     const list = grouped.get(row.rentalId) || [];
-    list.push({ dueDate: new Date(row.dueDate), label: row.label, status: row.status });
+    list.push({
+      dueDate: new Date(row.dueDate),
+      label: row.label,
+      settled: paid + 0.01 >= Number(row.amount || 0) && Number(row.amount || 0) > 0,
+    });
     grouped.set(row.rentalId, list);
   }
   const byId = new Map<string, { status: RentPay; dueDate: string | null; label: string | null }>();
   const ids: Record<RentPay, string[]> = { retard: [], paye: [], a_payer: [] };
   for (const rental of rentals) {
     const months = grouped.get(rental.id) || [];
-    const open = months.find((month) => month.status !== 'paid');
+    const open = months.find((month) => !month.settled);
     const status = rentPayFromDates(
       open?.dueDate || null,
       months.length ? null : (rental.startDate || rental.contractDate),
@@ -829,6 +860,14 @@ async function buildRentalWhere(q: string, status: string, clientId: string, pro
               { client: { reference: { contains: q } } },
               { property: { name: { contains: q } } },
               { property: { reference: { contains: q } } },
+              { property: { city: { contains: q } } },
+              { property: { project: { name: { contains: q } } } },
+              { status: { contains: q } },
+              { client: { email: { contains: q } } },
+              { client: { phone1: { contains: q } } },
+              { client: { identityNumber: { contains: q } } },
+              { client: { agent: { firstName: { contains: q } } } },
+              { client: { agent: { lastName: { contains: q } } } },
               ...(nameHits.length ? [{ id: { in: nameHits } }] : []),
             ],
           }
@@ -944,23 +983,39 @@ router.get('/rentals/stats', async (req, res) => {
   const baseWhere = await buildRentalWhere(q, status, clientId, projectId, pay, propertyId);
   const lateWhere = await buildRentalWhere(q, status, clientId, projectId, 'retard', propertyId);
   const activeFilter = { AND: [baseWhere, { status: 'active' }] };
-  const [total, actives, terminees, enRetard, agg] = await Promise.all([
+  const moneyWhere = status ? baseWhere : activeFilter;
+  const [total, actives, terminees, enRetard, agg, scoped] = await Promise.all([
     prisma.rental.count({ where: baseWhere }),
     prisma.rental.count({ where: activeFilter }),
     prisma.rental.count({ where: { AND: [baseWhere, { status: 'terminée' }] } }),
     prisma.rental.count({ where: lateWhere }),
     prisma.rental.aggregate({
-      _sum: { totalPaid: true, remaining: true, monthlyRent: true },
-      where: status ? baseWhere : activeFilter,
+      _sum: { monthlyRent: true },
+      where: moneyWhere,
     }),
+    prisma.rental.findMany({ where: moneyWhere, select: { id: true } }),
   ]);
+  const ids = scoped.map((r) => r.id);
+  const [payAgg, schedules] = ids.length
+    ? await Promise.all([
+        prisma.payment.aggregate({ where: { rentalId: { in: ids } }, _sum: { amount: true } }),
+        prisma.paymentSchedule.findMany({
+          where: { rentalId: { in: ids } },
+          select: { amount: true, payments: { select: { amount: true } } },
+        }),
+      ])
+    : [{ _sum: { amount: 0 } }, [] as { amount: number; payments: { amount: number }[] }[]];
+  const reste = schedules.reduce((sum, row) => {
+    const paid = row.payments.reduce((s, pay) => s + Number(pay.amount || 0), 0);
+    return sum + Math.max(0, Number(row.amount || 0) - paid);
+  }, 0);
   res.json({
     total,
     actives,
     terminees,
     enRetard,
-    encaisse: agg._sum.totalPaid || 0,
-    reste: agg._sum.remaining || 0,
+    encaisse: roundMad(payAgg._sum.amount || 0),
+    reste: roundMad(reste),
     mensualites: agg._sum.monthlyRent || 0,
   });
 });
@@ -995,10 +1050,34 @@ router.get('/rentals', async (req, res) => {
     prisma.rental.count({ where }),
     rentPayIndex(),
   ]);
+  const pageIds = items.map((item) => item.id);
+  const [paidRows, dueRows] = pageIds.length
+    ? await Promise.all([
+        prisma.payment.groupBy({
+          by: ['rentalId'],
+          where: { rentalId: { in: pageIds } },
+          _sum: { amount: true },
+        }),
+        prisma.paymentSchedule.findMany({
+          where: { rentalId: { in: pageIds } },
+          select: { rentalId: true, amount: true, payments: { select: { amount: true } } },
+        }),
+      ])
+    : [[], []];
+  const paidByRental = new Map(paidRows.map((row) => [row.rentalId, roundMad(row._sum.amount || 0)]));
+  const dueByRental = new Map<string, number>();
+  for (const row of dueRows) {
+    if (!row.rentalId) continue;
+    const paid = row.payments.reduce((sum, pay) => sum + Number(pay.amount || 0), 0);
+    const gap = Math.max(0, Number(row.amount || 0) - paid);
+    dueByRental.set(row.rentalId, roundMad((dueByRental.get(row.rentalId) || 0) + gap));
+  }
   const withPay = items.map((item) => {
     const rentPay = payIndex.byId.get(item.id);
     return {
       ...item,
+      totalPaid: paidByRental.get(item.id) || 0,
+      remaining: dueByRental.get(item.id) || 0,
       rentPayStatus: rentPay?.status || 'paye',
       rentDueDate: rentPay?.dueDate || null,
       rentDueLabel: rentPay?.label || null,
@@ -1278,9 +1357,6 @@ router.post('/schedules/:id/advance', upload.single('proof'), async (req, res) =
   if (!schedule.rentalId && !schedule.saleId) {
     return res.status(400).json({ message: 'Échéance non liée' });
   }
-  if (schedule.rentalId && schedule.rental?.status === 'terminée') {
-    return res.status(400).json({ message: 'Location terminée' });
-  }
   if (schedule.saleId && schedule.sale && ['résiliée', 'annulée', 'soldée'].includes(schedule.sale.status)) {
     return res.status(400).json({ message: 'Vente non éligible au paiement' });
   }
@@ -1315,12 +1391,9 @@ router.post('/schedules/:id/advance', upload.single('proof'), async (req, res) =
     : null;
   const operationNo = normalizePaymentRef(req.body.operationNo);
   const internalRef = normalizePaymentRef(req.body.internalRef);
-  try {
-    await assertUniquePaymentRefs({ internalRef, operationNo });
-  } catch (e) {
-    return res.status(400).json({ message: e instanceof Error ? e.message : 'Doublon détecté' });
-  }
-  const receiptNo = await nextReference('REC');
+  const receiptNo = schedule.sale
+    ? await nextSaleReceipt(schedule.sale.id, schedule.sale.reference)
+    : await nextRentalReceipt(schedule.rental!.id, schedule.rental!.reference);
   const payAmount = Math.min(amount, reste);
   let created;
   try {
@@ -1377,9 +1450,6 @@ router.put('/schedules/:id/toggle-paid', async (req, res) => {
   if (!schedule.rentalId && !schedule.saleId) {
     return res.status(400).json({ message: 'Échéance non liée' });
   }
-  if (schedule.rentalId && schedule.rental?.status === 'terminée') {
-    return res.status(400).json({ message: 'Location terminée' });
-  }
   if (schedule.saleId && schedule.sale && ['résiliée', 'annulée'].includes(schedule.sale.status)) {
     return res.status(400).json({ message: 'Vente non éligible' });
   }
@@ -1402,7 +1472,9 @@ router.put('/schedules/:id/toggle-paid', async (req, res) => {
           message: `Le reste de la vente est insuffisant (${Number(schedule.sale.remaining).toLocaleString('fr-MA')} MAD)`,
         });
       }
-      const receiptNo = await nextReference('REC');
+      const receiptNo = schedule.sale
+        ? await nextSaleReceipt(schedule.sale.id, schedule.sale.reference)
+        : await nextRentalReceipt(schedule.rental!.id, schedule.rental!.reference);
       const created = await prisma.$transaction(async (tx) => {
         const payment = await tx.payment.create({
           data: {
@@ -1467,9 +1539,6 @@ router.delete('/schedules/:id/payments/:payId', async (req, res) => {
   if (!schedule) return res.status(404).json({ message: 'Échéance introuvable' });
   if (!schedule.rentalId && !schedule.saleId) {
     return res.status(400).json({ message: 'Échéance non liée' });
-  }
-  if (schedule.rentalId && schedule.rental?.status === 'terminée') {
-    return res.status(400).json({ message: 'Location terminée' });
   }
   if (schedule.saleId && schedule.sale && ['résiliée', 'annulée'].includes(schedule.sale.status)) {
     return res.status(400).json({ message: 'Vente non éligible' });
@@ -1605,11 +1674,18 @@ function buildPaymentWhere(q: string, type: string, mode: string, dateFrom: Date
               { receiptNo: { contains: q } },
               { payerName: { contains: q } },
               { nature: { contains: q } },
+              { operationType: { contains: q } },
+              { operationNo: { contains: q } },
+              { internalRef: { contains: q } },
+              { bank: { contains: q } },
               { sale: { reference: { contains: q } } },
               { rental: { reference: { contains: q } } },
               { sale: { client: { lastName: { contains: q } } } },
+              { sale: { client: { firstName: { contains: q } } } },
+              { sale: { property: { name: { contains: q } } } },
               { rental: { client: { lastName: { contains: q } } } },
               { rental: { client: { firstName: { contains: q } } } },
+              { rental: { property: { name: { contains: q } } } },
             ],
           }
         : {},
@@ -1879,12 +1955,41 @@ router.get('/payments/:id', async (req, res) => {
   res.json(payment);
 });
 
-function saleStatusAfterPayment(sale: { status: string }, totalPaid: number, remaining: number) {
-  if (['résiliée', 'annulée', 'brouillon'].includes(sale.status)) return sale.status;
-  if (remaining <= 0) return 'soldée';
-  if (totalPaid > 0) return 'en_cours_paiement';
-  if (sale.status === 'soldée') return 'en_cours';
-  return sale.status;
+function deriveSaleStatus(sale: { status?: string | null; totalPaid?: number | null; remaining?: number | null }) {
+  const current = String(sale.status || 'en_cours');
+  if (['résiliée', 'annulée', 'brouillon'].includes(current)) return current;
+  const remaining = Number(sale.remaining ?? 0);
+  const paid = Number(sale.totalPaid ?? 0);
+  if (remaining <= 0.009) return 'soldée';
+  if (paid > 0.009) return 'en_cours_paiement';
+  if (current === 'signée') return 'signée';
+  return 'en_cours';
+}
+
+async function reflectSaleStatus<T extends { id: string; status: string; totalPaid: number; remaining: number }>(sale: T) {
+  const status = deriveSaleStatus(sale);
+  if (status === sale.status) return { ...sale, status };
+  await prisma.sale.update({ where: { id: sale.id }, data: { status } });
+  return { ...sale, status };
+}
+
+async function reflectSaleStatuses<T extends { id: string; status: string; totalPaid: number; remaining: number }>(items: T[]) {
+  const changed = items.filter((sale) => deriveSaleStatus(sale) !== sale.status);
+  await Promise.all(changed.map((sale) => prisma.sale.update({
+    where: { id: sale.id },
+    data: { status: deriveSaleStatus(sale) },
+  })));
+  return items.map((sale) => ({ ...sale, status: deriveSaleStatus(sale) }));
+}
+
+async function nextSaleReceipt(saleId: string, saleReference: string) {
+  const rows = await prisma.payment.findMany({ where: { saleId }, select: { receiptNo: true } });
+  return nextContractPaymentReceipt(saleReference, rows.map((row) => row.receiptNo));
+}
+
+async function nextRentalReceipt(rentalId: string, rentalReference: string) {
+  const rows = await prisma.payment.findMany({ where: { rentalId }, select: { receiptNo: true } });
+  return nextContractPaymentReceipt(rentalReference, rows.map((row) => row.receiptNo));
 }
 
 async function applySalePaymentDelta(
@@ -1896,7 +2001,7 @@ async function applySalePaymentDelta(
   if (!sale) throw new Error('Vente introuvable');
   const totalPaid = Math.max(0, sale.totalPaid + delta);
   const remaining = sale.netPrice - totalPaid;
-  const status = saleStatusAfterPayment(sale, totalPaid, remaining);
+  const status = deriveSaleStatus({ status: sale.status, totalPaid, remaining });
   await tx.sale.update({ where: { id: saleId }, data: { totalPaid, remaining, status } });
 }
 
@@ -1928,15 +2033,6 @@ router.put('/payments/:id', upload.single('proof'), async (req, res) => {
   const nextInternalRef = req.body.internalRef !== undefined
     ? normalizePaymentRef(req.body.internalRef)
     : payment.internalRef;
-  try {
-    await assertUniquePaymentRefs({
-      internalRef: nextInternalRef,
-      operationNo: nextOperationNo,
-      excludeId: id,
-    });
-  } catch (e) {
-    return res.status(400).json({ message: e instanceof Error ? e.message : 'Doublon détecté' });
-  }
 
   if (payment.scheduleId && newAmount > Number(payment.amount) + 0.01) {
     const schedule = await prisma.paymentSchedule.findUnique({
@@ -2055,18 +2151,16 @@ router.post('/payments', upload.single('proof'), async (req, res) => {
   }
   if (rentalId) {
     const rental = await prisma.rental.findUnique({ where: { id: rentalId } });
-    if (!rental || rental.status === 'terminée') {
-      return res.status(400).json({ message: 'Location non éligible au paiement' });
-    }
+    if (!rental) return res.status(404).json({ message: 'Location introuvable' });
   }
   const operationNoNorm = normalizePaymentRef(operationNo);
   const internalRefNorm = normalizePaymentRef(internalRef);
-  try {
-    await assertUniquePaymentRefs({ internalRef: internalRefNorm, operationNo: operationNoNorm });
-  } catch (e) {
-    return res.status(400).json({ message: e instanceof Error ? e.message : 'Doublon détecté' });
-  }
-  const receiptNo = await nextReference('REC');
+  const linked = saleId
+    ? await prisma.sale.findUnique({ where: { id: saleId }, select: { reference: true } })
+    : await prisma.rental.findUnique({ where: { id: rentalId }, select: { reference: true } });
+  const receiptNo = saleId
+    ? await nextSaleReceipt(saleId, linked?.reference || 'VENTE')
+    : await nextRentalReceipt(String(rentalId), linked?.reference || 'LOCATION');
   const proofFile = req.file ? `/uploads/${req.file.filename}` : null;
   let payment;
   try {
@@ -2097,7 +2191,7 @@ router.post('/payments', upload.single('proof'), async (req, res) => {
         data: {
           totalPaid,
           remaining,
-          status: remaining <= 0 ? 'soldée' : 'en_cours_paiement',
+          status: deriveSaleStatus({ status: sale.status, totalPaid, remaining }),
         },
       });
     }

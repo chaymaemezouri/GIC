@@ -27,7 +27,7 @@ function placeOf(filter: PlaceFilter) {
 function matchPlace(tranche: string | null | undefined, filter: PlaceFilter) {
   if (filter === 'all') return true;
   if (filter === 'whole') return !tranche;
-  return (tranche || '') === filter;
+  return !tranche || tranche === filter;
 }
 
 function rowKey(enginId: string, tranche?: string | null) {

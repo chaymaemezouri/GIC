@@ -5,7 +5,7 @@ import { alertCinDuplicate, appAlert } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Plus, Trash2, Pencil, Printer, Save, X, FileText, ExternalLink, Mail, MessageCircle, CheckCircle2, TrendingUp, Wallet, Archive, ArchiveRestore, User, Phone, MapPin, Calendar, Hash, Briefcase, Users, CreditCard, ChevronRight, LayoutDashboard, Home, Building2, KeyRound, History } from 'lucide-react';
-import { api, fetchAgentList, formatMad, formatDate, uploadDocument, uploadForm } from '../lib/api';
+import { api, fetchAgentList, formatMad, formatDate, formatDateTime, uploadDocument, uploadForm } from '../lib/api';
 import {
   Btn, KpiCard, MacActionBtn, Modal, Select, StatusPill, TableWrap, Td, Th,
   PageBackLink,
@@ -16,6 +16,7 @@ import { useI18n } from '../i18n/I18nContext';
 import { ClientFormFields, clientToForm, type ClientFormData } from '../components/ClientFormFields';
 import { omitPhotoFields } from '../components/FormPhotoField';
 import { EntityDocChecklist } from '../components/EntityDocChecklist';
+import { DocumentExpiryField } from '../components/DocumentExpiryField';
 import { DocumentFileActions } from '../components/DocumentScanner';
 import MacProfilePhoto from '../components/MacProfilePhoto';
 import ConversationsPanel from '../components/ConversationsPanel';
@@ -62,6 +63,8 @@ export default function ClientDetailPage() {
   const [payError, setPayError] = useState('');
   const [propertyFilter, setPropertyFilter] = useState('');
   const [docReload, setDocReload] = useState(0);
+  const [pendingDoc, setPendingDoc] = useState<File | null>(null);
+  const [pendingExpiry, setPendingExpiry] = useState('');
 
   function load() {
     if (!id) return;
@@ -132,8 +135,23 @@ export default function ClientDetailPage() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !id) return;
+    setPendingExpiry('');
+    setPendingDoc(file);
+  }
+
+  async function savePendingDoc() {
+    if (!pendingDoc || !id) return;
     try {
-      await uploadDocument(file, { name: file.name, category: 'cin', clientId: id, entityType: 'client', entityId: id });
+      await uploadDocument(pendingDoc, {
+        name: pendingDoc.name,
+        category: 'cin',
+        clientId: id,
+        entityType: 'client',
+        entityId: id,
+        ...(pendingExpiry ? { expiresAt: pendingExpiry } : {}),
+      });
+      setPendingDoc(null);
+      setPendingExpiry('');
       setDocReload((n) => n + 1);
       load();
     } catch (err) {
@@ -414,7 +432,7 @@ export default function ClientDetailPage() {
               <option value="">{t('common.allProperties')}</option>
               {propertiesAll.map((p: { id: string; reference?: string; name?: string }) => (
                 <option key={p.id} value={p.id}>
-                  {p.reference ? `${p.reference} — ${p.name || ''}` : (p.name || p.id)}
+                  {p.name || p.id}
                 </option>
               ))}
             </Select>
@@ -1013,7 +1031,7 @@ export default function ClientDetailPage() {
               <tbody>
                 {agentHistory.map((h) => (
                   <tr key={h.id}>
-                    <Td mac className="mac-table-muted">{formatDate(h.createdAt)}</Td>
+                    <Td mac className="mac-table-muted">{formatDateTime(h.createdAt)}</Td>
                     <Td mac>{h.previousAgentName || '—'}</Td>
                     <Td mac className="font-medium">{h.newAgentName || '—'}</Td>
                     <Td mac className="mac-table-muted">{h.changedBy || t('common.system')}</Td>
@@ -1034,7 +1052,7 @@ export default function ClientDetailPage() {
                     {h.details && <p className="mac-row-subtitle">{h.details}</p>}
                   </div>
                   <div className="mac-row-meta shrink-0 text-right">
-                    <p className="mac-row-meta-value">{formatDate(h.createdAt)}</p>
+                    <p className="mac-row-meta-value">{formatDateTime(h.createdAt)}</p>
                     <p className="mac-row-subtitle !mt-0">{h.user ? `${h.user.firstName} ${h.user.lastName}` : t('common.system')}</p>
                   </div>
                 </div>
@@ -1053,6 +1071,22 @@ export default function ClientDetailPage() {
         )}
       </DetailShell>
 
+      <Modal
+        open={!!pendingDoc}
+        title={t('actions.addDocument')}
+        onClose={() => setPendingDoc(null)}
+        footer={(
+          <>
+            <Btn variant="secondary" onClick={() => setPendingDoc(null)}>{t('common.cancel')}</Btn>
+            <Btn form="client-doc-expiry-form" type="submit">{t('common.save')}</Btn>
+          </>
+        )}
+      >
+        <form id="client-doc-expiry-form" className="grid gap-3" onSubmit={(e) => { e.preventDefault(); savePendingDoc().catch(() => {}); }}>
+          <p className="text-[12px] text-gic-ink">{pendingDoc?.name}</p>
+          <DocumentExpiryField value={pendingExpiry} onChange={setPendingExpiry} />
+        </form>
+      </Modal>
       <Modal open={archiveOpen} title={t('actions.archiveClient')} onClose={() => setArchiveOpen(false)}
         footer={<><Btn variant="secondary" onClick={() => setArchiveOpen(false)}>{t('common.cancel')}</Btn><Btn onClick={toggleArchive} disabled={!archiveMotif.trim()}>{t('actions.archive')}</Btn></>}>
         <p className="text-[12px] text-gic-muted mb-3">Le client sera masqué des listes actives mais restera consultable via le filtre « Archivés ».</p>
@@ -1263,7 +1297,7 @@ export default function ClientDetailPage() {
         hint: lines(agentHistory.length),
         html: printTable(
           [t('columns.date'), t('columns.oldAgent'), t('columns.newAgentLabel'), t('columns.by')],
-          agentHistory.map((h) => [when(h.createdAt), h.previousAgentName, h.newAgentName, h.changedBy]),
+          agentHistory.map((h) => [formatDateTime(h.createdAt), h.previousAgentName, h.newAgentName, h.changedBy]),
           empty,
         ),
       },
@@ -1273,7 +1307,7 @@ export default function ClientDetailPage() {
         hint: lines(history.length),
         html: printTable(
           [t('columns.date'), t('columns.action'), t('columns.details'), t('columns.user')],
-          history.map((h) => [when(h.createdAt), h.action, h.details, h.user ? `${h.user.firstName} ${h.user.lastName}` : '']),
+          history.map((h) => [formatDateTime(h.createdAt), h.action, h.details, h.user ? `${h.user.firstName} ${h.user.lastName}` : '']),
           empty,
         ),
       },

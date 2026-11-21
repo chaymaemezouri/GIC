@@ -172,7 +172,11 @@ router.get('/assignments', async (req, res) => {
     AND: [
       enginId ? { enginId } : {},
       chantierId ? { chantierId } : {},
-      tranche ? { tranche } : {},
+      chantierId && tranche
+        ? { OR: [{ tranche }, { tranche: null }, { tranche: '' }] }
+        : tranche
+          ? { tranche }
+          : {},
       kind ? { engin: { kind } } : {},
       projectId ? { OR: [{ projectId }, { chantier: { projectId } }] } : {},
       to ? { startDate: { lte: to } } : {},

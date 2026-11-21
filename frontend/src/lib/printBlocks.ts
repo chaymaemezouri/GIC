@@ -1,4 +1,5 @@
 import { escHtml } from './companyPrint';
+import { tStatic } from '../i18n/I18nContext';
 
 export type PrintSection = {
   id: string;
@@ -24,6 +25,26 @@ export function printTable(headers: string[], rows: unknown[][], emptyLabel = '�
       return `<td>${escHtml(text)}</td>`;
     }).join('')}</tr>`)
     .join('')}</tbody></table>`;
+}
+
+/** Découpe un HTML déjà titré par des h2 en cases à cocher. */
+export function sectionsFromHeadings(html: string): PrintSection[] {
+  const parts = html.split(/<h2[^>]*>/i);
+  const headings = [...html.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/gi)];
+  const preamble = (parts[0] || '').replace(/<h2[\s\S]*$/i, '').trim();
+  const sections: PrintSection[] = [];
+  if (preamble) {
+    sections.push({ id: 'intro', label: tStatic('msg.printSummary'), html: preamble });
+  }
+  if (!headings.length) {
+    return sections.length ? sections : [{ id: 'document', label: tStatic('tabs.informations'), html }];
+  }
+  headings.forEach((heading, index) => {
+    const label = heading[1].replace(/<[^>]+>/g, '').replace(/^\d+\.\s*/, '').trim();
+    const htmlPart = (parts[index + 1] || '').replace(/^[\s\S]*?<\/h2>/i, '');
+    sections.push({ id: `part-${index}`, label: label || `${index + 1}`, html: htmlPart });
+  });
+  return sections;
 }
 
 /** Chaque section cochée devient une feuille (saut de page). */

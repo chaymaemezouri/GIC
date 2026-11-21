@@ -7,6 +7,7 @@ export const PAYMENT_MODE_LABELS: Record<string, string> = {
   cheque: 'Chèque',
   carte: 'Carte bancaire',
   mandat: 'Mandat',
+  versement: 'Versement',
 };
 
 export const PAYMENT_MODE_OPTIONS = [
@@ -16,6 +17,7 @@ export const PAYMENT_MODE_OPTIONS = [
   { value: 'cheque', labelKey: 'fields.modeCheck' },
   { value: 'carte', labelKey: 'fields.modeCard' },
   { value: 'mandat', labelKey: 'fields.modeMandate' },
+  { value: 'versement', labelKey: 'fields.modeVersement' },
 ] as const;
 
 export function paymentModeLabel(mode?: string | null) {
@@ -40,9 +42,10 @@ export const PAYER_RELATION_OPTIONS = [
 
 export function displayPayerName(raw?: string | null) {
   const { relation, name } = parsePayerName(raw);
-  if (!name && relation !== 'famille') return '—';
-  if (relation === 'famille') return name ? `Famille — ${name}` : 'Membre de la famille';
-  return name || 'Le client';
+  const shown = name.trim();
+  if (!shown && relation !== 'famille') return '—';
+  if (relation === 'famille') return shown ? `Famille — ${shown}` : 'Membre de la famille';
+  return shown || 'Le client';
 }
 
 export function parsePayerName(raw?: string | null) {
@@ -53,7 +56,7 @@ export function parsePayerName(raw?: string | null) {
 }
 
 export function composePayerName(relation: string, name: string) {
+  if (relation === 'famille') return `[famille] ${name}`;
   const trimmed = name.trim();
-  if (relation === 'famille') return `[famille] ${trimmed}`.trim();
   return trimmed ? `[client] ${trimmed}` : '';
 }

@@ -76,16 +76,20 @@ export default function AgentsPage() {
     return qs;
   }
 
-  function load(pageNum = page, overrides?: { linked?: string; active?: string }) {
+  function load(pageNum = page, overrides?: { q?: string; linked?: string; active?: string; sort?: string; order?: 'asc' | 'desc' }) {
     setLoading(true);
     setError('');
+    const qVal = overrides?.q !== undefined ? overrides.q : q;
     const linked = overrides?.linked ?? linkedFilter;
     const active = overrides?.active ?? activeFilter;
+    const sortVal = overrides?.sort ?? sort;
+    const orderVal = overrides?.order ?? (sortVal === 'createdAt' ? 'desc' : 'asc');
     const qs = new URLSearchParams();
-    if (q) qs.set('q', q);
+    if (qVal) qs.set('q', qVal);
     if (linked) qs.set('linked', linked);
     if (active) qs.set('active', active);
-    qs.set('sort', sort);
+    qs.set('sort', sortVal);
+    qs.set('order', orderVal);
     qs.set('page', String(pageNum));
     qs.set('limit', String(PAGE_SIZE));
 
@@ -181,10 +185,19 @@ export default function AgentsPage() {
         res = await api('/agents/import/csv', { method: 'POST', body: JSON.stringify({ csv: importCsv }) });
         setImportCsv('');
       }
-      setImportResult(t('msg.createdSkipped', { created: res.created, skipped: res.skipped }));
+      const detail = (res.errors || []).slice(0, 3).join(' · ');
+      setImportResult(`${t('msg.createdSkipped', { created: res.created, skipped: res.skipped })}${detail ? ` — ${detail}` : ''}`);
       setDuplicates(res.duplicates || []);
       if (res.errors?.length) await alertCinDuplicateLines(res.errors);
-      load(1);
+      if (res.created > 0) {
+        setQ('');
+        setLinkedFilter('');
+        setActiveFilter('');
+        setSort('createdAt');
+        load(1, { q: '', linked: '', active: '', sort: 'createdAt', order: 'desc' });
+      } else {
+        load(1);
+      }
       setPage(1);
     } catch (err) {
       setImportResult(err instanceof Error ? err.message : t('msg.importError'));
@@ -497,7 +510,7 @@ export default function AgentsPage() {
               <input type="file" accept=".xlsx,.xls" className="text-[12px]" onChange={(e) => setImportFile(e.target.files?.[0] || null)} />
             </>
           )}
-          {importResult && <p className="text-[11px] text-gic-emerald">{importResult}</p>}
+          {importResult && <p className={`text-[11px] ${importResult.startsWith('0 ') ? 'text-gic-coral' : 'text-gic-emerald'}`}>{importResult}</p>}
         </form>
       </Modal>
       <ImportDuplicatesModal items={duplicates} onClose={() => setDuplicates([])} onChanged={() => load(1)} />

@@ -101,6 +101,7 @@ export default function SalairesPage({
   ];
   const isChauffeur = mode === 'chauffeur';
   const isAll = mode === 'all';
+  const showBrut = mode !== 'main_oeuvre';
   const showCategory = isAll || mode === 'main_oeuvre';
   const scopeParams = scopeQueryParams(mode);
   const navigate = useNavigate();
@@ -131,6 +132,7 @@ export default function SalairesPage({
   const [payAmount, setPayAmount] = useState('');
   const [payMode, setPayMode] = useState('especes');
   const [payLoading, setPayLoading] = useState(false);
+  const [payError, setPayError] = useState('');
   const selection = useRowSelection<SalaryRow>();
 
   function buildQuery(pageNum = page, overrides?: {
@@ -235,6 +237,7 @@ export default function SalairesPage({
   function openPay(row: SalaryRow, e?: React.MouseEvent) {
     e?.stopPropagation();
     setPayOpen(row);
+    setPayError('');
     setPayAmount(String(row.salary.remaining > 0 ? row.salary.remaining : row.salary.netDue));
     setPayMode('especes');
   }
@@ -258,9 +261,10 @@ export default function SalairesPage({
         }),
       });
       setPayOpen(null);
+      setPayError('');
       load(page);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('msg.paymentError'));
+      setPayError(err instanceof Error ? err.message : t('msg.paymentError'));
     } finally {
       setPayLoading(false);
     }
@@ -322,7 +326,7 @@ export default function SalairesPage({
         { label: t('columns.mode'), value: (r) => (isMonthly(r) ? t('columns.month') : t('msg.periodDay')) },
         { label: t('columns.salary'), value: (r) => formatMad(isMonthly(r) ? (r.monthlySalary || r.salary.brut) : r.dailySalary), align: 'right' },
         { label: t('columns.workDays'), value: (r) => (isMonthly(r) ? '' : r.salary.totalDays.toFixed(2)), align: 'right' },
-        money(t('columns.brut'), (r) => r.salary.brut),
+        ...(showBrut ? [money(t('columns.brut'), (r) => r.salary.brut)] : []),
         money(t('columns.bonuses'), (r) => r.salary.bonuses),
         money(t('columns.advances'), (r) => r.salary.advances),
         money(t('columns.netDue'), (r) => r.salary.netDue),
@@ -344,8 +348,8 @@ export default function SalairesPage({
 
   const sortOptions = [
     { value: 'lastName', label: t('columns.name') },
-    { value: 'net', label: t('columns.net') },
-    { value: 'brut', label: t('columns.brut') },
+    { value: 'net', label: t('columns.netDue') },
+    ...(showBrut ? [{ value: 'brut', label: t('columns.brut') }] : []),
     { value: 'totalDays', label: t('fields.daysCount') },
     { value: 'dailySalary', label: t('fields.dailySalaryShort') },
   ];
@@ -402,6 +406,7 @@ export default function SalairesPage({
 
       <div className="mac-kpi-grid mac-kpi-grid-4">
         <KpiCard title={isAll ? t('tabs.personnel') : isChauffeur ? t('pages.drivers') : t('tabs.workers')} value={stats.totalWorkers} icon={Users} tone="violet" delta={t('msg.withPointage', { count: stats.withPointage })} deltaTone="muted" />
+        {showBrut && (
         <KpiCard
           title={t('kpi.grossPayroll')}
           value={formatMadCompact(stats.totalBrut)}
@@ -411,8 +416,9 @@ export default function SalairesPage({
           delta={t('msg.bonusesDelta', { amount: formatMadCompact(stats.totalBonuses) })}
           deltaTone="muted"
         />
+        )}
         <KpiCard
-          title={t('kpi.netPayroll')}
+          title={showBrut ? t('kpi.netPayroll') : t('columns.netDue')}
           value={formatMadCompact(stats.totalNet)}
           icon={Wallet}
           tone="coral"
@@ -611,7 +617,7 @@ export default function SalairesPage({
                 <Th mac>{t('columns.mode')}</Th>
                 <Th mac>{t('columns.salary')}</Th>
                 <Th mac>{t('columns.workDays')}</Th>
-                <Th mac>{t('columns.brut')}</Th>
+                {showBrut && <Th mac>{t('columns.brut')}</Th>}
                 <Th mac>{t('columns.bonuses')}</Th>
                 <Th mac>{t('columns.advances')}</Th>
                 <Th mac>{t('columns.netDue')}</Th>
@@ -645,7 +651,7 @@ export default function SalairesPage({
                   </Td>
                   <Td mac>{formatMad(isMois ? (r.monthlySalary || r.salary.brut) : r.dailySalary)}</Td>
                   <Td mac>{isMois ? '—' : r.salary.totalDays.toFixed(2)}</Td>
-                  <Td mac className="text-gic-emerald">{formatMad(r.salary.brut)}</Td>
+                  {showBrut && <Td mac className="text-gic-emerald">{formatMad(r.salary.brut)}</Td>}
                   <Td mac>{formatMad(r.salary.bonuses)}</Td>
                   <Td mac className="text-gic-coral">{formatMad(r.salary.advances)}</Td>
                   <Td mac className="font-semibold">{formatMad(r.salary.netDue)}</Td>
@@ -706,8 +712,10 @@ export default function SalairesPage({
               <option value="especes">{t('fields.modeCash')}</option>
               <option value="virement">{t('fields.modeTransfer')}</option>
               <option value="cheque">{t('fields.modeCheck')}</option>
+              <option value="versement">{t('fields.modeVersement')}</option>
             </Select>
             <p className="text-[11px] text-gic-muted">{t('msg.debitBalanceHint')}</p>
+            {payError && <p className="text-[12px] text-gic-coral">{payError}</p>}
           </form>
         )}
       </Modal>

@@ -65,6 +65,7 @@ export function PaymentModeFields({
           label={t('fields.payerFamilyName')}
           value={parsed.name}
           onChange={(e) => setRelationAndName(relation, e.target.value)}
+          onBlur={(e) => setRelationAndName(relation, e.target.value.trim())}
         />
       )}
       {bank && (
@@ -82,7 +83,6 @@ export function PaymentModeFields({
             onChange={(e) => onChange({ operationNo: e.target.value })}
             onBlur={(e) => onChange({ operationNo: e.target.value.trim().replace(/\s+/g, ' ') })}
           />
-          <p className="mt-1 text-[11px] text-gic-muted">{t('fields.operationNoUnique')}</p>
         </div>
       )}
       {showInternalRef && (

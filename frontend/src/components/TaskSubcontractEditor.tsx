@@ -4,6 +4,7 @@ import { api, formatDate, formatMad } from '../lib/api';
 import { appAlert, appConfirm } from '../lib/dialog';
 import { useI18n } from '../i18n/I18nContext';
 import { Btn, Input, MacActionBtn, Select } from './ui';
+import { PhoneField } from './PhoneField';
 
 export type SubPayment = { id: string; amount: number; kind: string; paymentMode?: string | null; date: string; remark?: string | null };
 export type StFollowRow = { id: string; label: string; percent: number; validated?: boolean };
@@ -353,8 +354,8 @@ function ContractFields({
   return (
     <div className="grid gap-2 sm:grid-cols-2">
       <CompanyPicker companyName={companyName} phone={phone} extraNames={extraNames} onChange={onChange} />
-      <Input label={t('fields.phone')} value={phone} onChange={(e) => onChange({ phone: e.target.value })} />
-      <Input label={t('detail.stAmount')} type="number" min="0" step="0.01" required value={amount} onChange={(e) => onChange({ amount: e.target.value })} />
+      <PhoneField label={t('fields.phone')} value={phone} onChange={(next) => onChange({ phone: next })} />
+      <Input label={t('detail.stAmount')} type="number" min="0" step="0.01" value={amount} onChange={(e) => onChange({ amount: e.target.value })} />
       <div className="grid grid-cols-2 gap-2">
         <Input label={t('detail.stFrom')} type="date" value={startDate} onChange={(e) => onChange({ startDate: e.target.value })} />
         <Input label={t('detail.stTo')} type="date" value={endDate} onChange={(e) => onChange({ endDate: e.target.value })} />
@@ -520,6 +521,7 @@ export function PaymentBox({
             <option value="especes">{t('fields.modeCash')}</option>
             <option value="virement">{t('fields.modeTransfer')}</option>
             <option value="cheque">{t('fields.modeCheck')}</option>
+            <option value="versement">{t('fields.modeVersement')}</option>
           </Select>
           <Select label={t('detail.stPayKind')} value={kind} onChange={(e) => changeKind(e.target.value)}>
             <option value="avance">{t('columns.advance')}</option>

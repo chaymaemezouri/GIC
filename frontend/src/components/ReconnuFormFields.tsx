@@ -1,7 +1,9 @@
 import { useI18n } from '../i18n/I18nContext';
 import { clampRib } from '../lib/rib';
-import { MAROC_BANKS } from '../lib/marocBanks';
-import { Input, Select, Textarea } from './ui';
+import { RibField } from './RibField';
+import { BankField } from './BankField';
+import { PhoneField } from './PhoneField';
+import { Input, Textarea } from './ui';
 
 export type ReconnuFormData = {
   firstName: string;
@@ -68,15 +70,11 @@ export function ReconnuFormFields({
       />
 
       <p className="sm:col-span-2 text-[11px] font-semibold text-gic-violet uppercase tracking-wide pt-1">{t('fields.sectionContact')}</p>
-      <Input label={`${t('fields.phonePrimary')} *`} required value={form.phone1} onChange={(e) => setForm({ ...form, phone1: e.target.value })} />
-      <Input label={t('fields.phoneSecondary')} value={form.phone2} onChange={(e) => setForm({ ...form, phone2: e.target.value })} />
+      <PhoneField label={`${t('fields.phonePrimary')} *`} required value={form.phone1} onChange={(phone1) => setForm({ ...form, phone1 })} />
+      <PhoneField label={t('fields.phoneSecondary')} value={form.phone2} onChange={(phone2) => setForm({ ...form, phone2 })} />
       <Input className="sm:col-span-2" label={t('fields.address')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
-      <Select label={t('fields.bank')} value={form.bankName} onChange={(e) => setForm({ ...form, bankName: e.target.value })}>
-        <option value="">{t('fields.chooseBank')}</option>
-        {MAROC_BANKS.map((bank) => <option key={bank} value={bank}>{bank}</option>)}
-        {form.bankName && !(MAROC_BANKS as readonly string[]).includes(form.bankName) && <option value={form.bankName}>{form.bankName}</option>}
-      </Select>
-      <Input label={t('fields.rib')} value={form.rib} inputMode="numeric" placeholder={t('fields.ribDigitsPlaceholder')} onChange={(e) => setForm({ ...form, rib: clampRib(e.target.value) })} />
+      <BankField label={t('fields.bank')} value={form.bankName} onChange={(bankName) => setForm({ ...form, bankName })} />
+      <RibField label={t('fields.rib')} value={form.rib} onChange={(rib) => setForm({ ...form, rib })} />
 
       <label className="sm:col-span-2 flex items-center gap-2 text-[12px] cursor-pointer">
         <input

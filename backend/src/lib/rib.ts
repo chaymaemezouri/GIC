@@ -1,16 +1,16 @@
-/** RIB marocain : 24 chiffres au maximum. Banque à côté du RIB. */
+/** RIB marocain : vide ou 0, ou exactement 24 chiffres. */
 export const RIB_MAX_DIGITS = 24;
 
 export function ribDigits(value: unknown) {
   return String(value ?? '').replace(/\D/g, '');
 }
 
-/** Garde les chiffres uniquement. Vide → null. Plus de 24 chiffres → erreur. */
+/** Vide → null. Sinon exactement 24 chiffres. */
 export function parseRib(value: unknown): { rib: string | null; error: string | null } {
   const digits = ribDigits(value);
-  if (!digits) return { rib: null, error: null };
-  if (digits.length > RIB_MAX_DIGITS) {
-    return { rib: null, error: 'Le RIB ne doit pas dépasser 24 chiffres' };
+  if (!digits || digits === '0') return { rib: null, error: null };
+  if (digits.length !== RIB_MAX_DIGITS) {
+    return { rib: null, error: 'Le RIB n\'est pas complet' };
   }
   return { rib: digits, error: null };
 }

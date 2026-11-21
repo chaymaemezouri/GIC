@@ -1,6 +1,7 @@
 import { officePurposeLabel } from '../components/OfficeCashFormFields';
 import { formatDate, formatMad } from './api';
-import { escHtml, printSimpleTable, printWithCompany } from './companyPrint';
+import { escHtml, printWithCompany } from './companyPrint';
+import { printChosenColumns } from './listPrint';
 
 type OfficeRow = {
   date?: string;
@@ -55,7 +56,7 @@ export async function printOfficeCashList(
       debit ? formatMad(debit) : '—', credit ? formatMad(credit) : '—', m.remark || '—',
     ];
   });
-  return printSimpleTable({
+  printChosenColumns({
     title: 'Caisse bureau',
     subtitle: `Débit : ${formatMad(totals.sorties)} · Crédit : ${formatMad(totals.entrees)} · Solde : ${formatMad(totals.solde)}`,
     columns: ['Date', 'Désignation', 'Reconnu', 'Motif', 'Débit', 'Crédit', 'Remarque'],

@@ -20,7 +20,7 @@ import { DeleteMotifModal, FleetStatusPill, invalidateFleetRefs, useFleetRefs } 
 import { MaintenanceModal } from '../components/engins/MaintenanceModal';
 import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection';
 import {
-  ENGIN_STATUSES, chantierTrancheLabel, enginLabel, errorMessage, fleetStatusLabel, formatMad2, kindLabel, ownershipLabel,
+  ENGIN_STATUSES, chantierTrancheLabel, enginChoiceLabel, enginLabel, errorMessage, fleetStatusLabel, formatMad2, kindLabel, ownershipLabel,
 } from '../lib/engins';
 import { useCreateQuery } from '../hooks/useCreateQuery';
 import { useRowSelection } from '../hooks/useRowSelection';
@@ -578,6 +578,7 @@ function EnginsView({ kind, view }: { kind: KindParam; view: View }) {
   const ownershipFilters = [
     { id: '', label: t('common.all') },
     { id: 'personnel', label: t('fleet.ownership.personnel') },
+    { id: 'achete', label: t('fleet.ownership.achete') },
     { id: 'loue', label: t('fleet.ownership.loue') },
   ];
 
@@ -602,7 +603,6 @@ function EnginsView({ kind, view }: { kind: KindParam; view: View }) {
         mac
         title={title}
         subtitle={subtitle}
-        backTo={false}
         actions={
           <>
             <Btn variant="secondary" icon={Download} onClick={exportCsv}>{t('common.csv')}</Btn>
@@ -651,7 +651,7 @@ function EnginsView({ kind, view }: { kind: KindParam; view: View }) {
                   <MacSelect
                     value={enginFilter}
                     onChange={setEnginFilter}
-                    options={[{ value: '', label: t('common.allEquipment') }, ...enginOptions.map((e) => ({ value: e.id, label: enginLabel(e) }))]}
+                    options={[{ value: '', label: t('common.allEquipment') }, ...enginOptions.map((e) => ({ value: e.id, label: enginChoiceLabel(e) }))]}
                     className="w-48 shrink-0"
                   />
                   <MacSelect
@@ -943,7 +943,7 @@ function EnginsView({ kind, view }: { kind: KindParam; view: View }) {
                   )}
                   {!view && (
                     <Td mac>
-                      <span className={`mac-chip ${e.ownershipType === 'loue' ? 'mac-chip-orange' : 'mac-chip-green'}`}>{ownershipLabel(e.ownershipType, t)}</span>
+                      <span className={`mac-chip ${e.ownershipType === 'loue' ? 'mac-chip-orange' : e.ownershipType === 'achete' ? 'mac-chip-blue' : 'mac-chip-green'}`}>{ownershipLabel(e.ownershipType, t)}</span>
                       {e.ownershipType === 'loue' && (e.rentalSupplierRef?.companyName || e.rentalSupplier) && (
                         <span className="block text-[10px] mac-table-muted mt-0.5">{e.rentalSupplierRef?.companyName || e.rentalSupplier}</span>
                       )}
@@ -1044,7 +1044,7 @@ function EnginsView({ kind, view }: { kind: KindParam; view: View }) {
         <form id="mission-form" onSubmit={createMission} className="grid gap-3">
           <Select label={t('fields.enginRequiredStar')} required value={missionForm.enginId} onChange={(e) => setMissionForm({ ...missionForm, enginId: e.target.value })}>
             <option value="">—</option>
-            {enginOptions.map((e) => <option key={e.id} value={e.id}>{enginLabel(e)}</option>)}
+            {enginOptions.map((e) => <option key={e.id} value={e.id}>{enginChoiceLabel(e)}</option>)}
           </Select>
           <Input label={t('common.date')} type="date" value={missionForm.date} onChange={(e) => setMissionForm({ ...missionForm, date: e.target.value })} />
           <Input label={t('fields.missionRequired')} required value={missionForm.mission} onChange={(e) => setMissionForm({ ...missionForm, mission: e.target.value })} />

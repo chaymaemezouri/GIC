@@ -65,6 +65,21 @@ export function chantierToForm(c: Record<string, unknown>): ChantierFormData {
   };
 }
 
+const CHEF_ACCESS = [
+  { id: 'dashboard', label: 'fields.chefAccessDashboard' },
+  { id: 'ops', label: 'fields.chefAccessOps' },
+  { id: 'achats', label: 'fields.chefAccessPurchases' },
+  { id: 'logistique', label: 'fields.chefAccessFleet' },
+  { id: 'documents', label: 'fields.chefAccessDocuments' },
+  { id: 'notifications', label: 'fields.chefAccessNotifications' },
+  { id: 'immo', label: 'fields.chefAccessImmo' },
+  { id: 'crm', label: 'fields.chefAccessClients' },
+  { id: 'transactions', label: 'fields.chefAccessDeals' },
+  { id: 'finance', label: 'fields.chefAccessFinance' },
+] as const;
+
+const DEFAULT_CHEF_ACCESS = ['dashboard', 'ops', 'achats', 'logistique', 'documents', 'notifications'];
+
 export function ChantierFormFields({
   form,
   setForm,
@@ -81,7 +96,7 @@ export function ChantierFormFields({
   const canCreateChef = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
   const [createdChefs, setCreatedChefs] = useState<ChefOption[]>([]);
   const [chefOpen, setChefOpen] = useState(false);
-  const [chefForm, setChefForm] = useState({ firstName: '', lastName: '', email: '', password: '' });
+  const [chefForm, setChefForm] = useState({ firstName: '', lastName: '', email: '', password: '', modules: DEFAULT_CHEF_ACCESS });
   const [chefError, setChefError] = useState('');
   const [chefSaving, setChefSaving] = useState(false);
   const [generatedPassword, setGeneratedPassword] = useState<{ email: string; password: string } | null>(null);
@@ -96,7 +111,13 @@ export function ChantierFormFields({
     try {
       const chef = await api<ChefOption & { generatedPassword?: string | null }>('/chantiers/chefs', {
         method: 'POST',
-        body: JSON.stringify(chefForm),
+        body: JSON.stringify({
+          firstName: chefForm.firstName,
+          lastName: chefForm.lastName,
+          email: chefForm.email,
+          password: chefForm.password,
+          modules: chefForm.modules,
+        }),
       });
       setCreatedChefs((prev) => [...prev, chef]);
       setForm({ ...form, managerUserId: chef.id, managerName: `${chef.firstName} ${chef.lastName}` });
@@ -151,7 +172,7 @@ export function ChantierFormFields({
             setForm({
               ...form,
               managerUserId: id,
-              managerName: chef ? `${chef.firstName} ${chef.lastName}` : form.managerName,
+              managerName: chef ? `${chef.firstName} ${chef.lastName}` : '',
             });
           }}
         >
@@ -166,7 +187,7 @@ export function ChantierFormFields({
             variant="secondary"
             title={t('inline.newChef')}
             onClick={() => {
-              setChefForm({ firstName: '', lastName: '', email: '', password: '' });
+              setChefForm({ firstName: '', lastName: '', email: '', password: '', modules: DEFAULT_CHEF_ACCESS });
               setChefError('');
               setChefOpen(true);
             }}
@@ -220,6 +241,27 @@ export function ChantierFormFields({
             onChange={(e) => setChefForm({ ...chefForm, password: e.target.value })}
           />
           {chefError && <p className="sm:col-span-2 text-[11px] text-gic-coral">{chefError}</p>}
+          <div className="sm:col-span-2">
+            <p className="text-[11px] font-medium text-gic-muted mb-1">{t('fields.chefAccess')}</p>
+            <p className="text-[11px] text-gic-muted mb-2">{t('fields.chefAccessHint')}</p>
+            <div className="grid gap-1.5 sm:grid-cols-2">
+              {CHEF_ACCESS.map((item) => (
+                <label key={item.id} className="flex items-center gap-2 text-[12px] text-gic-ink">
+                  <input
+                    type="checkbox"
+                    checked={chefForm.modules.includes(item.id)}
+                    onChange={() => setChefForm({
+                      ...chefForm,
+                      modules: chefForm.modules.includes(item.id)
+                        ? chefForm.modules.filter((id) => id !== item.id)
+                        : [...chefForm.modules, item.id],
+                    })}
+                  />
+                  {t(item.label)}
+                </label>
+              ))}
+            </div>
+          </div>
         </form>
       </Modal>
       <Modal
@@ -233,7 +275,6 @@ export function ChantierFormFields({
           {generatedPassword?.email} — {generatedPassword?.password}
         </p>
       </Modal>
-      <Input label={t('fields.siteManagerName')} value={form.managerName} onChange={(e) => setForm({ ...form, managerName: e.target.value })} />
       <Select label={t('fields.status')} value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
         <option value="actif">{t('fields.statusActiveBuilding')}</option>
         <option value="suspendu">{t('fields.statusSuspended')}</option>

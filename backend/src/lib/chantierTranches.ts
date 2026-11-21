@@ -17,12 +17,31 @@ function lotSortIndex(taskName: string) {
   return i >= 0 ? i : 999;
 }
 
-function sortProgressByStandardOrder<T extends { taskName: string }>(rows: T[]): T[] {
+function sortProgressByStandardOrder<T extends { id?: string; taskName: string }>(
+  rows: T[],
+  orders?: Map<string, number>,
+): T[] {
+  const custom = !!orders && rows.some((row) => row.id && (orders.get(row.id) || 0) > 0);
   return [...rows].sort((a, b) => {
+    if (custom && orders && a.id && b.id) {
+      const byUser = (orders.get(a.id) || 0) - (orders.get(b.id) || 0);
+      if (byUser !== 0) return byUser;
+    }
     const d = lotSortIndex(a.taskName) - lotSortIndex(b.taskName);
     if (d !== 0) return d;
     return a.taskName.localeCompare(b.taskName, 'fr');
   });
+}
+
+async function taskSortOrders(ids: string[]) {
+  const orders = new Map<string, number>();
+  if (!ids.length) return orders;
+  const rows = await prisma.$queryRawUnsafe<Array<{ id: string; sortOrder: number | null }>>(
+    `SELECT id, sortOrder FROM WorkProgress WHERE id IN (${ids.map(() => '?').join(',')})`,
+    ...ids,
+  );
+  for (const row of rows) orders.set(row.id, Number(row.sortOrder || 0));
+  return orders;
 }
 
 export async function syncChantierTranchesFromProgress(chantierId: string) {
@@ -120,7 +139,10 @@ export async function getChantierTrancheDetail(chantierId: string, trancheId: st
       },
     }),
     prisma.workforceAssignment.findMany({
-      where: { chantierId, tranche: tranche.name },
+      where: {
+        chantierId,
+        OR: [{ tranche: tranche.name }, { tranche: null }, { tranche: '' }],
+      },
       include: { workforce: true },
       orderBy: { startDate: 'desc' },
     }),
@@ -141,14 +163,20 @@ export async function getChantierTrancheDetail(chantierId: string, trancheId: st
     }),
   ]);
 
-  const orderedProgress = sortProgressByStandardOrder(progress);
+  const orderedProgress = sortProgressByStandardOrder(
+    progress,
+    await taskSortOrders(progress.map((row) => row.id)),
+  );
 
   const groupes = buildGroupes(orderedProgress as ProgressRow[], tranche.name);
   const purchasesTotal = purchases.reduce((s, p) => s + Number(p.totalPrice || 0), 0);
   const [enginCosts, enginAssignments] = await Promise.all([
     trancheEnginCosts(chantierId, tranche.name),
     prisma.enginAssignment.findMany({
-      where: { chantierId, tranche: tranche.name },
+      where: {
+        chantierId,
+        OR: [{ tranche: tranche.name }, { tranche: null }, { tranche: '' }],
+      },
       include: { engin: { select: { id: true, code: true, designation: true, brand: true, genre: true, matricule: true, kind: true, ownershipType: true, status: true } } },
       orderBy: { startDate: 'desc' },
     }),

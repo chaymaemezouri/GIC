@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useI18n, tStatic } from '../i18n/I18nContext';
 import type { TranslateFn } from '../i18n/types';
-import { fetchSupplierList } from '../lib/api';
+import { api, fetchSupplierList, type PaginatedResponse } from '../lib/api';
 import {
   DEPRECIATION_METHODS,
   ENGIN_KINDS,
@@ -17,15 +17,16 @@ import { Input, Select, Textarea } from './ui';
 import { FormPhotoField, emptyPhotoFields } from './FormPhotoField';
 import { FormSection } from './engins/FleetCommon';
 
-export type EnginOwnershipType = 'personnel' | 'loue';
+export type EnginOwnershipType = 'personnel' | 'loue' | 'achete';
 
 export const ENGIN_OWNERSHIP_KEYS: Record<EnginOwnershipType, string> = {
   personnel: 'fleet.ownership.personnel',
   loue: 'fleet.ownership.loue',
+  achete: 'fleet.ownership.achete',
 };
 
 export function enginOwnershipLabel(type: string | null | undefined, t: TranslateFn = tStatic): string {
-  const key = type === 'loue' ? 'loue' : 'personnel';
+  const key = type === 'loue' ? 'loue' : type === 'achete' ? 'achete' : 'personnel';
   return t(ENGIN_OWNERSHIP_KEYS[key]);
 }
 
@@ -44,6 +45,7 @@ export type EnginFormData = {
   status: string;
   location: string;
   ownershipType: EnginOwnershipType;
+  purchaseId: string;
   purchasePrice: string;
   acquisitionDate: string;
   residualValue: string;
@@ -98,8 +100,9 @@ export function emptyEnginForm(kind = 'engin', ownershipType: EnginOwnershipType
     status: 'disponible',
     location: '',
     ownershipType,
+    purchaseId: '',
     purchasePrice: '',
-    acquisitionDate: ownershipType === 'personnel' ? todayISO() : '',
+    acquisitionDate: ownershipType === 'loue' ? '' : todayISO(),
     residualValue: '0',
     depreciationYears: '5',
     depreciationMethod: 'lineaire',
@@ -138,7 +141,9 @@ export function emptyEnginForm(kind = 'engin', ownershipType: EnginOwnershipType
 
 function normalizeOwnershipType(v: unknown): EnginOwnershipType {
   const s = String(v || 'personnel').trim().toLowerCase();
-  return s === 'loue' || s === 'loué' ? 'loue' : 'personnel';
+  if (s === 'loue' || s === 'loué') return 'loue';
+  if (s === 'achete' || s === 'acheté') return 'achete';
+  return 'personnel';
 }
 
 export function enginToForm(e: Record<string, unknown>): EnginFormData {
@@ -157,7 +162,14 @@ export function enginToForm(e: Record<string, unknown>): EnginFormData {
     out.rentalUnit = 'mois';
   }
   if (!out.status || out.status === 'en_mission') out.status = out.status ? 'en_utilisation' : 'disponible';
-  return { ...(out as unknown as EnginFormData), ownershipType: normalizeOwnershipType(e.ownershipType), photoFile: null, photoUrl: e.photo ? String(e.photo) : '' };
+  const purchase = e.purchase as { id?: string } | undefined;
+  return {
+    ...(out as unknown as EnginFormData),
+    ownershipType: normalizeOwnershipType(e.ownershipType),
+    purchaseId: purchase?.id ? String(purchase.id) : str(e.purchaseId),
+    photoFile: null,
+    photoUrl: e.photo ? String(e.photo) : '',
+  };
 }
 
 export function enginFormToBody(f: EnginFormData) {
@@ -210,6 +222,7 @@ export function rentalPreview(f: Pick<EnginFormData, 'rentalPrice' | 'rentalUnit
 }
 
 type Supplier = { id: string; companyName: string };
+type PurchaseOption = { id: string; reference: string; designation: string; totalPrice: number; date: string };
 
 export function EnginFormFields({
   form,
@@ -225,12 +238,22 @@ export function EnginFormFields({
 }) {
   const { t } = useI18n();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [purchases, setPurchases] = useState<PurchaseOption[]>([]);
   const isLoue = form.ownershipType === 'loue';
+  const isAchete = form.ownershipType === 'achete';
   const set = (patch: Partial<EnginFormData>) => setForm({ ...form, ...patch });
 
   useEffect(() => {
     if (isLoue && suppliers.length === 0) fetchSupplierList<Supplier>().then(setSuppliers).catch(() => {});
   }, [isLoue, suppliers.length]);
+
+  useEffect(() => {
+    if (!isAchete || purchases.length > 0) return;
+    const type = form.kind === 'engin' ? 'engin' : 'materiel';
+    api<PaginatedResponse<PurchaseOption>>(`/achats/purchases?purchaseType=${type}&limit=100`)
+      .then((res) => setPurchases(res.items || []))
+      .catch(() => {});
+  }, [isAchete, purchases.length, form.kind]);
 
   const dep = depreciationPreview(form);
   const rent = rentalPreview(form);
@@ -249,12 +272,14 @@ export function EnginFormFields({
             const ownershipType = normalizeOwnershipType(e.target.value);
             set({
               ownershipType,
-              acquisitionDate: ownershipType === 'personnel' ? form.acquisitionDate || todayISO() : form.acquisitionDate,
+              acquisitionDate: ownershipType === 'loue' ? form.acquisitionDate : form.acquisitionDate || todayISO(),
               rentalStart: ownershipType === 'loue' ? form.rentalStart || todayISO() : form.rentalStart,
+              purchaseId: ownershipType === 'achete' ? form.purchaseId : '',
             });
           }}
         >
           <option value="personnel">{t('fleet.ownership.personnel')}</option>
+          <option value="achete">{t('fleet.ownership.achete')}</option>
           <option value="loue">{t('fleet.ownership.loue')}</option>
         </Select>
         <div className="sm:col-span-2">
@@ -282,6 +307,29 @@ export function EnginFormFields({
 
       {!isLoue ? (
         <FormSection title={t('fleet.sections.acquisition')}>
+          {isAchete && (
+            <div className="sm:col-span-2">
+              <Select
+                label={t('fleet.fields.linkedPurchase')}
+                value={form.purchaseId}
+                onChange={(e) => {
+                  const purchaseId = e.target.value;
+                  const purchase = purchases.find((p) => p.id === purchaseId);
+                  set({
+                    purchaseId,
+                    purchasePrice: purchase ? String(purchase.totalPrice) : form.purchasePrice,
+                    acquisitionDate: purchase?.date ? String(purchase.date).slice(0, 10) : form.acquisitionDate,
+                    designation: form.designation || purchase?.designation || '',
+                  });
+                }}
+              >
+                <option value="">—</option>
+                {purchases.map((p) => (
+                  <option key={p.id} value={p.id}>{p.reference} — {p.designation}</option>
+                ))}
+              </Select>
+            </div>
+          )}
           <Input label={`${t('fleet.fields.purchasePrice')} *`} type="number" min="0" step="0.01" required value={form.purchasePrice} onChange={(e) => set({ purchasePrice: e.target.value })} />
           <Input label={t('fleet.fields.acquisitionDate')} type="date" value={form.acquisitionDate} onChange={(e) => set({ acquisitionDate: e.target.value })} />
           <Input label={t('fleet.fields.residualValue')} type="number" min="0" step="0.01" value={form.residualValue} onChange={(e) => set({ residualValue: e.target.value })} />

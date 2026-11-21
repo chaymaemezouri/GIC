@@ -18,6 +18,7 @@ import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection'
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useI18n } from '../i18n/I18nContext';
 import { DocumentFileActions } from '../components/DocumentScanner';
+import { DocumentExpiryField } from '../components/DocumentExpiryField';
 import { requestPdfPreview } from '../components/PdfPreview';
 
 type Doc = DocEntity;
@@ -835,7 +836,7 @@ export default function DocumentsPage() {
           <Select label={t('fields.category')} value={uploadMeta.category} onChange={(e) => setUploadMeta({ ...uploadMeta, category: e.target.value })}>
             {DOC_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
           </Select>
-          <Input label={t('fields.deadlineOptional')} type="date" value={uploadMeta.expiresAt} onChange={(e) => setUploadMeta({ ...uploadMeta, expiresAt: e.target.value })} />
+          <DocumentExpiryField value={uploadMeta.expiresAt} onChange={(expiresAt) => setUploadMeta({ ...uploadMeta, expiresAt })} />
           <Input
             label={t('docs.feeOptional')}
             type="number"

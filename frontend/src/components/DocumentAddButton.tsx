@@ -3,6 +3,7 @@ import { useId, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { uploadDocument, uploadForm } from '../lib/api';
 import { DocumentFileActions } from './DocumentScanner';
+import { DocumentExpiryField } from './DocumentExpiryField';
 import { Btn, Input, Modal, Select } from './ui';
 import { useI18n } from '../i18n/I18nContext';
 
@@ -124,7 +125,7 @@ export function DocumentAddButton({
           <Select label={t('fields.category')} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
             {options.map((c) => <option key={c} value={c}>{c}</option>)}
           </Select>
-          <Input label={t('fields.expirationDate')} type="date" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} />
+          <DocumentExpiryField value={form.expiresAt} onChange={(expiresAt) => setForm({ ...form, expiresAt })} />
           <Input
             label={t('docs.feeOptional')}
             type="number"

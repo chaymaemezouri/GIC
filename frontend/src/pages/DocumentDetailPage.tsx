@@ -3,14 +3,15 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   Pencil, Trash2, Printer, FileText, ExternalLink, AlertTriangle, Info as InfoIcon, History,
-  Download, Copy, CheckCircle2, XCircle, Clock, Eye, Link2, RefreshCw, FolderOpen,
+  Download, Copy, CheckCircle2, Clock, Eye, Link2, RefreshCw, FolderOpen,
 } from 'lucide-react';
-import { api, formatDate, formatMad, uploadForm } from '../lib/api';
+import { api, formatDate, formatDateTime, formatMad, uploadForm } from '../lib/api';
 import { Btn, Card, KpiCard, MacActionBtn, Modal, Select, TableWrap, Td, Th, PageBackLink, Input } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import { useI18n } from '../i18n/I18nContext';
 import { DocumentScanButton } from '../components/DocumentScanner';
-import { DocView, PdfPages, SheetView, requestPdfPreview } from '../components/PdfPreview';
+import { DocumentExpiryField } from '../components/DocumentExpiryField';
+import { DocView, PdfPages, SheetView, printOriginalFile, requestPdfPreview } from '../components/PdfPreview';
 import { ZoomImage } from '../components/PhotoLightbox';
 import {
   daysUntilExpiry,
@@ -27,7 +28,6 @@ import {
   isWordDoc,
   isDocumentLate,
   normalizeDocStatus,
-  printDocumentFiche,
   type DocEntity,
   type DocStatus,
 } from '../lib/documentDisplay';
@@ -50,13 +50,11 @@ const DOC_CATEGORIES = ['general', 'contrat', 'facture', 'devis', 'photo', 'arch
 
 function statusChipClass(status: DocStatus) {
   if (status === 'valid') return 'mac-chip-green';
-  if (status === 'invalid') return 'mac-chip-orange';
   return 'mac-chip-gray';
 }
 
 function statusLabel(status: DocStatus, t: (k: string) => string) {
   if (status === 'valid') return t('projectDocs.stateValid');
-  if (status === 'invalid') return t('projectDocs.stateInvalid');
   return t('projectDocs.statePending');
 }
 
@@ -123,7 +121,7 @@ export default function DocumentDetailPage() {
       name: d.name,
       category: d.category || 'general',
       expiresAt: d.expiresAt ? d.expiresAt.slice(0, 10) : '',
-      status: normalizeDocStatus(d.status),
+      status: normalizeDocStatus(d.status) === 'invalid' ? 'pending' : normalizeDocStatus(d.status),
       feeAmount: d.feeAmount != null && d.feeAmount > 0 ? String(d.feeAmount) : '',
       estimatedStartDate: d.estimatedStartDate ? d.estimatedStartDate.slice(0, 10) : '',
       estimatedEndDate: d.estimatedEndDate ? d.estimatedEndDate.slice(0, 10) : '',
@@ -304,7 +302,7 @@ export default function DocumentDetailPage() {
             <MacActionBtn icon={copied ? CheckCircle2 : Copy} tone="blue" title={t('docs.copyLink')} onClick={copyLink} />
             <MacActionBtn icon={RefreshCw} tone="gray" title={t('projectDocs.replace')} onClick={() => replaceInputRef.current?.click()} />
             <DocumentScanButton variant="icon" onFile={(file) => onReplaceFile(file)} />
-            <MacActionBtn icon={Printer} tone="gray" title={t('common.print')} onClick={() => printDocumentFiche(d, t)} />
+            <MacActionBtn icon={Printer} tone="gray" title={t('common.print')} onClick={() => printOriginalFile(url)} />
             <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={openEdit} />
             <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={confirmDelete} />
           </div>
@@ -339,8 +337,8 @@ export default function DocumentDetailPage() {
         <KpiCard
           title={t('common.status')}
           value={statusLabel(status, t)}
-          icon={status === 'valid' ? CheckCircle2 : status === 'invalid' ? XCircle : Clock}
-          tone={status === 'valid' ? 'emerald' : status === 'invalid' || late ? 'coral' : 'amber'}
+          icon={status === 'valid' ? CheckCircle2 : Clock}
+          tone={status === 'valid' ? 'emerald' : late ? 'coral' : 'amber'}
           compact
         />
         <KpiCard title={t('fields.addedAt')} value={formatDate(d.createdAt)} icon={FileText} tone="emerald" compact />
@@ -356,11 +354,6 @@ export default function DocumentDetailPage() {
             {status !== 'valid' && (
               <Btn variant="secondary" icon={CheckCircle2} onClick={() => setStatus('valid')} disabled={savingStatus}>
                 {t('projectDocs.markValid')}
-              </Btn>
-            )}
-            {status !== 'invalid' && (
-              <Btn variant="secondary" icon={XCircle} onClick={() => setStatus('invalid')} disabled={savingStatus}>
-                {t('projectDocs.markInvalid')}
               </Btn>
             )}
             {status !== 'pending' && (
@@ -397,7 +390,7 @@ export default function DocumentDetailPage() {
               <Info label={t('docs.feeOptional')} value={d.feeAmount != null && d.feeAmount > 0 ? formatMad(d.feeAmount) : t('docs.noFee')} />
               <Info label={t('docs.estimatedStart')} value={formatDate(d.estimatedStartDate)} />
               <Info label={t('docs.estimatedEnd')} value={formatDate(d.estimatedEndDate)} />
-              <Info label={t('fields.expiry')} value={formatDate(d.expiresAt)} />
+              <Info label={t('fields.expiry')} value={d.expiresAt ? formatDate(d.expiresAt) : t('fields.documentDoesNotExpire')} />
               <Info label={t('columns.entity')} value={d.entityType || '—'} />
               <Info label={t('fields.size')} value={formatSize(d.size, t)} />
             </div>
@@ -528,7 +521,7 @@ export default function DocumentDetailPage() {
                 <tbody>
                   {history.map((h) => (
                     <tr key={h.id}>
-                      <Td mac className="mac-table-muted">{formatDate(h.createdAt)}</Td>
+                      <Td mac className="mac-table-muted">{formatDateTime(h.createdAt)}</Td>
                       <Td mac className="capitalize">{h.action}</Td>
                       <Td mac className="mac-table-muted">
                         {h.user ? `${h.user.firstName} ${h.user.lastName}` : '—'}
@@ -567,13 +560,11 @@ export default function DocumentDetailPage() {
           <Select label={t('common.status')} value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as DocStatus })}>
             <option value="pending">{t('projectDocs.statePending')}</option>
             <option value="valid">{t('projectDocs.stateValid')}</option>
-            <option value="invalid">{t('projectDocs.stateInvalid')}</option>
           </Select>
-          <Input
-            label={t('fields.expiry')}
-            type="date"
+          <DocumentExpiryField
             value={form.expiresAt}
-            onChange={(e) => setForm({ ...form, expiresAt: e.target.value })}
+            savedWithoutDate={!form.expiresAt}
+            onChange={(expiresAt) => setForm({ ...form, expiresAt })}
           />
           <Input
             label={t('docs.feeOptional')}

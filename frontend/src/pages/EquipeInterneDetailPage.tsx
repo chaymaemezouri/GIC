@@ -4,7 +4,7 @@ import { alertCinDuplicate, appConfirm } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Printer, Shield, Wallet, FileText, BadgeCheck, Phone, MapPin, Link2, Unlink, UserPlus, ExternalLink, Info, History, MessageCircle, User } from 'lucide-react';
-import { api, formatDate, formatMad, openPrintUrl, uploadForm } from '../lib/api';
+import { api, formatDate, formatDateTime, formatMad, openPrintUrl, uploadForm } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { roleLabel, canManageUsers } from '../lib/permissions';
 import { Btn, Card, Input, KpiCard, MacActionBtn, Modal, StatusPill, Select, PageBackLink } from '../components/ui';
@@ -622,7 +622,7 @@ export default function EquipeInterneDetailPage() {
                 <div key={h.id} className="rounded-xl border border-gic-border px-3 py-2 text-[11px]">
                   <p className="font-medium capitalize">{h.action} — {h.entity}</p>
                   <p className="text-gic-muted">{h.details || '—'}</p>
-                  <p className="text-[10px] text-gic-muted mt-1">{formatDate(h.createdAt)}</p>
+                  <p className="text-[10px] text-gic-muted mt-1">{formatDateTime(h.createdAt)}</p>
                 </div>
               ))}
             </div>
@@ -733,7 +733,7 @@ export default function EquipeInterneDetailPage() {
         hint: lines(history.length),
         html: printTable(
           [t('columns.date'), t('columns.action'), t('columns.entity'), t('columns.details')],
-          history.map((h) => [when(h.createdAt), h.action, h.entity, h.details]),
+          history.map((h) => [formatDateTime(h.createdAt), h.action, h.entity, h.details]),
           empty,
         ),
       },

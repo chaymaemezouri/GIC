@@ -140,6 +140,7 @@ export function CashMovementFormFields({
         <option value="virement">{t('fields.modeTransfer')}</option>
         <option value="cheque">{t('fields.modeCheck')}</option>
         <option value="carte">{t('fields.modeCard')}</option>
+        <option value="versement">{t('fields.modeVersement')}</option>
       </Select>
       <Input label={t('fields.date')} type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
       <Input label={t('fields.debitMad')} type="number" min="0" step="0.01" value={form.debit} onChange={(e) => setForm({ ...form, debit: e.target.value, credit: e.target.value ? '' : form.credit })} />

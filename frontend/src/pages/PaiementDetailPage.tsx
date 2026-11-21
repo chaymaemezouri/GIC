@@ -2,7 +2,7 @@ import { appAlert } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Printer, ExternalLink, CreditCard, Wallet, FileText, User, Home, Pencil, Trash2, Info, History } from 'lucide-react';
-import { api, formatDate, formatMad, uploadForm } from '../lib/api';
+import { api, formatDate, formatDateTime, formatMad, uploadForm } from '../lib/api';
 import { Btn, Card, KpiCard, MacActionBtn, Modal, StatusPill, PageBackLink } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import { useI18n } from '../i18n/I18nContext';
@@ -318,7 +318,7 @@ export default function PaiementDetailPage() {
                     {h.details && <p className="mac-row-subtitle">{h.details}</p>}
                   </div>
                   <div className="mac-row-meta shrink-0 text-right">
-                    <p className="mac-row-meta-value">{formatDate(h.createdAt)}</p>
+                    <p className="mac-row-meta-value">{formatDateTime(h.createdAt)}</p>
                     <p className="mac-row-subtitle !mt-0">
                       {h.user ? `${h.user.firstName} ${h.user.lastName}` : '—'}
                     </p>

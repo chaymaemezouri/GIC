@@ -20,6 +20,7 @@ import { useRowSelection } from '../hooks/useRowSelection';
 import { useI18n } from '../i18n/I18nContext';
 import { DocumentFileActions } from '../components/DocumentScanner';
 import { propertyDealOf } from '../lib/propertyDeal';
+import { PAYMENT_MODE_OPTIONS } from '../lib/paymentMode';
 
 type Sale = {
   id: string;
@@ -122,6 +123,8 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
   const [properties, setProperties] = useState<{ id: string; reference: string; name: string; status: string; type?: string; paymentPlan?: string | null; price?: number | null }[]>([]);
   const [q, setQ] = useState(embedded ? '' : (searchParams.get('q') || ''));
   const [statusFilter, setStatusFilter] = useState(embedded ? '' : (searchParams.get('status') || ''));
+  const [payFilter, setPayFilter] = useState(embedded ? '' : (searchParams.get('pay') || ''));
+  const [modeFilter, setModeFilter] = useState(embedded ? '' : (searchParams.get('mode') || ''));
   const [clientFilter, setClientFilter] = useState(embedded ? '' : (searchParams.get('clientId') || ''));
   const [propertyFilter, setPropertyFilter] = useState(embedded ? '' : (searchParams.get('propertyId') || ''));
   const [clientProperties, setClientProperties] = useState<{ id: string; reference: string; name: string }[]>([]);
@@ -152,14 +155,18 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
   const [error, setError] = useState('');
   const selection = useRowSelection<Sale>();
 
-  function buildStatsQuery(overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string }) {
+  function buildStatsQuery(overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; pay?: string; mode?: string }) {
     const qs = new URLSearchParams();
     const qVal = overrides?.q !== undefined ? overrides.q : q;
     const status = overrides?.status !== undefined ? overrides.status : statusFilter;
     const clientId = overrides?.clientId !== undefined ? overrides.clientId : clientFilter;
     const propertyId = overrides?.propertyId !== undefined ? overrides.propertyId : propertyFilter;
+    const pay = overrides?.pay !== undefined ? overrides.pay : payFilter;
+    const mode = overrides?.mode !== undefined ? overrides.mode : modeFilter;
     if (qVal) qs.set('q', qVal);
     if (status) qs.set('status', status);
+    if (pay) qs.set('pay', pay);
+    if (mode) qs.set('mode', mode);
     if (clientId) qs.set('clientId', clientId);
     if (propertyId) qs.set('propertyId', propertyId);
     if (projectId) qs.set('projectId', projectId);
@@ -168,17 +175,21 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
 
   function buildListQuery(
     pageNum = page,
-    overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; sort?: string; order?: SortOrder },
+    overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; pay?: string; mode?: string; sort?: string; order?: SortOrder },
   ) {
     const qVal = overrides?.q !== undefined ? overrides.q : q;
     const status = overrides?.status !== undefined ? overrides.status : statusFilter;
     const clientId = overrides?.clientId !== undefined ? overrides.clientId : clientFilter;
     const propertyId = overrides?.propertyId !== undefined ? overrides.propertyId : propertyFilter;
+    const pay = overrides?.pay !== undefined ? overrides.pay : payFilter;
+    const mode = overrides?.mode !== undefined ? overrides.mode : modeFilter;
     const sortVal = overrides?.sort !== undefined ? overrides.sort : sort;
     const orderVal = overrides?.order !== undefined ? overrides.order : order;
     const qs = new URLSearchParams();
     if (qVal) qs.set('q', qVal);
     if (status) qs.set('status', status);
+    if (pay) qs.set('pay', pay);
+    if (mode) qs.set('mode', mode);
     if (clientId) qs.set('clientId', clientId);
     if (propertyId) qs.set('propertyId', propertyId);
     if (projectId) qs.set('projectId', projectId);
@@ -189,15 +200,28 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
     return qs.toString();
   }
 
-  function syncUrl(pageNum = page) {
+  function syncUrl(
+    pageNum = page,
+    overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; pay?: string; mode?: string; sort?: string; order?: SortOrder },
+  ) {
     if (embedded) return;
+    const qVal = overrides?.q !== undefined ? overrides.q : q;
+    const status = overrides?.status !== undefined ? overrides.status : statusFilter;
+    const pay = overrides?.pay !== undefined ? overrides.pay : payFilter;
+    const mode = overrides?.mode !== undefined ? overrides.mode : modeFilter;
+    const clientId = overrides?.clientId !== undefined ? overrides.clientId : clientFilter;
+    const propertyId = overrides?.propertyId !== undefined ? overrides.propertyId : propertyFilter;
+    const sortVal = overrides?.sort !== undefined ? overrides.sort : sort;
+    const orderVal = overrides?.order !== undefined ? overrides.order : order;
     const qs = new URLSearchParams();
-    if (q) qs.set('q', q);
-    if (statusFilter) qs.set('status', statusFilter);
-    if (clientFilter) qs.set('clientId', clientFilter);
-    if (propertyFilter) qs.set('propertyId', propertyFilter);
-    if (sort !== 'createdAt') qs.set('sort', sort);
-    if (order !== defaultOrderForSort(sort)) qs.set('order', order);
+    if (qVal) qs.set('q', qVal);
+    if (status) qs.set('status', status);
+    if (pay) qs.set('pay', pay);
+    if (mode) qs.set('mode', mode);
+    if (clientId) qs.set('clientId', clientId);
+    if (propertyId) qs.set('propertyId', propertyId);
+    if (sortVal !== 'createdAt') qs.set('sort', sortVal);
+    if (orderVal !== defaultOrderForSort(sortVal)) qs.set('order', orderVal);
     if (pageNum > 1) qs.set('page', String(pageNum));
     setSearchParams(qs, { replace: true });
   }
@@ -211,7 +235,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
 
   function load(
     pageNum = page,
-    overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; sort?: string; order?: SortOrder },
+    overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; pay?: string; mode?: string; sort?: string; order?: SortOrder },
   ) {
     setLoading(true);
     setError('');
@@ -220,6 +244,8 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
       status: overrides?.status,
       clientId: overrides?.clientId,
       propertyId: overrides?.propertyId,
+      pay: overrides?.pay,
+      mode: overrides?.mode,
     });
     Promise.all([
       api<PaginatedResponse<Sale>>(`/transactions/sales?${buildListQuery(pageNum, overrides)}`),
@@ -235,7 +261,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
         setPages(catalog ? 1 : res.pages);
         setTotal(catalog ? rows.length : res.total);
         setStats(st);
-        syncUrl(catalog ? 1 : res.page);
+        syncUrl(catalog ? 1 : res.page, overrides);
       })
       .catch((err) => setError(err instanceof Error ? err.message : t('msg.serverError')))
       .finally(() => setLoading(false));
@@ -367,6 +393,8 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
         [t('listPrint.search'), q],
         [t('columns.client'), client ? `${client.reference} — ${client.lastName}` : ''],
         [t('listPrint.status'), statusFilter && statusFilters.find((f) => f.id === statusFilter)?.label],
+        [t('siteOps.paymentOverdue'), payFilter === 'retard' ? t('siteOps.paymentOverdue') : ''],
+        [t('fields.paymentMode'), modeFilters.find((f) => f.id === modeFilter)?.label || ''],
       ],
       columns: [
         { label: t('columns.ref'), value: (s) => s.reference },
@@ -395,7 +423,17 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
     { id: 'résiliée', label: t('common.resiliatedPlural') },
   ];
 
-  const hasActiveFilters = !!statusFilter || !!clientFilter || !!propertyFilter || !!q;
+  const payFilters = [
+    { id: '', label: t('common.allFeminine') },
+    { id: 'retard', label: t('siteOps.paymentOverdue') },
+  ];
+
+  const modeFilters = [
+    { id: '', label: t('common.all') },
+    ...PAYMENT_MODE_OPTIONS.map((option) => ({ id: option.value, label: t(option.labelKey) })),
+  ];
+
+  const hasActiveFilters = !!statusFilter || !!payFilter || !!modeFilter || !!clientFilter || !!propertyFilter || !!q;
   const propertyChoices = clientFilter && clientProperties.length > 0 ? clientProperties : properties;
 
   const headerActions = (
@@ -465,7 +503,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
               }}
               options={[
                 { value: '', label: t('common.allClients') },
-                ...clients.map((c) => ({ value: c.id, label: `${c.reference} — ${c.lastName}` })),
+                ...clients.map((c) => ({ value: c.id, label: `${c.firstName} ${c.lastName}`.trim() })),
               ]}
               className="w-48 shrink-0"
             />
@@ -479,7 +517,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
                 }}
                 options={[
                   { value: '', label: t('common.allProperties') },
-                  ...propertyChoices.map((p) => ({ value: p.id, label: `${p.reference} — ${p.name}` })),
+                  ...propertyChoices.map((p) => ({ value: p.id, label: p.name })),
                 ]}
                 className="w-56 shrink-0"
               />
@@ -542,6 +580,42 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
                       {statusFilter === f.id && <Check size={13} strokeWidth={2.5} className="mac-filter-menu-check" />}
                     </button>
                   ))}
+                  <div className="mac-filter-menu-sep" />
+                  <p className="mac-filter-menu-section">{t('actions.payment')}</p>
+                  {payFilters.map((f) => (
+                    <button
+                      key={f.id || 'all-pay'}
+                      type="button"
+                      role="menuitem"
+                      className={`mac-filter-menu-item${payFilter === f.id ? ' mac-filter-menu-item-active' : ''}`}
+                      onClick={() => {
+                        setPayFilter(f.id);
+                        setPage(1);
+                        load(1, { pay: f.id });
+                      }}
+                    >
+                      <span>{f.label}</span>
+                      {payFilter === f.id && <Check size={13} strokeWidth={2.5} className="mac-filter-menu-check" />}
+                    </button>
+                  ))}
+                  <div className="mac-filter-menu-sep" />
+                  <p className="mac-filter-menu-section">{t('fields.paymentMode')}</p>
+                  {modeFilters.map((f) => (
+                    <button
+                      key={f.id || 'all-mode'}
+                      type="button"
+                      role="menuitem"
+                      className={`mac-filter-menu-item${modeFilter === f.id ? ' mac-filter-menu-item-active' : ''}`}
+                      onClick={() => {
+                        setModeFilter(f.id);
+                        setPage(1);
+                        load(1, { mode: f.id });
+                      }}
+                    >
+                      <span>{f.label}</span>
+                      {modeFilter === f.id && <Check size={13} strokeWidth={2.5} className="mac-filter-menu-check" />}
+                    </button>
+                  ))}
                   {hasActiveFilters && (
                     <>
                       <div className="mac-filter-menu-sep" />
@@ -550,11 +624,13 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
                         className="mac-filter-menu-item mac-filter-menu-reset"
                         onClick={() => {
                           setStatusFilter('');
+                          setPayFilter('');
+                          setModeFilter('');
                           setClientFilter('');
                           setPropertyFilter('');
                           setQ('');
                           setPage(1);
-                          load(1, { q: '', status: '', clientId: '', propertyId: '' });
+                          load(1, { q: '', status: '', pay: '', mode: '', clientId: '', propertyId: '' });
                           setShowFilters(false);
                         }}
                       >

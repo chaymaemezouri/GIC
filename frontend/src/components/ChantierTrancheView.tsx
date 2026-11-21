@@ -2,7 +2,7 @@ import { appAlert, appConfirm } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Plus, Users, Truck, HardHat, Layers, ShoppingCart, Pencil, Trash2, ChevronRight, FileText, Package, Car,
+  Plus, Users, Truck, HardHat, Layers, ShoppingCart, Pencil, Trash2, ChevronRight, FileText, Package, Car, GripVertical,
 } from 'lucide-react';
 import { api, fetchSupplierList, formatDate, formatMad } from '../lib/api';
 import { chantierDateError } from './ChantierFormFields';
@@ -221,6 +221,8 @@ export function ChantierTrancheView({
   const [tab, setTab] = useState<TrancheTab>('avancement');
   const [error, setError] = useState('');
   const [savingProgress, setSavingProgress] = useState<string | null>(null);
+  const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [missionOpen, setMissionOpen] = useState(false);
   const [missionPickerQuery, setMissionPickerQuery] = useState('');
   const [missionForm, setMissionForm] = useState({ enginId: '', mission: '', driverName: '', usage: '' });
@@ -301,6 +303,26 @@ export function ChantierTrancheView({
     }
   }
 
+  async function moveTask(fromId: string, toId: string) {
+    if (!detail || fromId === toId) return;
+    const list = [...detail.progress];
+    const from = list.findIndex((row) => row.id === fromId);
+    const to = list.findIndex((row) => row.id === toId);
+    if (from < 0 || to < 0) return;
+    const [item] = list.splice(from, 1);
+    list.splice(to, 0, item);
+    setDetail({ ...detail, progress: list });
+    try {
+      await api(`/chantiers/${chantierId}/progress/order`, {
+        method: 'PUT',
+        body: JSON.stringify({ tranche: detail.name, ids: list.map((row) => row.id) }),
+      });
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+      load();
+    }
+  }
+
   async function deleteProgress(progressId: string) {
     if (!await appConfirm(t('msg.confirmDeleteTask'))) return;
     try {
@@ -367,7 +389,7 @@ export function ChantierTrancheView({
         task: {
           companyName: draft.companyName.trim(),
           phone: draft.phone,
-          amount: Number(draft.amount),
+          amount: draft.amount === '' ? null : Number(draft.amount),
           startDate: draft.startDate || null,
           endDate: draft.endDate || null,
         },
@@ -381,7 +403,7 @@ export function ChantierTrancheView({
         label,
         companyName: draft.phases[label].companyName,
         phone: draft.phases[label].phone,
-        amount: Number(draft.phases[label].amount),
+        amount: draft.phases[label].amount === '' ? null : Number(draft.phases[label].amount),
         startDate: draft.phases[label].startDate || null,
         endDate: draft.phases[label].endDate || null,
       })),
@@ -596,7 +618,7 @@ export function ChantierTrancheView({
     return (
       <div className="mt-4">
         <p className="text-[12px] text-gic-coral">{error}</p>
-        <PageBackLink onClick={onBack} className="mt-2" />
+        <PageBackLink fallbackTo={`/chantiers/${chantierId}?tab=tranches`} className="mt-2" />
       </div>
     );
   }
@@ -679,7 +701,7 @@ export function ChantierTrancheView({
       <div className="tranche-detail-toolbar">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <PageBackLink
-            onClick={onBack}
+            fallbackTo={`/chantiers/${chantierId}?tab=tranches`}
             iconOnly={false}
             className="mac-page-back-labeled"
           />
@@ -764,22 +786,6 @@ export function ChantierTrancheView({
         <div className="tranche-detail-content">
       {tab === 'avancement' && (
         <div className="space-y-4">
-          <div className="mac-section-card border-[#007aff]/20 bg-[rgba(0,122,255,0.03)]">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-[10px] font-medium uppercase tracking-wide text-gic-muted">{t('detail.tranchePhasesTitle')}</p>
-                {detail.remark ? (
-                  <p className="text-[13px] text-gic-ink mt-1 leading-relaxed">{detail.remark}</p>
-                ) : (
-                  <p className="text-[12px] text-gic-muted mt-1">{t('msg.noPhaseDefined')}</p>
-                )}
-              </div>
-              <Btn variant="secondary" size="sm" icon={Pencil} onClick={openEditTranche}>
-                {detail.remark ? t('actions.editPhases') : t('actions.definePhases')}
-              </Btn>
-            </div>
-          </div>
-
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-[14px] font-semibold text-gic-ink">{t('detail.taskTrackingTitle')}</p>
@@ -806,7 +812,38 @@ export function ChantierTrancheView({
                 const whole = contracts.find((item) => item.scope !== 'phase');
                 const phaseOnes = contracts.filter((item) => item.scope === 'phase');
                 return (
-                <div key={p.id} id={`task-${p.id}`} className="mac-task-row items-center">
+                <div
+                  key={p.id}
+                  id={`task-${p.id}`}
+                  className={`mac-task-row items-center${dragOverId === p.id ? ' mac-task-row-over' : ''}`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    if (dragTaskId && dragTaskId !== p.id) setDragOverId(p.id);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const fromId = e.dataTransfer.getData('text/plain') || dragTaskId;
+                    if (fromId) moveTask(fromId, p.id);
+                    setDragTaskId(null);
+                    setDragOverId(null);
+                  }}
+                >
+                  <span
+                    className="mac-task-grip"
+                    draggable
+                    title={t('detail.dragTaskOrder')}
+                    onDragStart={(e) => {
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', p.id);
+                      setDragTaskId(p.id);
+                    }}
+                    onDragEnd={() => {
+                      setDragTaskId(null);
+                      setDragOverId(null);
+                    }}
+                  >
+                    <GripVertical size={16} strokeWidth={2.15} />
+                  </span>
                   <div className="mac-task-meta !w-[280px]">
                     <p className="mac-task-name truncate flex items-center gap-1.5">
                       <span className="truncate">{p.taskName}</span>
@@ -815,7 +852,7 @@ export function ChantierTrancheView({
                       )}
                     </p>
                     {contracts.length > 0 && (
-                      <p className="mac-task-sub truncate">
+                      <p className="mac-task-sub whitespace-normal break-words">
                         {whole
                           ? `${t('detail.stWholeTask')} · ${whole.companyName}`
                           : `${t('detail.stSomePhases')} · ${[...new Set(phaseOnes.map((item) => item.companyName).filter(Boolean))].join(', ')}`}

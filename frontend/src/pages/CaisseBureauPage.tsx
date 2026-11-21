@@ -388,7 +388,7 @@ export default function CaisseBureauPage() {
                 { value: '', label: t('common.allRecognized') },
                 ...reconnus.map((r) => ({
                   value: r.id,
-                  label: `${r.reference ? r.reference + ' — ' : ''}${r.firstName} ${r.lastName}`,
+                  label: `${r.firstName} ${r.lastName}`.trim(),
                 })),
               ]}
               className="w-44 shrink-0"

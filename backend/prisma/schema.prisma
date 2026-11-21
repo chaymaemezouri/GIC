@@ -17,6 +17,8 @@ model User {
   photo         String?
   sidebarPrefs  Json?
   role          String   @default("SUPER_ADMIN")
+  /// JSON : modules autorisés. Null = accès standard du rôle.
+  accessModules String?
   workspaceId   String   @default("demo")
   isActive      Boolean  @default(true)
   twoFactorEnabled Boolean @default(false)
@@ -357,18 +359,28 @@ model ProjectImage {
 }
 
 model Tranche {
-  id        String   @id @default(cuid())
+  id              String   @id @default(cuid())
   workspaceId     String   @default("demo")
-  name      String
-  projectId String
-  project   Project  @relation(fields: [projectId], references: [id])
-  blocs     Bloc[]
+  name            String
+  blocCount       Int?
+  floorCount      Int?
+  apartmentCount  Int?
+  surface         Float?
+  maxHeight       Float?
+  remark          String?
+  /// Ordre choisi dans le projet. 0 = ordre alphabétique.
+  sortOrder       Int      @default(0)
+  projectId       String
+  project         Project  @relation(fields: [projectId], references: [id])
+  blocs           Bloc[]
 }
 
 model Bloc {
   id        String   @id @default(cuid())
   workspaceId     String   @default("demo")
   name      String
+  /// Ordre choisi dans la tranche. 0 = ordre alphabétique.
+  sortOrder Int      @default(0)
   trancheId String
   tranche   Tranche  @relation(fields: [trancheId], references: [id])
   lots      Lot[]
@@ -378,6 +390,8 @@ model Lot {
   id     String  @id @default(cuid())
   workspaceId     String   @default("demo")
   name   String
+  /// Ordre choisi dans le bloc. 0 = ordre alphabétique.
+  sortOrder Int    @default(0)
   blocId String
   bloc   Bloc    @relation(fields: [blocId], references: [id])
   floors Floor[]
@@ -387,6 +401,8 @@ model Floor {
   id         String     @id @default(cuid())
   workspaceId     String   @default("demo")
   name       String
+  /// Ordre choisi dans le lot. 0 = ordre alphabétique.
+  sortOrder  Int        @default(0)
   lotId      String
   lot        Lot        @relation(fields: [lotId], references: [id])
   properties Property[]
@@ -399,6 +415,8 @@ model Property {
   titleNumber      String?
   name             String
   city             String?
+  /// neuf | seconde_main
+  condition        String?
   description      String?
   surface          Float?
   rooms            Int?
@@ -521,10 +539,10 @@ model Payment {
   date          DateTime @default(now())
   amount        Float
   nature        String?
-  internalRef   String?  @unique
+  internalRef   String?
   operationType String?
   proofFile     String?
-  operationNo   String?  @unique
+  operationNo   String?
   bank          String?
   payerName     String?
   createdAt     DateTime @default(now())
@@ -726,6 +744,7 @@ model Purchase {
   lines         PurchaseLine[]
   deliveries    PurchaseDelivery[]
   payments      PurchasePayment[]
+  engins        Engin[]
 }
 
 model PurchaseLine {
@@ -1084,6 +1103,8 @@ model WorkProgress {
   groupe     String?
   etage      String?
   taskName   String
+  /// Ordre choisi dans la tranche. 0 = ordre standard.
+  sortOrder  Int      @default(0)
   percent    Float    @default(0)
   remark     String?
   /// Phases manuelles du lot : [{ percent, label, description?, deliverables? }]
@@ -1105,7 +1126,10 @@ model Engin {
   commissioningDate DateTime?
   location      String?
   photo         String?
-  ownershipType String   @default("personnel") // personnel | loue
+  ownershipType String   @default("personnel") // personnel | loue | achete
+  /// Achat d'origine quand le statut est Acheté
+  purchaseId    String?
+  purchase      Purchase? @relation(fields: [purchaseId], references: [id])
   acquisitionDate    DateTime?
   residualValue      Float?
   depreciationYears  Float?
@@ -1466,6 +1490,44 @@ model PasswordResetToken {
   expiresAt DateTime
   usedAt    DateTime?
   createdAt DateTime  @default(now())
+}
+
+/// Cotisation CNSS et IGR d'un mois, pour une personne déjà déclarée.
+model CnssMonth {
+  id          String    @id @default(cuid())
+  workspaceId String    @default("demo")
+  /// workforce | staff
+  personKind  String
+  personId    String
+  year        Int
+  month       Int
+  cnssAmount  Float     @default(0)
+  igrAmount   Float     @default(0)
+  paymentMode String?
+  validated   Boolean   @default(false)
+  paidAt      DateTime?
+  remark      String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([personKind, personId, year, month])
+  @@index([workspaceId, year])
+}
+
+/// Oui = la cotisation se suit chaque mois. Non = la personne reste listée, sans mois impayé.
+model CnssPersonSetting {
+  id          String   @id @default(cuid())
+  workspaceId String   @default("demo")
+  personKind  String
+  personId    String
+  /// true = tous les mois. false = seulement les mois listés dans months.
+  monthly     Boolean  @default(true)
+  /// Mois choisis, « 1,3,6 », quand monthly est faux.
+  months      String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([personKind, personId])
 }
 
 /// Paramètres société / promoteur (singleton id = "default")

@@ -1,4 +1,5 @@
-import { extractLegacyPrintBody, printWithCompany } from '../lib/companyPrint';
+import { printFieldGrid, printTable } from '../lib/printBlocks';
+import { requestPrintChoice } from '../components/PrintChoiceModal';
 import { appAlert, appConfirm } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -8,7 +9,7 @@ import {
   Layers, Building2, Image,
   MapPin, Images, TrendingUp, Truck, Wallet,
 } from 'lucide-react';
-import { api, fetchSupplierList, formatDate, formatMad, uploadDocument, uploadForm, type PaginatedResponse } from '../lib/api';
+import { api, fetchSupplierList, formatDate, formatDateTime, formatMad, uploadDocument, uploadForm, type PaginatedResponse } from '../lib/api';
 import { googleMapsSearchUrl } from '../lib/googleMaps';
 import {
   Btn, Card, Input, KpiCard, MacActionBtn, Modal, PageBackLink, Select, StatusPill, TableWrap, Td, Th,
@@ -16,6 +17,7 @@ import {
 import { useI18n } from '../i18n/I18nContext';
 import { DocumentFileActions } from '../components/DocumentScanner';
 import { EntityDocChecklist } from '../components/EntityDocChecklist';
+import { DocumentExpiryField } from '../components/DocumentExpiryField';
 import { photoSrc } from '../lib/photoUrl';
 import { ZoomImage } from '../components/PhotoLightbox';
 
@@ -45,6 +47,14 @@ type Tab = ChantierTab;
 /** Achats engagés (bon de commande émis et au-delà) — diminuent le budget global. */
 function isPurchaseSettled(status?: string | null) {
   return (ENGAGED_PURCHASE_STATUSES as string[]).includes(String(status || ''));
+}
+
+function chefDisplayName(chantier: {
+  managerName?: string | null;
+  managerUser?: { firstName?: string; lastName?: string } | null;
+}) {
+  const account = `${chantier.managerUser?.firstName || ''} ${chantier.managerUser?.lastName || ''}`.trim();
+  return account || chantier.managerName || '—';
 }
 
 export default function ChantierDetailPage() {
@@ -81,6 +91,7 @@ export default function ChantierDetailPage() {
   const [galleryUploading, setGalleryUploading] = useState(false);
   const [editCamera, setEditCamera] = useState<any>(null);
   const [docExpiresAt, setDocExpiresAt] = useState('');
+  const [pendingDoc, setPendingDoc] = useState<File | null>(null);
   const [docReload, setDocReload] = useState(0);
   const [purchaseOpen, setPurchaseOpen] = useState(false);
   const [purchaseForm, setPurchaseForm] = useState<PurchaseFormData>(emptyPurchaseForm());
@@ -121,7 +132,7 @@ export default function ChantierDetailPage() {
   function closeTranche() {
     if (!id) return;
     setTab('tranches');
-    navigate(`/chantiers/${id}?tab=tranches`);
+    navigate(`/chantiers/${id}?tab=tranches`, { replace: true });
     loadTranches();
   }
 
@@ -343,16 +354,23 @@ export default function ChantierDetailPage() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !id) return;
+    setDocExpiresAt('');
+    setPendingDoc(file);
+  }
+
+  async function savePendingDoc() {
+    if (!pendingDoc || !id) return;
     setDocUploading(true);
     try {
-      await uploadDocument(file, {
-        name: file.name,
+      await uploadDocument(pendingDoc, {
+        name: pendingDoc.name,
         category: 'chantier',
         chantierId: id,
         entityType: 'chantier',
         entityId: id,
-        expiresAt: docExpiresAt || '',
+        ...(docExpiresAt ? { expiresAt: docExpiresAt } : {}),
       });
+      setPendingDoc(null);
       setDocExpiresAt('');
       setDocReload((n) => n + 1);
       load();
@@ -416,19 +434,63 @@ export default function ChantierDetailPage() {
     }
   }
 
-  async function printFiche() {
+  function printFiche() {
     if (!chantier) return;
-
-    await printWithCompany({ title: `Chantier ${chantier.name}`, bodyHtml: extractLegacyPrintBody(`<html><head><title>Chantier ${chantier.name}</title></head><body style="font-family:sans-serif;padding:24px;font-size:12px">
-      <h1>Fiche chantier — GIC</h1>
-      <h2>${chantier.name}</h2>
-      <p><b>Adresse :</b> ${chantier.address || '—'}</p>
-      <p><b>Chef :</b> ${chantier.managerName || '—'}</p>
-      <p><b>Avancement :</b> ${Math.round(chantier.progressPct || 0)}%</p>
-      <p><b>Statut :</b> ${chantier.status}</p>
-      <p><b>Ouvriers pointés :</b> ${chantier.pointedWorkersCount ?? 0}</p>
-      <p><b>Achats :</b> ${(chantier.purchases || []).length}</p>
-    </body></html>`, { grid: true }) });
+    const workers = chantier.assignments || [];
+    const purchases = chantier.purchases || [];
+    const documents = chantier.documents || [];
+    requestPrintChoice({
+      title: `Chantier ${chantier.name}`,
+      sections: [
+        {
+          id: 'infos',
+          label: t('tabs.informations'),
+          hint: t('msg.printAllFields'),
+          html: printFieldGrid([
+            [t('columns.name'), chantier.name],
+            [t('fields.address'), chantier.address],
+            [t('fields.siteManagerAccount'), chefDisplayName(chantier)],
+            [t('nav.progress'), `${Math.round(chantier.progressPct || 0)} %`],
+            [t('fields.status'), chantier.status],
+            [t('fields.project'), chantier.project?.name],
+          ]),
+        },
+        {
+          id: 'equipe',
+          label: t('nav.workforce'),
+          hint: t('msg.printLines', { count: workers.length }),
+          html: printTable(
+            [t('columns.name'), t('columns.category'), t('columns.site')],
+            workers.map((a: { workforce?: { firstName?: string; lastName?: string; category?: string } }) => [
+              `${a.workforce?.firstName || ''} ${a.workforce?.lastName || ''}`.trim(),
+              a.workforce?.category,
+              chantier.name,
+            ]),
+            t('msg.noData'),
+          ),
+        },
+        {
+          id: 'achats',
+          label: t('nav.purchases'),
+          hint: t('msg.printLines', { count: purchases.length }),
+          html: printTable(
+            [t('columns.ref'), t('columns.name'), t('columns.status')],
+            purchases.map((p: { reference?: string; supplier?: { companyName?: string }; status?: string }) => [p.reference, p.supplier?.companyName, p.status]),
+            t('msg.noData'),
+          ),
+        },
+        {
+          id: 'documents',
+          label: t('tabs.documents'),
+          hint: t('msg.printLines', { count: documents.length }),
+          html: printTable(
+            [t('columns.name'), t('columns.category')],
+            documents.map((d: { name?: string; category?: string }) => [d.name, d.category]),
+            t('msg.noData'),
+          ),
+        },
+      ],
+    });
   }
 
 
@@ -537,7 +599,7 @@ export default function ChantierDetailPage() {
               {chantier.startDate ? t('msg.startedOn', { date: formatDate(chantier.startDate) }) : ''}
             </p>
             <p className="mac-detail-meta mt-1">
-              {t('msg.chefLabel')} <span className="text-gic-ink font-medium">{chantier.managerName || '—'}</span>
+              {t('msg.chefLabel')} <span className="text-gic-ink font-medium">{chefDisplayName(chantier)}</span>
             </p>
             <div className="flex flex-wrap gap-1.5 mt-2.5">
               <StatusPill status={chantier.status === 'actif' ? 'en_cours' : chantier.status} quiet />
@@ -633,8 +695,8 @@ export default function ChantierDetailPage() {
               <p className="font-medium">{chantier.endDate ? formatDate(chantier.endDate) : '—'}</p>
             </div>
             <div>
-              <p className="text-[10px] text-gic-muted uppercase">{t('fields.siteManagerName')}</p>
-              <p className="font-medium">{chantier.managerName || '—'}</p>
+              <p className="text-[10px] text-gic-muted uppercase">{t('fields.siteManagerAccount')}</p>
+              <p className="font-medium">{chefDisplayName(chantier)}</p>
               {chantier.managerUser && (
                 <p className="text-[11px] text-gic-muted">{chantier.managerUser.email}</p>
               )}
@@ -1007,7 +1069,7 @@ export default function ChantierDetailPage() {
                     {h.details && <p className="mac-row-subtitle">{h.details}</p>}
                   </div>
                   <div className="mac-row-meta shrink-0 text-right">
-                    <p className="mac-row-meta-value">{formatDate(h.createdAt)}</p>
+                    <p className="mac-row-meta-value">{formatDateTime(h.createdAt)}</p>
                     <p className="mac-row-subtitle !mt-0">
                       {h.user ? `${h.user.firstName} ${h.user.lastName}` : '—'}
                     </p>
@@ -1021,6 +1083,22 @@ export default function ChantierDetailPage() {
         </div>
       )}
 
+      <Modal
+        open={!!pendingDoc}
+        title={t('actions.addDocument')}
+        onClose={() => setPendingDoc(null)}
+        footer={(
+          <>
+            <Btn variant="secondary" onClick={() => setPendingDoc(null)}>{t('common.cancel')}</Btn>
+            <Btn form="chantier-doc-expiry-form" type="submit" disabled={docUploading}>{t('common.save')}</Btn>
+          </>
+        )}
+      >
+        <form id="chantier-doc-expiry-form" className="grid gap-3" onSubmit={(e) => { e.preventDefault(); savePendingDoc().catch(() => {}); }}>
+          <p className="text-[12px] text-gic-ink">{pendingDoc?.name}</p>
+          <DocumentExpiryField value={docExpiresAt} onChange={setDocExpiresAt} />
+        </form>
+      </Modal>
       <Modal open={trancheOpen} title={t('actions.newTranche')} onClose={() => setTrancheOpen(false)}
         footer={<><Btn variant="secondary" onClick={() => setTrancheOpen(false)}>{t('common.cancel')}</Btn><Btn form="tranche-form" type="submit" disabled={chantierDateError(trancheForm.estimatedStartDate, trancheForm.estimatedEndDate)}>{t('actions.create')}</Btn></>}
       >

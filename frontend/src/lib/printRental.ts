@@ -1,4 +1,6 @@
-import { escHtml, printWithCompany } from './companyPrint';
+import { escHtml } from './companyPrint';
+import { requestPrintChoice } from '../components/PrintChoiceModal';
+import { sectionsFromHeadings } from './printBlocks';
 
 const esc = (value: unknown) => escHtml(value ?? '—');
 
@@ -91,9 +93,9 @@ export async function printRentalReceipt(rental: Record<string, unknown>, _opts?
     </tr></thead>
     <tbody>${paymentRows}</tbody>
   </table>`;
-  return printWithCompany({
+  requestPrintChoice({
     title: 'Dossier location',
     subtitle: `Réf. ${String(rental.reference || '—')}`,
-    bodyHtml,
+    sections: sectionsFromHeadings(bodyHtml),
   });
 }

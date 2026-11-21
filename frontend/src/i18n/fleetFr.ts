@@ -53,7 +53,7 @@ const fleetFr: Dict = {
   },
   kind: { engin: 'Engin', materiel: 'Matériel' },
   kindPlural: { engin: 'Engins', materiel: 'Matériels' },
-  ownership: { personnel: 'Propriété', loue: 'Location' },
+  ownership: { personnel: 'Propriété', loue: 'Location', achete: 'Acheté' },
   mode: { propriete: 'Propriété', location: 'Location' },
   status: {
     disponible: 'Disponible',
@@ -130,7 +130,7 @@ const fleetFr: Dict = {
     a_reparer: 'À réparer',
     hors_service: 'Hors service',
   },
-  paymentMode: { especes: 'Espèces', virement: 'Virement', cheque: 'Chèque', carte: 'Carte' },
+  paymentMode: { especes: 'Espèces', virement: 'Virement', cheque: 'Chèque', carte: 'Carte', versement: 'Versement' },
   docCat: {
     carte_grise: 'Carte grise',
     assurance: 'Assurance',
@@ -273,6 +273,7 @@ const fleetFr: Dict = {
     plannedHours: 'Heures prévues',
     provider: 'Prestataire',
     purchasePrice: 'Prix d’acquisition',
+    linkedPurchase: 'Achat lié',
     releaseRental: 'Restituer au loueur (fin de location)',
     remark: 'Remarque',
     rentalContract: 'Contrat',

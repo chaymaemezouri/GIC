@@ -11,6 +11,7 @@ import {
   syncFuelMovement,
 } from '../src/lib/cashSync.js';
 import { baseSalaryForPeriod, currentWeekOfMonth } from '../src/lib/staffSalaryPeriod.js';
+import { roundSalaryAmount } from '../src/lib/salaryAmount.js';
 import {
   ensureDemoDocumentFiles,
   PURCHASE_CATALOG,
@@ -123,10 +124,10 @@ function computeWorkerNet(
   dailySalary: number,
   pointages: Array<{ totalDay: number; advance: number; bonus: number; dayRate?: number | null }>,
 ) {
-  const brut = pointages.reduce((s, p) => s + p.totalDay * (p.dayRate ?? dailySalary), 0);
-  const advances = pointages.reduce((s, p) => s + p.advance, 0);
-  const bonuses = pointages.reduce((s, p) => s + p.bonus, 0);
-  return { brut, advances, bonuses, netDue: brut + bonuses - advances };
+  const brut = roundSalaryAmount(pointages.reduce((s, p) => s + p.totalDay * (p.dayRate ?? dailySalary), 0));
+  const advances = roundSalaryAmount(pointages.reduce((s, p) => s + p.advance, 0));
+  const bonuses = roundSalaryAmount(pointages.reduce((s, p) => s + p.bonus, 0));
+  return { brut, advances, bonuses, netDue: Math.max(0, brut + bonuses - advances) };
 }
 
 /** Suffixe stable : worker-12 → W0012, chauffeur-2 → C0002 */
@@ -273,7 +274,7 @@ async function seedFinanceLedger() {
     refPrefix: 'CH',
     paidPattern: (i, netDue) => {
       if (i < 2) return { amountPaid: netDue, status: 'paid' };
-      if (i < 4) return { amountPaid: Math.round(netDue * 0.5), status: 'partial' };
+      if (i < 4) return { amountPaid: roundSalaryAmount(netDue * 0.5), status: 'partial' };
       return null; // 2 chauffeurs en attente (visible dans salaires + décaissements pending)
     },
   });
@@ -291,12 +292,12 @@ async function seedFinanceLedger() {
       },
     });
     const estimatedDays = pointages.length ? pointages.reduce((s, p) => s + p.totalDay, 0) : 18 + (i % 4);
-    const brut = pointages.length
+    const brut = roundSalaryAmount(pointages.length
       ? pointages.reduce((s, p) => s + p.totalDay * (p.dayRate ?? w.dailySalary), 0)
-      : w.dailySalary * estimatedDays;
-    const advances = pointages.length ? pointages.reduce((s, p) => s + p.advance, 0) : 200 + i * 50;
-    const bonuses = pointages.length ? pointages.reduce((s, p) => s + p.bonus, 0) : i % 2 === 0 ? 100 : 0;
-    const netDue = brut + bonuses - advances;
+      : w.dailySalary * estimatedDays);
+    const advances = roundSalaryAmount(pointages.length ? pointages.reduce((s, p) => s + p.advance, 0) : 200 + i * 100);
+    const bonuses = roundSalaryAmount(pointages.length ? pointages.reduce((s, p) => s + p.bonus, 0) : i % 2 === 0 ? 100 : 0);
+    const netDue = Math.max(0, brut + bonuses - advances);
     if (netDue <= 0) continue;
 
     const record = await prisma.workforcePayrollRecord.upsert({
@@ -609,8 +610,10 @@ async function main() {
         status: string,
         daysAgoPaid: number,
       ) {
-        const base = week > 0 ? baseForPeriod : s.monthlySalary;
-        const net = base + bonus - advance;
+        const base = roundSalaryAmount(week > 0 ? baseForPeriod : s.monthlySalary);
+        const bonusRound = roundSalaryAmount(bonus);
+        const advanceRound = roundSalaryAmount(advance);
+        const net = Math.max(0, base + bonusRound - advanceRound);
         await prisma.internalStaffSalaryRecord.upsert({
           where: {
             staffId_periodYear_periodMonth_periodWeek: {
@@ -623,8 +626,8 @@ async function main() {
           update: {
             salaryPeriod,
             baseSalary: base,
-            bonus,
-            advance,
+            bonus: bonusRound,
+            advance: advanceRound,
             netSalary: net,
             status,
             paidAt: status === 'payé' ? daysAgo(daysAgoPaid) : null,
@@ -636,9 +639,9 @@ async function main() {
             periodWeek: week,
             salaryPeriod,
             baseSalary: base,
-            bonus,
+            bonus: bonusRound,
             deduction: 0,
-            advance,
+            advance: advanceRound,
             netSalary: net,
             status,
             paidAt: status === 'payé' ? daysAgo(daysAgoPaid) : null,
@@ -1282,8 +1285,8 @@ const SOURCES = ['Recommandation', 'Site web', 'Salon immobilier', 'Agent commer
           where: { id: existingWorker.id },
           data: {
             salaryPeriod: isMonthly ? 'mois' : 'jour',
-            monthlySalary: isMonthly ? 4500 + (i % 5) * 400 : 0,
-            dailySalary: isMonthly ? 0 : 180 + (i % 8) * 25,
+            monthlySalary: isMonthly ? 4000 + (i % 5) * 500 : 0,
+            dailySalary: isMonthly ? 0 : 200 + (i % 6) * 100,
             contractType: isMonthly ? 'Mensuel' : i % 4 === 0 ? 'Contrat' : 'Journalier',
             bankName,
             rib,
@@ -1299,8 +1302,8 @@ const SOURCES = ['Recommandation', 'Site web', 'Salon immobilier', 'Agent commer
             category: randomItem(WORKER_CATEGORIES, i),
             groupe: `Équipe ${String.fromCharCode(65 + (i % 4))}`,
             salaryPeriod: isMonthly ? 'mois' : 'jour',
-            dailySalary: isMonthly ? 0 : 180 + (i % 8) * 25,
-            monthlySalary: isMonthly ? 4500 + (i % 5) * 400 : 0,
+            dailySalary: isMonthly ? 0 : 200 + (i % 6) * 100,
+            monthlySalary: isMonthly ? 4000 + (i % 5) * 500 : 0,
             contractType: isMonthly ? 'Mensuel' : i % 4 === 0 ? 'Contrat' : 'Journalier',
             bankName,
             rib,
@@ -1391,7 +1394,7 @@ const SOURCES = ['Recommandation', 'Site web', 'Salon immobilier', 'Agent commer
         category: CHAUFFEUR_CATEGORY,
         salaryPeriod: isMonthly ? 'mois' : 'jour',
         monthlySalary: isMonthly ? 6000 + i * 200 : 0,
-        dailySalary: isMonthly ? 0 : 220 + i * 15,
+        dailySalary: isMonthly ? 0 : 200 + i * 100,
         contractType: isMonthly ? 'Mensuel' : 'Journalier',
         bankName,
         rib,
@@ -1407,7 +1410,7 @@ const SOURCES = ['Recommandation', 'Site web', 'Salon immobilier', 'Agent commer
         groupe: i <= 3 ? 'Transport A' : 'Transport B',
         workPassport: `PC-${pad(1000 + i, 4)}`,
         salaryPeriod: isMonthly ? 'mois' : 'jour',
-        dailySalary: isMonthly ? 0 : 220 + i * 15,
+        dailySalary: isMonthly ? 0 : 200 + i * 100,
         monthlySalary: isMonthly ? 6000 + i * 200 : 0,
         contractType: isMonthly ? 'Mensuel' : 'Journalier',
         bankName,
@@ -1531,8 +1534,8 @@ const SOURCES = ['Recommandation', 'Site web', 'Salon immobilier', 'Agent commer
           hours: totalDay * 8,
           totalDay,
           dayRate: dayRates.get(wid) ?? null,
-          advance: driver ? (d === 0 && k % 2 === 0 ? 200 : 0) : d <= 2 && k % 4 === 0 ? 150 : d === 0 && k % 5 === 0 ? 100 : 0,
-          bonus: driver ? (d % 5 === 0 ? 100 : 0) : k % 6 === 0 ? 80 : k % 7 === 0 ? 50 : 0,
+          advance: driver ? (d === 0 && k % 2 === 0 ? 200 : 0) : d <= 2 && k % 4 === 0 ? 200 : d === 0 && k % 5 === 0 ? 100 : 0,
+          bonus: driver ? (d % 5 === 0 ? 100 : 0) : k % 6 === 0 ? 100 : k % 7 === 0 ? 100 : 0,
           validated: d > 0,
           validatedAt: d > 0 ? utcDaysAgo(d - 1) : null,
         },

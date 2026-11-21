@@ -78,16 +78,20 @@ export default function MandantsPage() {
     return qs;
   }
 
-  function load(pageNum = page, overrides?: { identityType?: string; linked?: string }) {
+  function load(pageNum = page, overrides?: { q?: string; identityType?: string; linked?: string; sort?: string; order?: 'asc' | 'desc' }) {
     setLoading(true);
     setError('');
+    const qVal = overrides?.q !== undefined ? overrides.q : q;
     const identityType = overrides?.identityType ?? typeFilter;
     const linked = overrides?.linked ?? linkedFilter;
+    const sortVal = overrides?.sort ?? sort;
+    const orderVal = overrides?.order ?? (sortVal === 'createdAt' ? 'desc' : 'asc');
     const qs = new URLSearchParams();
-    if (q) qs.set('q', q);
+    if (qVal) qs.set('q', qVal);
     if (identityType) qs.set('identityType', identityType);
     if (linked) qs.set('linked', linked);
-    qs.set('sort', sort);
+    qs.set('sort', sortVal);
+    qs.set('order', orderVal);
     qs.set('page', String(pageNum));
     qs.set('limit', String(PAGE_SIZE));
 
@@ -181,10 +185,19 @@ export default function MandantsPage() {
         res = await api('/mandants/import/csv', { method: 'POST', body: JSON.stringify({ csv: importCsv }) });
         setImportCsv('');
       }
-      setImportResult(t('msg.createdSkipped', { created: res.created, skipped: res.skipped }));
+      const detail = (res.errors || []).slice(0, 3).join(' · ');
+      setImportResult(`${t('msg.createdSkipped', { created: res.created, skipped: res.skipped })}${detail ? ` — ${detail}` : ''}`);
       setDuplicates(res.duplicates || []);
       if (res.errors?.length) await alertCinDuplicateLines(res.errors);
-      load(1);
+      if (res.created > 0) {
+        setQ('');
+        setTypeFilter('');
+        setLinkedFilter('');
+        setSort('createdAt');
+        load(1, { q: '', identityType: '', linked: '', sort: 'createdAt', order: 'desc' });
+      } else {
+        load(1);
+      }
       setPage(1);
     } catch (err) {
       setImportResult(err instanceof Error ? err.message : t('msg.importError'));
@@ -507,7 +520,7 @@ export default function MandantsPage() {
               <input type="file" accept=".xlsx,.xls" className="text-[12px]" onChange={(e) => setImportFile(e.target.files?.[0] || null)} />
             </>
           )}
-          {importResult && <p className="text-[11px] text-gic-emerald">{importResult}</p>}
+          {importResult && <p className={`text-[11px] ${importResult.startsWith('0 ') ? 'text-gic-coral' : 'text-gic-emerald'}`}>{importResult}</p>}
         </form>
       </Modal>
       <ImportDuplicatesModal items={duplicates} onClose={() => setDuplicates([])} onChanged={() => load(1)} />

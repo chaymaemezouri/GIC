@@ -379,7 +379,7 @@ export function ChantierWorkersPanel({ chantierId, assignments, tranches, fixedT
                 <Td mac className="mac-table-muted">{a.functionRole || '—'}</Td>
                 <Td mac>
                   {fixedTranche || tranches.length === 0 ? (
-                    <span className="mac-table-muted">{a.tranche || fixedTranche || t('msg.wholeSite')}</span>
+                    <span className="mac-table-muted">{a.tranche || t('msg.wholeSite')}</span>
                   ) : (
                     <select
                       className="w-full max-w-[180px] rounded-md border border-black/[0.1] bg-black/[0.02] px-2 py-1 text-[12px] outline-none focus:border-gic-violet"

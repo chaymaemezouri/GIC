@@ -1,9 +1,10 @@
-import { extractLegacyPrintBody, printWithCompany } from '../lib/companyPrint';
+import { printFieldGrid, printTable } from '../lib/printBlocks';
+import { requestPrintChoice } from '../components/PrintChoiceModal';
 import { appAlert, appConfirm } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Trash2, Printer, ClipboardList, Truck, MapPin, Paperclip, ExternalLink, Info, FileText, History, Eye } from 'lucide-react';
-import { api, formatDate, fetchChantierList } from '../lib/api';
+import { api, formatDate, formatDateTime, fetchChantierList } from '../lib/api';
 import { Btn, Card, Input, KpiCard, MacActionBtn, Modal, StatusPill, TableWrap, Td, Th, Select, PageBackLink } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import { useI18n } from '../i18n/I18nContext';
@@ -153,20 +154,39 @@ export default function MissionDetailPage() {
     }
   }
 
-  async function printFiche() {
+  function printFiche() {
     if (!item) return;
-
-    await printWithCompany({ title: `Mission — ${item.mission}`, bodyHtml: extractLegacyPrintBody(`<html><body style="font-family:sans-serif;padding:24px;font-size:12px">
-      <h1>Mission — GIC</h1>
-      <h2>${item.mission}</h2>
-      <p><b>Engin :</b> ${item.engin.matricule || '—'} — ${item.engin.brand || ''}</p>
-      <p><b>Date :</b> ${formatDate(item.date)}</p>
-      <p><b>Chauffeur :</b> ${item.driverName || '—'}</p>
-      <p><b>Chantier :</b> ${item.chantier?.name || '—'}</p>
-      <p><b>Usage :</b> ${item.usage || '—'}</p>
-      <p><b>Demandé par :</b> ${item.requestedBy || '—'}</p>
-      <p><b>Remarque :</b> ${item.remark || '—'}</p>
-    </body></html>`, { grid: true }) });
+    const docs = item.documents || [];
+    requestPrintChoice({
+      title: `Mission — ${item.mission}`,
+      sections: [
+        {
+          id: 'infos',
+          label: t('tabs.informations'),
+          hint: t('msg.printAllFields'),
+          html: printFieldGrid([
+            [t('columns.name'), item.mission],
+            [t('nav.equipment'), `${item.engin?.matricule || '—'} — ${item.engin?.brand || ''}`],
+            [t('columns.date'), formatDate(item.date)],
+            [t('nav.driver'), item.driverName],
+            [t('nav.sites'), item.chantier?.name],
+            [t('fields.usage'), item.usage],
+            [t('fields.requestedBy'), item.requestedBy],
+            [t('fields.remark'), item.remark],
+          ]),
+        },
+        {
+          id: 'documents',
+          label: t('tabs.documents'),
+          hint: t('msg.printLines', { count: docs.length }),
+          html: printTable(
+            [t('columns.name'), t('columns.category')],
+            docs.map((d) => [d.name, d.category]),
+            t('msg.noData'),
+          ),
+        },
+      ],
+    });
   }
 
   if (!item && !error) return <p className="text-[12px] text-gic-muted p-6">{t('common.loading')}</p>;
@@ -334,7 +354,7 @@ export default function MissionDetailPage() {
                   <p className="font-medium capitalize">{h.action} — {h.entity}</p>
                   <p className="text-gic-muted">{h.details || '—'}</p>
                   <p className="text-[10px] text-gic-muted mt-1">
-                    {formatDate(h.createdAt)} · {h.user ? `${h.user.firstName} ${h.user.lastName}` : t('common.system')}
+                    {formatDateTime(h.createdAt)} · {h.user ? `${h.user.firstName} ${h.user.lastName}` : t('common.system')}
                   </p>
                 </div>
               ))}

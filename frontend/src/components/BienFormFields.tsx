@@ -9,7 +9,7 @@ import { FormPhotoField, emptyPhotoFields, photoFieldsFrom } from './FormPhotoFi
 
 export type BienFormData = {
   name: string;
-  city: string;
+  condition: string;
   status: string;
   type: string;
   paymentPlan: 'avance' | 'echeancier';
@@ -29,7 +29,7 @@ export type BienFormData = {
 export function emptyBienForm(): BienFormData {
   return {
     name: '',
-    city: '',
+    condition: 'neuf',
     status: 'disponible',
     type: 'vente',
     paymentPlan: 'avance',
@@ -50,7 +50,7 @@ export function bienToForm(p: Record<string, unknown>): BienFormData {
   const status = occupancyStatusOf({ type: p.type != null ? String(p.type) : '', status: String(p.status || 'disponible') });
   return {
     name: String(p.name || ''),
-    city: String(p.city || ''),
+    condition: p.condition === 'seconde_main' ? 'seconde_main' : 'neuf',
     status,
     type: propertyDealOf({ type: p.type != null ? String(p.type) : '', status }),
     paymentPlan: p.paymentPlan === 'echeancier' ? 'echeancier' : 'avance',
@@ -208,7 +208,15 @@ export function BienFormFields({
       <FormPhotoField file={form.photoFile} photoUrl={form.photoUrl} onFile={(photoFile) => setForm({ ...form, photoFile })} />
       <p className="sm:col-span-2 text-[11px] font-semibold text-gic-violet uppercase tracking-wide">{t('fields.sectionIdentification')}</p>
       <Input className="sm:col-span-2" label={`${t('fields.nameDesignation')} *`} required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-      <Input label={t('fields.city')} value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
+      <Select
+        label={`${t('fields.propertyCondition')} *`}
+        required
+        value={form.condition === 'seconde_main' ? 'seconde_main' : 'neuf'}
+        onChange={(e) => setForm({ ...form, condition: e.target.value === 'seconde_main' ? 'seconde_main' : 'neuf' })}
+      >
+        <option value="neuf">{t('fields.conditionNew')}</option>
+        <option value="seconde_main">{t('fields.conditionSecondHand')}</option>
+      </Select>
       <Input label={t('fields.titleDeed')} value={form.titleNumber} onChange={(e) => setForm({ ...form, titleNumber: e.target.value })} />
       <Select
         label={t('columns.type')}
@@ -269,7 +277,7 @@ export function BienFormFields({
       {cascade && (
         <>
           <p className="sm:col-span-2 text-[11px] font-semibold text-gic-violet uppercase tracking-wide pt-1">
-            {t('fields.sectionHierarchy')}
+            {t('fields.sectionHierarchy')} *
           </p>
           <Select
             label={t('fields.localization')}
@@ -299,7 +307,8 @@ export function BienFormFields({
         </div>
       ) : (
         <Select
-          label={t('fields.project')}
+          label={`${t('fields.project')} *`}
+          required
           value={form.projectId}
           onChange={(e) => {
             setForm({ ...form, projectId: e.target.value, floorId: '' });
@@ -319,7 +328,8 @@ export function BienFormFields({
       {cascade && form.projectId && (
         <>
           <Select
-            label={t('fields.tranche')}
+            label={`${t('fields.tranche')} *`}
+            required
             value={trancheId}
             onChange={(e) => {
               setTrancheId(e.target.value);
@@ -335,14 +345,14 @@ export function BienFormFields({
             ))}
           </Select>
           <Select
-            label={t('fields.bloc')}
+            label={`${t('fields.bloc')} *`}
+            required
             value={blocId}
             onChange={(e) => {
               setBlocId(e.target.value);
               setLotId('');
               setForm({ ...form, floorId: '' });
             }}
-            disabled={!trancheId}
           >
             <option value="">—</option>
             {blocs.map((b) => (
@@ -350,13 +360,13 @@ export function BienFormFields({
             ))}
           </Select>
           <Select
-            label={`${t('fields.lot')} (${t('fields.gh')})`}
+            label={`${t('fields.lot')} *`}
+            required
             value={lotId}
             onChange={(e) => {
               setLotId(e.target.value);
               setForm({ ...form, floorId: '' });
             }}
-            disabled={!blocId}
           >
             <option value="">—</option>
             {lots.map((l) => (
@@ -375,10 +385,11 @@ export function BienFormFields({
         </div>
       ) : (
         <Select
-          label={t('fields.floorHierarchy')}
+          label={`${t('fields.floorHierarchy')} *`}
+          required
           value={form.floorId}
           onChange={(e) => setForm({ ...form, floorId: e.target.value })}
-          disabled={!form.projectId || loadingFloors || (cascade && !lotId && cascadeFloors.length === 0 && !!form.projectId)}
+          disabled={loadingFloors}
         >
           <option value="">{loadingFloors ? t('common.loading') : '—'}</option>
           {(cascade ? cascadeFloors : floors).map((f) => (

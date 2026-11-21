@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Shield, Clock, Link2, Info, History, Printer
 } from 'lucide-react';
-import { api, formatDate } from '../lib/api';
+import { api, formatDate, formatDateTime } from '../lib/api';
 import { PrintChoiceModal } from '../components/PrintChoiceModal';
 import { printFieldGrid, printTable, type PrintSection } from '../lib/printBlocks';
 import { useAuth } from '../context/AuthContext';
@@ -204,7 +204,7 @@ export default function UserDetailPage() {
                 <div key={h.id} className="rounded-xl border border-gic-border px-3 py-2 text-[11px]">
                   <p className="font-medium capitalize">{h.action} — {h.entity}</p>
                   <p className="text-gic-muted">{h.details || '—'}</p>
-                  <p className="text-[10px] text-gic-muted mt-1">{formatDate(h.createdAt)}</p>
+                  <p className="text-[10px] text-gic-muted mt-1">{formatDateTime(h.createdAt)}</p>
                 </div>
               ))}
             </div>
@@ -271,7 +271,7 @@ export default function UserDetailPage() {
         hint: lines(history.length),
         html: printTable(
           [t('columns.date'), t('columns.action'), t('columns.entity'), t('columns.details')],
-          history.map((h) => [when(h.createdAt), h.action, h.entity, h.details]),
+          history.map((h) => [formatDateTime(h.createdAt), h.action, h.entity, h.details]),
           t('msg.noData'),
         ),
       },

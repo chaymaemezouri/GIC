@@ -6,7 +6,7 @@ export default function MaterielStockPage() {
   const { t } = useI18n();
   return (
     <div className="space-y-3">
-      <PageHeader mac title={t('fleet.nav.stock')} subtitle={t('fleet.pages.stockSubtitle')} backTo={false} />
+      <PageHeader mac title={t('fleet.nav.stock')} subtitle={t('fleet.pages.stockSubtitle')} />
       <MaterielStockPanel />
     </div>
   );

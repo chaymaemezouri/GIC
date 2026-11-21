@@ -13,8 +13,9 @@ import { sendEmail } from '../lib/email.js';
 import { sendSms, sendWhatsApp } from '../lib/messaging.js';
 import { extraDealsForClient, idsWherePartyContains } from '../lib/dealParties.js';
 import { assertUniqueCin, replyIfCinDuplicate } from '../lib/uniqueness.js';
-import { requiredCinPhoneError } from '../lib/requiredContact.js';
+import { isCinIdentityType, requiredCinPhoneError } from '../lib/requiredContact.js';
 import { applyBankField, applyRibField, parseRib } from '../lib/rib.js';
+import { matchesLabel, phoneNeedles } from '../lib/searchText.js';
 
 function buildClientWhere(q: string, type: string, archived = '') {
   const archiveFilter =
@@ -33,10 +34,29 @@ function buildClientWhere(q: string, type: string, archived = '') {
               { email: { contains: q } },
               { reference: { contains: q } },
               { phone1: { contains: q } },
+              { phone2: { contains: q } },
+              ...phoneNeedles(q).flatMap((needle) => [
+                { phone1: { contains: needle } },
+                { phone2: { contains: needle } },
+              ]),
               { identityNumber: { contains: q } },
+              { identityType: { contains: q } },
+              { address: { contains: q } },
+              { remark: { contains: q } },
+              { nb: { contains: q } },
               { rib: { contains: q } },
               { bankName: { contains: q } },
               { source: { contains: q } },
+              { agent: { firstName: { contains: q } } },
+              { agent: { lastName: { contains: q } } },
+              { agent: { reference: { contains: q } } },
+              { agent: { email: { contains: q } } },
+              { agent: { phone1: { contains: q } } },
+              ...(matchesLabel(q, ['prospect', 'brouillon']) ? [{ isProspect: true }] : []),
+              ...(matchesLabel(q, ['acheteur', 'buyer', 'actif']) ? [{ isBuyer: true }] : []),
+              ...(matchesLabel(q, ['locataire', 'loue', 'loué']) ? [{ isTenant: true }] : []),
+              ...(matchesLabel(q, ['achat', 'achats']) ? [{ sales: { some: {} } }] : []),
+              ...(matchesLabel(q, ['location', 'locations', 'loc.']) ? [{ rentals: { some: {} } }] : []),
             ],
           }
         : {},
@@ -377,7 +397,7 @@ router.post('/', async (req, res) => {
     return res.status(400).json({ message: 'Nom, prénom et email obligatoires' });
   }
   const contactError = requiredCinPhoneError({
-    cin: { value: identityNumber, required: true },
+    cin: { value: identityNumber, required: true, format: isCinIdentityType(identityType) },
     phone1: { value: phone1, required: true },
   });
   if (contactError) return res.status(400).json({ message: contactError });
@@ -442,7 +462,7 @@ router.put('/:id', async (req, res) => {
   const ribError = applyRibField(data);
   if (ribError) return res.status(400).json({ message: ribError });
   const contactError = requiredCinPhoneError({
-    cin: { value: data.identityNumber, required: 'identityNumber' in data },
+    cin: { value: data.identityNumber, required: 'identityNumber' in data, format: isCinIdentityType(data.identityType) },
     phone1: { value: data.phone1, required: 'phone1' in data },
   });
   if (contactError) return res.status(400).json({ message: contactError });

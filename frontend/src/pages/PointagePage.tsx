@@ -21,6 +21,7 @@ import {
 import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection';
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useI18n } from '../i18n/I18nContext';
+import { overtimeHoursFromPay, overtimePay } from '../lib/overtime';
 import PointageSessionManager from '../components/PointageSessionManager';
 import PointageWorkerSummary from '../components/PointageWorkerSummary';
 import { UsagePanel } from '../components/engins/Logs';
@@ -45,7 +46,7 @@ type Stats = { total: number; validated: number; pending: number; totalDays: num
 type Tab = 'gestion' | 'synthese' | 'historique';
 const TABS: Tab[] = ['gestion', 'synthese', 'historique'];
 type SortOrder = 'asc' | 'desc';
-type PointageRowEdit = { days: string; dayRate: string; advance: string; bonus: string };
+type PointageRowEdit = { days: string; dayRate: string; advance: string; overtimeHours: string };
 
 const PAGE_SIZE = 20;
 const HOURS_PER_DAY = 8;
@@ -298,7 +299,7 @@ export default function PointagePage() {
       days: formatDays(p.dayValue ?? p.totalDay ?? 0),
       dayRate: String(p.dayRate ?? p.workforce.dailySalary ?? ''),
       advance: String(p.advance ?? 0),
-      bonus: String(p.bonus ?? 0),
+      overtimeHours: String(overtimeHoursFromPay(p.bonus ?? 0, p.dayRate ?? p.workforce.dailySalary ?? 0)),
     };
   }
 
@@ -331,7 +332,7 @@ export default function PointagePage() {
         body: JSON.stringify({
           dayValue: histRowTotalDay(p),
           advance: Number(r.advance) || 0,
-          bonus: Number(r.bonus) || 0,
+          overtimeHours: Number(r.overtimeHours) || 0,
           validated,
           chantierId: p.chantier.id,
         }),
@@ -624,7 +625,7 @@ export default function PointagePage() {
                       .filter((w) => String(w.salaryPeriod || '').toLowerCase() !== 'mois')
                       .map((w) => ({
                       value: w.id,
-                      label: `${w.reference ? `${w.reference} — ` : ''}${w.firstName} ${w.lastName}`,
+                      label: `${w.firstName} ${w.lastName}`.trim(),
                     })),
                   ]}
                   className="w-52 shrink-0"
@@ -779,10 +780,17 @@ export default function PointagePage() {
                       <Td mac>
                         <input
                           className={cellInputClass(locked)}
+                          type="number"
+                          min={0}
+                          step={1}
                           readOnly={locked}
-                          value={hr.bonus}
-                          onChange={(e) => setHistRow(p.id, { bonus: e.target.value }, p)}
+                          title={t('msg.overtimeFormula')}
+                          value={hr.overtimeHours}
+                          onChange={(e) => setHistRow(p.id, { overtimeHours: e.target.value }, p)}
                         />
+                        <span className="mt-0.5 block text-[10px] text-gic-muted">
+                          {formatMad(overtimePay(Number(hr.overtimeHours) || 0, (p.dayRate ?? p.workforce.dailySalary) || 0))}
+                        </span>
                       </Td>
                       <Td mac>
                         <StatusPill status={p.validated ? 'validé' : 'brouillon'} quiet />

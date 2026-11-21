@@ -1,5 +1,6 @@
 import { formatDate, formatMad } from './api';
-import { escHtml, printSimpleTable, printWithCompany } from './companyPrint';
+import { escHtml, printWithCompany } from './companyPrint';
+import { printChosenColumns } from './listPrint';
 
 export function displayMovementRemark(raw?: string | null) {
   return String(raw || '')
@@ -43,7 +44,7 @@ export async function printMovementList(
       Number(m.credit) ? formatMad(Number(m.credit)) : '—',
     ];
   });
-  return printSimpleTable({
+  printChosenColumns({
     title: 'Balance & finance',
     subtitle: `Débit : ${formatMad(totals.debit)} · Crédit : ${formatMad(totals.credit)} · Solde : ${formatMad(totals.solde)}`,
     columns: ['Date', 'Désignation', 'Compte', 'Mode', 'Remarque', 'Notation', 'Débit', 'Crédit'],

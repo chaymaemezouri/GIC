@@ -1,9 +1,9 @@
-import * as XLSX from 'xlsx';
 import { prisma } from './prisma.js';
+import { mapRows, type ColumnSpec } from './excelColumns.js';
 import { nextReference } from './references.js';
 import { cinOwnerLabel } from './uniqueness.js';
 import { rememberCin, takeCinDuplicate, type ImportDuplicate, type SeenPerson } from './importDuplicates.js';
-import { requiredCinPhoneError } from './requiredContact.js';
+import { isCinIdentityType, requiredCinPhoneError } from './requiredContact.js';
 
 export type MandantImportRow = {
   firstName: string;
@@ -27,10 +27,11 @@ export async function importMandantRows(rows: MandantImportRow[]) {
     const { firstName, lastName, email, phone1, identityNumber, identityType } = row;
     if (!firstName || !lastName) {
       skipped++;
+      errors.push(`Ligne ${line} : prénom ou nom manquant`);
       continue;
     }
     const contactError = requiredCinPhoneError({
-      cin: { value: identityNumber, required: true },
+      cin: { value: identityNumber, required: true, format: isCinIdentityType(identityType) },
       phone1: { value: phone1, required: true },
     });
     if (contactError) {
@@ -97,44 +98,22 @@ export function parseCsvMandantRows(csv: string): MandantImportRow[] {
     });
 }
 
+const MANDANT_COLUMNS: ColumnSpec[] = [
+  { key: 'firstName', aliases: ['prenom', 'firstname'], fallback: 0 },
+  { key: 'lastName', aliases: ['nom', 'lastname'], avoid: ['prenom'], fallback: 1 },
+  { key: 'email', aliases: ['email', 'e-mail', 'mail'], fallback: 2 },
+  { key: 'phone1', aliases: ['telephone 1', 'telephone', 'tel 1', 'tel1', 'gsm', 'portable', 'mobile', 'phone', 'tel'], fallback: 3 },
+  { key: 'identityNumber', aliases: ['cin', 'n piece', 'piece', 'n cin'], avoid: ['type'], fallback: 4 },
+  { key: 'identityType', aliases: ['type identite', 'type piece', 'type'], fallback: 5 },
+];
+
 export function parseExcelMandantRows(buffer: Buffer): MandantImportRow[] {
-  const wb = XLSX.read(buffer, { type: 'buffer' });
-  const sheet = wb.Sheets[wb.SheetNames[0]];
-  if (!sheet) return [];
-
-  const raw = XLSX.utils.sheet_to_json<(string | number)[]>(sheet, { header: 1, defval: '' });
-  if (!raw.length) return [];
-
-  const header = raw[0].map((c) => String(c).toLowerCase().trim());
-  const hasHeader =
-    header.some((h) => h.includes('prénom') || h.includes('prenom')) ||
-    header.some((h) => h.includes('nom'));
-
-  const dataRows = hasHeader ? raw.slice(1) : raw;
-  const col = (names: string[]) => {
-    const i = header.findIndex((h) => names.some((n) => h.includes(n)));
-    return i >= 0 ? i : -1;
-  };
-
-  const idx = hasHeader
-    ? {
-        firstName: col(['prénom', 'prenom', 'firstname']),
-        lastName: col(['nom', 'lastname']),
-        email: col(['email', 'mail']),
-        phone1: col(['téléphone', 'telephone', 'phone', 'tel']),
-        identityNumber: col(['cin', 'identité', 'identite', 'pièce', 'piece']),
-        identityType: col(['type']),
-      }
-    : { firstName: 0, lastName: 1, email: 2, phone1: 3, identityNumber: 4, identityType: 5 };
-
-  return dataRows
-    .map((row) => ({
-      firstName: String(row[idx.firstName] ?? '').trim(),
-      lastName: String(row[idx.lastName] ?? '').trim(),
-      email: String(row[idx.email] ?? '').trim(),
-      phone1: String(row[idx.phone1] ?? '').trim(),
-      identityNumber: String(row[idx.identityNumber] ?? '').trim(),
-      identityType: String(row[idx.identityType] ?? '').trim(),
-    }))
-    .filter((r) => r.firstName && r.lastName);
+  return mapRows(buffer, MANDANT_COLUMNS).map((row) => ({
+    firstName: row.firstName,
+    lastName: row.lastName,
+    email: row.email,
+    phone1: row.phone1,
+    identityNumber: row.identityNumber,
+    identityType: row.identityType,
+  }));
 }

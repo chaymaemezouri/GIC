@@ -4,7 +4,7 @@ export function canGoBackInApp(): boolean {
   return typeof idx === 'number' && idx > 0;
 }
 
-/** Retourne vers la page précédente, ou vers fallbackTo si l'historique est vide. */
+/** Retourne vers la page précédente. Sans historique, ouvre fallbackTo, sinon l'accueil. */
 export function goBackOrFallback(
   navigate: (delta: number) => void,
   fallbackNavigate: (path: string) => void,
@@ -14,9 +14,5 @@ export function goBackOrFallback(
     navigate(-1);
     return;
   }
-  if (fallbackTo) {
-    fallbackNavigate(fallbackTo);
-    return;
-  }
-  navigate(-1);
+  fallbackNavigate(fallbackTo || '/');
 }

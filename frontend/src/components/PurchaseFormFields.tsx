@@ -400,7 +400,7 @@ export function PurchaseFormFields({
               className={`rounded-full px-3 py-1 text-[12px] font-medium border ${form.purchaseType === kind ? 'bg-gic-violet text-white border-gic-violet' : 'bg-white text-gic-ink border-gic-border'} ${lockType ? 'opacity-80' : ''}`}
               onClick={() => !lockType && set({ purchaseType: kind })}
             >
-              {t(kind === 'outil' ? 'siteOps.purchaseTools' : kind === 'materiel' ? 'siteOps.purchaseMaterial' : 'siteOps.purchaseGoods')}
+              {t(kind === 'outil' ? 'siteOps.purchaseTools' : kind === 'materiel' ? 'siteOps.purchaseMaterial' : kind === 'engin' ? 'siteOps.purchaseEngins' : 'siteOps.purchaseGoods')}
             </button>
           ))}
         </div>
@@ -409,6 +409,9 @@ export function PurchaseFormFields({
         )}
         {form.purchaseType === 'materiel' && (
           <p className="text-[11px] text-gic-muted mb-3">{t('siteOps.materialCreatedHint')}</p>
+        )}
+        {form.purchaseType === 'engin' && (
+          <p className="text-[11px] text-gic-muted mb-3">{t('siteOps.enginCreatedHint')}</p>
         )}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <LockedValue label={t('purchase.fields.reference')} value={reference || t('purchase.form.autoReference')} />
@@ -442,7 +445,7 @@ export function PurchaseFormFields({
             <Select label={t('fields.supplier')} value={form.supplierId} onChange={(e) => set({ supplierId: e.target.value })}>
               <option value="">—</option>
               {suppliers.map((s) => (
-                <option key={s.id} value={s.id}>{s.reference} — {s.companyName}</option>
+                <option key={s.id} value={s.id}>{s.companyName}</option>
               ))}
             </Select>
           )}

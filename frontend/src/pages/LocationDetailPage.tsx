@@ -3,7 +3,7 @@ import { appAlert } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Ban, Printer, Wallet, ExternalLink, KeyRound, Home, User, FileText, Info, Calendar, History } from 'lucide-react';
-import { api, fetchDropdownOptions, fetchPropertyList, formatDate, formatMad, uploadForm } from '../lib/api';
+import { api, fetchDropdownOptions, fetchPropertyList, formatDate, formatDateTime, formatMad, uploadForm } from '../lib/api';
 import { fileUrl } from '../lib/photoUrl';
 import {
   Btn, Card, Input, KpiCard, MacActionBtn, Modal, Select, StatusPill, TableWrap, Td, Th,
@@ -185,9 +185,8 @@ export default function LocationDetailPage() {
     );
   }
 
-  const isActive = rental.status === 'active';
-  const unpaidMonths = (rental.schedules || []).filter((s: { status: string }) => s.status !== 'paid').length;
-  const canPay = isActive && (rental.remaining > 0 || unpaidMonths > 0);
+  const isActive = rental.status !== 'terminée';
+  const canPay = true;
   const scheduleTotal = (rental.schedules || []).reduce((s: number, x: { amount: number }) => s + Number(x.amount || 0), 0);
   const expectedTotal = scheduleTotal > 0 ? scheduleTotal : Number(rental.totalPaid || 0) + Number(rental.remaining || 0) || Number(rental.monthlyRent || 0);
   const payProgress = expectedTotal > 0
@@ -544,7 +543,7 @@ export default function LocationDetailPage() {
                     {h.details && <p className="mac-row-subtitle">{h.details}</p>}
                   </div>
                   <div className="mac-row-meta shrink-0 text-right">
-                    <p className="mac-row-meta-value">{formatDate(h.createdAt)}</p>
+                    <p className="mac-row-meta-value">{formatDateTime(h.createdAt)}</p>
                     <p className="mac-row-subtitle !mt-0">
                       {h.user ? `${h.user.firstName} ${h.user.lastName}` : '—'}
                     </p>

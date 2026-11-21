@@ -246,7 +246,7 @@ export default function FournisseursPage() {
         { label: t('columns.ref'), value: (s) => s.reference },
         { label: t('columns.companyName'), value: (s) => s.companyName },
         { label: t('columns.contact'), value: (s) => s.contactName },
-        { label: t('columns.cin'), value: (s) => s.cin },
+        { label: t('fields.if'), value: (s) => s.cin },
         { label: t('columns.source'), value: (s) => s.source },
         { label: t('columns.phoneFull'), value: (s) => [s.phone1, s.phone2].filter(Boolean).join(' / ') },
         { label: t('columns.email'), value: (s) => s.email },
@@ -469,7 +469,7 @@ export default function FournisseursPage() {
                 <Th mac>{t('columns.ref')}</Th>
                 <Th mac>{t('columns.companyName')}</Th>
                 <Th mac>{t('columns.contact')}</Th>
-                <Th mac>{t('columns.cin')}</Th>
+                <Th mac>{t('fields.if')}</Th>
                 <Th mac>{t('columns.source')}</Th>
                 <Th mac>{t('columns.phoneFull')}</Th>
                 <Th mac>{t('columns.email')}</Th>

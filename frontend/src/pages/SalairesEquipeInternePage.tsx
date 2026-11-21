@@ -792,6 +792,7 @@ export default function SalairesEquipeInternePage({ embedded = false }: { embedd
               <option value="virement">{t('fields.modeTransfer')}</option>
               <option value="especes">{t('fields.modeCash')}</option>
               <option value="cheque">{t('fields.modeCheck')}</option>
+              <option value="versement">{t('fields.modeVersement')}</option>
             </Select>
             <p className="text-[11px] text-gic-muted">{t('msg.payReuseHint')}</p>
           </form>

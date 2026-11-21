@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Activity, AlertTriangle, CheckCircle2, Clock, KeyRound, Package, Printer, Truck, Wrench } from 'lucide-react';
 import { api, formatDate, formatMad } from '../../lib/api';
-import { escHtml, printWithCompany } from '../../lib/companyPrint';
+import { escHtml } from '../../lib/companyPrint';
+import { requestPrintChoice } from '../../components/PrintChoiceModal';
+import { sectionsFromHeadings } from '../../lib/printBlocks';
 import { fleetStatusLabel, queryString, todayISO, yearStartISO, type CostBucket } from '../../lib/engins';
 import { buildFiltersHtml, buildRowsTableHtml, type PrintColumn } from '../../lib/listPrint';
 import { useI18n } from '../../i18n/I18nContext';
@@ -92,10 +94,7 @@ export default function FleetDashboardPage() {
       { label: t('fleet.kpi.utilization'), value: (e) => `${e.utilizationRate} %`, align: 'right' },
       { label: t('fleet.kpi.downtime'), value: (e) => (e.downtimeDays ? t('fleet.hints.daysShort', { days: e.downtimeDays }) : '—'), align: 'right' },
     ];
-    printWithCompany({
-      title: t('fleet.nav.dashboard'),
-      landscape: true,
-      bodyHtml: [
+    const bodyHtml = [
         buildFiltersHtml([[t('listPrint.period'), `${dateFrom ? formatDate(dateFrom) : '…'} → ${dateTo ? formatDate(dateTo) : '…'}`]]),
         section(t('fleet.navGroups.parc'), buildRowsTableHtml(pairColumns, kpis)),
         section(t('fleet.sections.costs'), `${costCategoriesPrintHtml(c, t)}${buildRowsTableHtml(pairColumns, costSummary)}`),
@@ -103,7 +102,11 @@ export default function FleetDashboardPage() {
         section(t('fleet.tabs.byTranche'), bucketPrintHtml(data.byTranche, t, t('fleet.fields.chantierTranche'), (r) => `${r.chantierName} — ${r.tranche || t('fleet.hints.wholeChantier')}`)),
         section(t('fleet.sections.perEngin'), data.byEngin.length ? buildRowsTableHtml(enginColumns, data.byEngin) : `<p class="muted">${escHtml(t('fleet.empty.engins'))}</p>`),
         costs ? section(t('fleet.sections.synthesis'), synthesisPrintHtml(costs.synthesis, t)) : '',
-      ].join(''),
+      ].join('');
+    requestPrintChoice({
+      title: t('fleet.nav.dashboard'),
+      landscape: true,
+      sections: sectionsFromHeadings(bodyHtml),
     });
   }
 
@@ -113,7 +116,6 @@ export default function FleetDashboardPage() {
         mac
         title={t('fleet.nav.dashboard')}
         subtitle={t('fleet.pages.dashboardSubtitle')}
-        backTo={false}
         actions={
           <div className="flex items-center gap-2">
             <MacDateInput value={dateFrom} onChange={setDateFrom} placeholder={t('fields.from')} className="w-36" />

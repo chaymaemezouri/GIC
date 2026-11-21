@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
-  RefreshCw, RotateCcw, ChevronRight, Calendar, Printer,
+  RefreshCw, RotateCcw, ChevronRight, Calendar, Printer, Phone,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api, fetchProjectList, fetchChantierList, formatDate, formatMad } from '../lib/api';
-import { escHtml, printWithCompany } from '../lib/companyPrint';
-import { buildFiltersHtml, buildRowsTableHtml } from '../lib/listPrint';
+import { escHtml } from '../lib/companyPrint';
+import { requestPrintChoice } from '../components/PrintChoiceModal';
+import { sectionsFromHeadings } from '../lib/printBlocks';
+import { buildFiltersHtml, buildRowsTableHtml, printRows } from '../lib/listPrint';
 import { useAuth } from '../context/AuthContext';
 import { canAccessRoute } from '../lib/permissions';
 import { Btn, Card, MacDateInput, MacSelect, SectionTitle, StatCell, StatusPill } from '../components/ui';
 import { useI18n } from '../i18n/I18nContext';
-import { partyLabel, type PartyPerson } from '../components/PartyNames';
+
 type DashboardData = {
   immobilier: Record<string, number>;
   finance: Record<string, number>;
@@ -19,14 +21,17 @@ type DashboardData = {
   todo?: Array<{ kind: string; title: string; detail: string; path: string }>;
   trends: { clientsLast30: number; clientsDeltaPct: number };
   recent: {
-    sales: {
+    calls: {
       id: string;
+      kind: 'vente' | 'location';
       reference: string;
-      status: string;
-      remaining: number;
-      client: { id: string; firstName: string; lastName: string };
-      coClients?: PartyPerson[];
-      property?: { name: string };
+      path: string;
+      property: string;
+      dueDate: string;
+      daysLate: number;
+      scheduleCount: number;
+      amount: number;
+      clients: { id: string; firstName: string; lastName: string; phone1: string | null; phone2: string | null }[];
     }[];
     clients: {
       id: string;
@@ -42,6 +47,27 @@ type DashboardData = {
 };
 
 const EMPTY_FILTERS = { projectId: '', chantierId: '', dateFrom: '', dateTo: '' };
+
+type CallRow = DashboardData['recent']['calls'][number];
+
+function callNames(row: CallRow) {
+  return row.clients.map((person) => `${person.firstName} ${person.lastName}`.trim()).filter(Boolean).join(', ');
+}
+
+function callPhones(row: CallRow) {
+  const phones: string[] = [];
+  for (const person of row.clients) {
+    for (const raw of [person.phone1, person.phone2]) {
+      const phone = (raw || '').trim();
+      if (phone && !phones.includes(phone)) phones.push(phone);
+    }
+  }
+  return phones;
+}
+
+function telHref(phone: string) {
+  return `tel:${phone.replace(/[^\d+]/g, '')}`;
+}
 
 function formatDateLocalized(lang: string) {
   return new Date().toLocaleDateString(lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-GB' : 'fr-FR', {
@@ -104,7 +130,7 @@ export default function DashboardPage() {
   const clientDeltaTone =
     data?.trends?.clientsLast30 ? 'emerald' : 'muted';
 
-  const recentSales = data?.recent.sales ?? [];
+  const calls = data?.recent.calls ?? [];
   const recentClients = data?.recent.clients ?? [];
   const hasActiveFilters =
     !!filters.projectId || !!filters.chantierId || !!filters.dateFrom || !!filters.dateTo;
@@ -114,8 +140,8 @@ export default function DashboardPage() {
     { label: t('nav.maintenance'), value: data?.alertes.enginsMaintenance, to: '/engins' },
     { label: t('nav.documents'), value: data?.alertes.documentsExpirant, to: '/documents?alert=expiring' },
     { label: t('docs.lateDossiers'), value: data?.alertes.documentsEnRetard, to: '/documents?alert=late' },
-  ].filter((a) => (a.value ?? 0) > 0 && (!user || canAccessRoute(user.role, a.to.split('?')[0])));
-  const todoItems = (data?.todo || []).filter((item) => !user || canAccessRoute(user.role, item.path.split('?')[0]));
+  ].filter((a) => (a.value ?? 0) > 0 && (!user || canAccessRoute(user.role, a.to.split('?')[0], user.accessModules)));
+  const todoItems = (data?.todo || []).filter((item) => !user || canAccessRoute(user.role, item.path.split('?')[0], user.accessModules));
   const todoKind = (kind: string) => {
     if (kind === 'paper') return t('dashboard.todoPaper');
     if (kind === 'payment') return t('dashboard.todoPayment');
@@ -123,6 +149,27 @@ export default function DashboardPage() {
     if (kind === 'missing') return t('dashboard.todoMissing');
     return t('dashboard.todoDocument');
   };
+
+  function callColumns() {
+    return [
+      { label: t('columns.type'), value: (row: CallRow) => (row.kind === 'location' ? t('dashboard.rentalKind') : t('dashboard.saleKind')) },
+      { label: t('fields.property'), value: (row: CallRow) => row.property },
+      { label: t('fields.client'), value: (row: CallRow) => callNames(row) },
+      { label: t('fields.phone'), value: (row: CallRow) => callPhones(row).join(' · ') },
+      { label: t('fields.dueDate'), value: (row: CallRow) => formatDate(row.dueDate) },
+      { label: t('dashboard.late'), value: (row: CallRow) => t('dashboard.daysLate', { count: row.daysLate }) },
+      { label: t('dashboard.overdueAmount'), value: (row: CallRow) => formatMad(row.amount), align: 'right' as const },
+    ];
+  }
+
+  function printCalls() {
+    printRows({
+      title: t('dashboard.today'),
+      subtitle: formatDateLocalized(lang),
+      rows: calls,
+      columns: callColumns(),
+    });
+  }
 
   function printDashboard() {
     if (!data) return;
@@ -166,14 +213,8 @@ export default function DashboardPage() {
         [t('nav.equipment'), data.chantier.engins],
         [t('dashboard.inMaintenance'), data.chantier.enginsMaintenance],
       ])}
-      <h2>${escHtml(t('dashboard.lastSales'))}</h2>
-      ${recentSales.length ? buildRowsTableHtml<DashboardData['recent']['sales'][number]>([
-        { label: t('common.reference'), value: (s) => s.reference },
-        { label: t('fields.client'), value: (s) => partyLabel(s.client, s.coClients) },
-        { label: t('fields.property'), value: (s) => s.property?.name },
-        { label: t('common.status'), value: (s) => (s.status || '').replace(/_/g, ' ') },
-        { label: t('dashboard.remaining'), value: (s) => formatMad(s.remaining), align: 'right' },
-      ], recentSales) : `<p class="muted">${escHtml(t('dashboard.noSales'))}</p>`}
+      <h2>${escHtml(t('dashboard.today'))}</h2>
+      ${calls.length ? buildRowsTableHtml<DashboardData['recent']['calls'][number]>(callColumns(), calls) : `<p class="muted">${escHtml(t('dashboard.callEmpty'))}</p>`}
       <h2>${escHtml(t('dashboard.lastClients'))}</h2>
       ${recentClients.length ? buildRowsTableHtml<DashboardData['recent']['clients'][number]>([
         { label: t('common.reference'), value: (c) => c.reference },
@@ -181,7 +222,11 @@ export default function DashboardPage() {
         { label: t('common.email'), value: (c) => c.email },
         { label: t('common.type'), value: (c) => [c.isProspect && t('fields.prospect'), c.isBuyer && t('fields.buyer'), c.isTenant && t('fields.tenant')].filter(Boolean).join(', ') },
       ], recentClients) : `<p class="muted">${escHtml(t('dashboard.noClients'))}</p>`}`;
-    void printWithCompany({ title: t('pages.dashboard'), subtitle: formatDateLocalized(lang), bodyHtml });
+    requestPrintChoice({
+      title: t('pages.dashboard'),
+      subtitle: formatDateLocalized(lang),
+      sections: sectionsFromHeadings(bodyHtml),
+    });
   }
 
   return (
@@ -313,37 +358,65 @@ export default function DashboardPage() {
         <div className="grid lg:grid-cols-3 gap-4">
           <Card padding={false} className="lg:col-span-2">
             <div className="mac-panel-header">
-              <h3 className="mac-panel-title">{t('dashboard.lastSales')}</h3>
-              <Link to="/ventes" className="mac-panel-action">{t('common.seeAll')}</Link>
+              <h3 className="mac-panel-title">{t('dashboard.today')}</h3>
+              <div className="flex items-center gap-2">
+                {!loading && <span className="text-[11px] text-gic-muted">{t('dashboard.callCount', { count: calls.length })}</span>}
+                <Btn variant="secondary" size="sm" icon={Printer} onClick={printCalls} disabled={loading || calls.length === 0}>
+                  {t('dashboard.printCalls')}
+                </Btn>
+              </div>
             </div>
+            <p className="px-4 pt-2 text-[11px] text-gic-muted">{t('dashboard.callHint')}</p>
+            <div className="max-h-[28rem] overflow-auto">
             {loading && <p className="text-[12px] text-gic-muted py-8 text-center">{t('common.loading')}</p>}
-            {!loading && recentSales.length === 0 && (
-              <p className="text-[12px] text-gic-muted py-8 text-center">{t('dashboard.noSales')}</p>
+            {!loading && calls.length === 0 && (
+              <p className="text-[12px] text-gic-muted py-8 text-center">{t('dashboard.callEmpty')}</p>
             )}
-            {recentSales.map((s) => (
-              <Link key={s.id} to={`/clients/${s.client.id}`} className="mac-row group">
-                <div className="min-w-0">
-                  <p className="mac-row-title truncate">{s.reference}</p>
-                  <p className="mac-row-subtitle truncate">
-                    {partyLabel(s.client, s.coClients)}
-                    {s.property?.name ? ` — ${s.property.name}` : ''}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <div className="mac-row-meta hidden sm:block">
-                    <StatusPill status={s.status} quiet />
-                    <p className="mac-row-meta-value">{t('dashboard.remaining')} {formatMad(s.remaining)}</p>
+            {calls.map((row) => {
+              const phones = callPhones(row);
+              return (
+                <div key={`${row.kind}-${row.id}`} className="mac-row">
+                  <div className="min-w-0">
+                    <Link to={row.path} className="mac-row-title truncate hover:underline">
+                      {row.property || row.reference}
+                    </Link>
+                    <p className="mac-row-subtitle truncate">
+                      {row.kind === 'location' ? t('dashboard.rentalKind') : t('dashboard.saleKind')}
+                      {' · '}
+                      {callNames(row) || '—'}
+                    </p>
+                    <p className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]">
+                      {phones.length === 0 && <span className="text-gic-muted">{t('dashboard.noPhone')}</span>}
+                      {phones.map((phone) => (
+                        <a key={phone} href={telHref(phone)} className="inline-flex items-center gap-1 text-gic-violet hover:underline">
+                          <Phone size={11} />
+                          {phone}
+                        </a>
+                      ))}
+                    </p>
                   </div>
-                  <ChevronRight size={14} strokeWidth={2} className="mac-row-chevron" />
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <div className="mac-row-meta hidden sm:block text-right">
+                      <p className="mac-row-meta-value text-gic-coral">{t('dashboard.daysLate', { count: row.daysLate })}</p>
+                      <p className="text-[11px] text-gic-muted">
+                        {formatMad(row.amount)} · {formatDate(row.dueDate)}
+                        {row.scheduleCount > 1 ? ` · ${t('dashboard.scheduleCount', { count: row.scheduleCount })}` : ''}
+                      </p>
+                    </div>
+                    <Link to={row.path} aria-label={row.property}>
+                      <ChevronRight size={14} strokeWidth={2} className="mac-row-chevron" />
+                    </Link>
+                  </div>
                 </div>
-              </Link>
-            ))}
+              );
+            })}
+            </div>
           </Card>
 
           <div className="space-y-4">
           <Card padding={false}>
             <div className="mac-panel-header">
-              <h3 className="mac-panel-title">{t('dashboard.today')}</h3>
+              <h3 className="mac-panel-title">{t('dashboard.otherToday')}</h3>
             </div>
             <div className="max-h-80 overflow-auto">
             {loading && <p className="text-[12px] text-gic-muted py-6 text-center">{t('common.loading')}</p>}

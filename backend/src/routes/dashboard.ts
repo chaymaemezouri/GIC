@@ -5,6 +5,147 @@ import { requirePermission } from '../middleware/permissions.js';
 import { ENGAGED_STATUSES, OPEN_STATUSES } from '../lib/purchaseWorkflow.js';
 import { attachCoClients } from '../lib/dealParties.js';
 
+type CallPerson = {
+  id: string;
+  firstName: string;
+  lastName: string;
+  phone1: string | null;
+  phone2: string | null;
+};
+
+function roundMad(value: number) {
+  return Math.round(value * 100) / 100;
+}
+
+/** Échéances déjà dues et non couvertes, pour la liste d'appels du jour. */
+async function overdueCalls(projectId: string) {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const schedules = await prisma.paymentSchedule.findMany({
+    where: {
+      dueDate: { lt: start },
+      OR: [{ saleId: { not: null } }, { rentalId: { not: null } }],
+    },
+    select: {
+      saleId: true,
+      rentalId: true,
+      dueDate: true,
+      amount: true,
+      payments: { select: { amount: true } },
+    },
+  });
+
+  const buckets = new Map<string, { kind: 'vente' | 'location'; id: string; oldest: Date; count: number; due: number }>();
+  for (const row of schedules) {
+    const amount = Number(row.amount || 0);
+    const paid = row.payments.reduce((sum, pay) => sum + Number(pay.amount || 0), 0);
+    if (!(amount > 0 && paid + 0.01 < amount)) continue;
+    const kind = row.saleId ? 'vente' : 'location';
+    const id = row.saleId || row.rentalId;
+    if (!id) continue;
+    const key = `${kind}:${id}`;
+    const due = amount - paid;
+    const current = buckets.get(key);
+    const dueDate = new Date(row.dueDate);
+    if (!current) {
+      buckets.set(key, { kind, id, oldest: dueDate, count: 1, due });
+    } else {
+      current.count += 1;
+      current.due += due;
+      if (dueDate < current.oldest) current.oldest = dueDate;
+    }
+  }
+
+  const saleIds = [...buckets.values()].filter((row) => row.kind === 'vente').map((row) => row.id);
+  const rentalIds = [...buckets.values()].filter((row) => row.kind === 'location').map((row) => row.id);
+  const closed = ['annulée', 'résiliée', 'annulee', 'resiliee'];
+  const [sales, rentals] = await Promise.all([
+    saleIds.length
+      ? prisma.sale.findMany({
+          where: {
+            id: { in: saleIds },
+            NOT: { status: { in: closed } },
+            ...(projectId ? { property: { projectId } } : {}),
+          },
+          select: {
+            id: true,
+            reference: true,
+            client: { select: { id: true, firstName: true, lastName: true, phone1: true, phone2: true } },
+            property: { select: { name: true } },
+          },
+        })
+      : [],
+    rentalIds.length
+      ? prisma.rental.findMany({
+          where: {
+            id: { in: rentalIds },
+            NOT: { status: { in: closed } },
+            ...(projectId ? { property: { projectId } } : {}),
+          },
+          select: {
+            id: true,
+            reference: true,
+            client: { select: { id: true, firstName: true, lastName: true, phone1: true, phone2: true } },
+            property: { select: { name: true } },
+          },
+        })
+      : [],
+  ]);
+
+  const [saleParties, rentalParties] = await Promise.all([
+    attachCoClients('Sale', sales),
+    attachCoClients('Rental', rentals),
+  ]);
+  const partyIds = [...saleParties, ...rentalParties].flatMap((row) => (row.coClients || []).map((person) => person.id));
+  const partyPhones = partyIds.length
+    ? await prisma.client.findMany({
+        where: { id: { in: [...new Set(partyIds)] } },
+        select: { id: true, phone1: true, phone2: true },
+      })
+    : [];
+  const phoneById = new Map(partyPhones.map((person) => [person.id, person]));
+
+  function peopleOf(client: CallPerson, coClients: { id: string; firstName: string; lastName: string }[]) {
+    const people: CallPerson[] = [];
+    const push = (person: CallPerson | undefined) => {
+      if (!person || people.some((item) => item.id === person.id)) return;
+      people.push(person);
+    };
+    push(client);
+    for (const person of coClients) {
+      const phones = phoneById.get(person.id);
+      push({ ...person, phone1: phones?.phone1 || null, phone2: phones?.phone2 || null });
+    }
+    return people;
+  }
+
+  function toCall(kind: 'vente' | 'location', deal: (typeof saleParties)[number]) {
+    const bucket = buckets.get(`${kind}:${deal.id}`);
+    if (!bucket) return null;
+    const daysLate = Math.max(1, Math.floor((start.getTime() - bucket.oldest.getTime()) / 86400000));
+    return {
+      id: deal.id,
+      kind,
+      reference: deal.reference,
+      path: kind === 'vente' ? `/ventes/${deal.id}` : `/locations/${deal.id}`,
+      property: deal.property?.name || '',
+      dueDate: bucket.oldest.toISOString(),
+      daysLate,
+      scheduleCount: bucket.count,
+      amount: roundMad(bucket.due),
+      clients: peopleOf(deal.client, deal.coClients || []),
+    };
+  }
+
+  const calls = [
+    ...saleParties.map((deal) => toCall('vente', deal)),
+    ...rentalParties.map((deal) => toCall('location', deal)),
+  ].filter((row): row is NonNullable<typeof row> => !!row);
+
+  calls.sort((a, b) => b.daysLate - a.daysLate || b.amount - a.amount || a.property.localeCompare(b.property, 'fr'));
+  return calls;
+}
+
 const router = Router();
 router.use(requireAuth);
 router.use(requirePermission);
@@ -156,18 +297,10 @@ router.get('/', async (req, res) => {
   const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
   const sixtyDaysAgo = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
 
-  const [clientsLast30, clientsPrev30, recentSales, recentClients] = await Promise.all([
+  const [clientsLast30, clientsPrev30, calls, recentClients] = await Promise.all([
     prisma.client.count({ where: { createdAt: { gte: thirtyDaysAgo } } }),
     prisma.client.count({ where: { createdAt: { gte: sixtyDaysAgo, lt: thirtyDaysAgo } } }),
-    prisma.sale.findMany({
-      take: 4,
-      orderBy: { createdAt: 'desc' },
-      where: projectId ? { property: { projectId } } : undefined,
-      include: {
-        client: { select: { id: true, firstName: true, lastName: true } },
-        property: { select: { name: true } },
-      },
-    }),
+    overdueCalls(projectId),
     prisma.client.findMany({
       take: 5,
       orderBy: { createdAt: 'desc' },
@@ -263,7 +396,7 @@ router.get('/', async (req, res) => {
     },
     charts,
     recent: {
-      sales: await attachCoClients('Sale', recentSales),
+      calls,
       clients: recentClients,
     },
     immobilier: {

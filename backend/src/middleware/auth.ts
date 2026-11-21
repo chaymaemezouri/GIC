@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import { prisma } from '../lib/prisma.js';
 import { DEMO_WORKSPACE, runWithWorkspace } from '../lib/workspace.js';
 
-export type AuthUser = { id: string; email: string; role: string; workspaceId?: string };
+export type AuthUser = { id: string; email: string; role: string; workspaceId?: string; accessModules?: string[] | null };
 
 declare global {
   namespace Express {

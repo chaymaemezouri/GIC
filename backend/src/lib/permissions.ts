@@ -46,7 +46,24 @@ export function roleLabel(role: string) {
   return ROLE_LABELS[role] || role.replace(/_/g, ' ');
 }
 
-function hasModule(role: string, module: PermissionModule): boolean {
+export const ASSIGNABLE_MODULES: PermissionModule[] = [
+  'dashboard', 'ops', 'achats', 'logistique', 'documents', 'notifications',
+  'immo', 'crm', 'transactions', 'finance',
+];
+
+export function parseAccessModules(raw: unknown): string[] | null {
+  if (raw == null || raw === '') return null;
+  try {
+    const list = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!Array.isArray(list)) return null;
+    return list.filter((id): id is string => typeof id === 'string' && ASSIGNABLE_MODULES.includes(id as PermissionModule));
+  } catch {
+    return null;
+  }
+}
+
+function hasModule(role: string, module: PermissionModule, custom?: string[] | null): boolean {
+  if (Array.isArray(custom)) return custom.includes(module);
   const allowed = ROLE_MODULES[role];
   if (!allowed) return false;
   if (allowed === '*') return true;
@@ -92,13 +109,13 @@ export function apiPathToModule(path: string, method = 'GET'): PermissionModule 
   return 'shared';
 }
 
-export function canAccessApi(role: string, method: string, path: string): boolean {
+export function canAccessApi(role: string, method: string, path: string, custom?: string[] | null): boolean {
   if (role === 'SUPER_ADMIN' || role === 'ADMIN') return true;
 
   const module = apiPathToModule(path, method);
   if (module === 'shared') return true;
 
-  return hasModule(role, module);
+  return hasModule(role, module, custom);
 }
 
 export function canManageUsers(role: string) {
@@ -184,9 +201,9 @@ export function pathnameToModule(pathname: string): PermissionModule {
   return 'shared';
 }
 
-export function canAccessRoute(role: string, pathname: string): boolean {
+export function canAccessRoute(role: string, pathname: string, custom?: string[] | null): boolean {
   if (role === 'SUPER_ADMIN' || role === 'ADMIN') return true;
   const module = pathnameToModule(pathname);
   if (module === 'shared') return true;
-  return hasModule(role, module);
+  return hasModule(role, module, custom);
 }

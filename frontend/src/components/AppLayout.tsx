@@ -240,26 +240,25 @@ export default function AppLayout() {
   const location = useLocation();
   const prevPath = useRef(location.pathname);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const listPaths = ['/clients', '/mandants', '/agents', '/biens', '/ventes', '/locations', '/chantiers', '/main-oeuvre', '/chauffeurs', '/engins', '/achats', '/fournisseurs'];
-  const listRestore = listPaths.includes(location.pathname)
-    && prevPath.current.startsWith(`${location.pathname}/`)
-    && !location.search
-    ? sessionStorage.getItem(`gic-list:${location.pathname}`)
-    : null;
-  if (!listRestore) prevPath.current = location.pathname;
+  const searchParams = new URLSearchParams(location.search);
+  const arrivedFromAnotherPage = prevPath.current !== location.pathname;
+  const dropSearch = arrivedFromAnotherPage && searchParams.has('q');
+  if (dropSearch) searchParams.delete('q');
+  else prevPath.current = location.pathname;
 
   useEffect(() => {
     setMobileNavOpen(false);
   }, [location.pathname]);
 
   useEffect(() => {
-    if (listPaths.includes(location.pathname) && location.search) {
-      sessionStorage.setItem(`gic-list:${location.pathname}`, location.search);
+    for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith('gic-list:')) sessionStorage.removeItem(key);
     }
-  }, [location.pathname, location.search]);
+  }, []);
 
   const rail = useMemo(
-    () => (user ? resolveRail(user.role, user.sidebarPrefs) : resolveRail('SUPER_ADMIN', null)),
+    () => (user ? resolveRail(user.role, user.sidebarPrefs, user.accessModules) : resolveRail('SUPER_ADMIN', null)),
     [user],
   );
 
@@ -267,19 +266,19 @@ export default function AppLayout() {
     () =>
       user
         ? navbarGroups
-            .map((g) => ({ ...g, items: filterByRole(user.role, g.items) }))
+            .map((g) => ({ ...g, items: filterByRole(user.role, g.items, user.accessModules) }))
             .filter((g) => g.items.length > 0)
         : navbarGroups,
     [user],
   );
 
-  const showSettings = user ? canAccessRoute(user.role, '/parametres') : true;
+  const showSettings = user ? canAccessRoute(user.role, '/parametres', user.accessModules) : true;
 
   const homeLink: NavItem = { to: '/', label: 'nav.home', icon: LayoutDashboard, end: true };
-  const showHome = user ? canAccessRoute(user.role, '/') : true;
+  const showHome = user ? canAccessRoute(user.role, '/', user.accessModules) : true;
 
   const directLinks = useMemo(
-    () => (user ? filterByRole(user.role, navbarDirectLinks) : navbarDirectLinks),
+    () => (user ? filterByRole(user.role, navbarDirectLinks, user.accessModules) : navbarDirectLinks),
     [user],
   );
 
@@ -289,7 +288,7 @@ export default function AppLayout() {
   );
 
   const createGroups = useMemo(
-    () => (user ? filterCreateGroups(user.role) : filterCreateGroups('SUPER_ADMIN')),
+    () => (user ? filterCreateGroups(user.role, user.accessModules) : filterCreateGroups('SUPER_ADMIN')),
     [user],
   );
 
@@ -374,7 +373,7 @@ export default function AppLayout() {
             </div>
           </div>
           <div className="shell-search-row">
-            <GlobalSearch />
+            <GlobalSearch key={location.pathname} />
           </div>
         </header>
 
@@ -397,7 +396,11 @@ export default function AppLayout() {
         <main className="flex-1 p-3 sm:p-5 lg:p-7 bg-gic-bg min-w-0 flex flex-col">
           <RoleRoute>
             <PageErrorBoundary key={location.pathname}>
-              {listRestore ? <Navigate to={`${location.pathname}${listRestore}`} replace /> : <Outlet />}
+              {dropSearch ? (
+                <Navigate to={{ pathname: location.pathname, search: searchParams.toString() }} replace />
+              ) : (
+                <Outlet />
+              )}
             </PageErrorBoundary>
           </RoleRoute>
           <EccBrandFooter variant="app" />

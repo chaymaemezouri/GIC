@@ -1,9 +1,10 @@
-import { extractLegacyPrintBody, printWithCompany } from '../lib/companyPrint';
+import { printFieldGrid, printTable } from '../lib/printBlocks';
+import { requestPrintChoice } from '../components/PrintChoiceModal';
 import { appAlert } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Trash2, Printer, History, ExternalLink, Building2, Home, MapPin, FileText, TrendingUp, User, Info as InfoIcon, CreditCard } from 'lucide-react';
-import { api, fetchProjectList, formatDate, formatMad, uploadForm } from '../lib/api';
+import { api, fetchProjectList, formatDate, formatDateTime, formatMad, uploadForm } from '../lib/api';
 import {
   Btn, Card, KpiCard, MacActionBtn, Modal, Select, StatusPill, TableWrap, Td, Th,
   PageBackLink,
@@ -153,18 +154,71 @@ export default function BienDetailPage() {
     }
   }
 
-  async function printFiche() {
+  function printFiche() {
     if (!bien) return;
-
-    await printWithCompany({ title: bien.name || bien.reference, bodyHtml: extractLegacyPrintBody(`<html><head><title>${bien.reference}</title></head><body style="font-family:sans-serif;padding:24px;font-size:12px">
-      <h1>Fiche bien — GIC</h1>
-      <h2>${bien.name} (${bien.reference})</h2>
-      <p><b>Projet :</b> ${bien.project?.name || '—'}</p>
-      <p><b>Statut :</b> ${bien.status}</p>
-      <p><b>Surface :</b> ${bien.surface ? bien.surface + ' m²' : '—'}</p>
-      <p><b>Prix :</b> ${bien.price ? bien.price + ' MAD' : '—'}</p>
-      <p><b>Titre foncier :</b> ${bien.titleNumber || '—'}</p>
-    </body></html>`, { grid: true }) });
+    const sales = bien.sales || [];
+    const rentals = bien.rentals || [];
+    const docs = bien.documents || [];
+    const hierarchy = bien.floor
+      ? [bien.floor.lot?.bloc?.tranche?.name, bien.floor.lot?.bloc?.name, bien.floor.lot?.name, bien.floor.name].filter(Boolean).join(' › ')
+      : '';
+    requestPrintChoice({
+      title: bien.name || bien.reference,
+      sections: [
+        {
+          id: 'infos',
+          label: t('tabs.informations'),
+          hint: t('msg.printAllFields'),
+          html: printFieldGrid([
+            [t('fields.reference'), bien.reference],
+            [t('fields.name'), bien.name],
+            [t('fields.project'), bien.project?.name],
+            [t('fields.hierarchy'), hierarchy],
+            [t('fields.propertyCondition'), bien.condition === 'seconde_main' ? t('fields.conditionSecondHand') : bien.condition === 'neuf' ? t('fields.conditionNew') : ''],
+            [t('columns.status'), bien.status],
+            [t('fields.surface'), bien.surface ? `${bien.surface} m²` : ''],
+            [t('fields.rooms'), bien.rooms],
+            [t('fields.price'), bien.price ? formatMad(bien.price) : ''],
+            [t('fields.titleDeed'), bien.titleNumber],
+            [t('fields.description'), bien.description],
+          ]),
+        },
+        {
+          id: 'ventes',
+          label: t('tabs.sales'),
+          hint: t('msg.printLines', { count: sales.length }),
+          html: printTable(
+            [t('columns.ref'), t('columns.client'), t('columns.netPrice'), t('columns.status')],
+            sales.map((s: { reference?: string; client?: { firstName?: string; lastName?: string }; netPrice?: number; status?: string }) => [
+              s.reference, s.client ? `${s.client.firstName || ''} ${s.client.lastName || ''}`.trim() : '', formatMad(s.netPrice), s.status,
+            ]),
+            t('msg.noData'),
+          ),
+        },
+        {
+          id: 'locations',
+          label: t('tabs.rentals'),
+          hint: t('msg.printLines', { count: rentals.length }),
+          html: printTable(
+            [t('columns.ref'), t('fields.tenant'), t('fields.monthlyRent'), t('columns.status')],
+            rentals.map((r: { reference?: string; client?: { firstName?: string; lastName?: string }; monthlyRent?: number; status?: string }) => [
+              r.reference, r.client ? `${r.client.firstName || ''} ${r.client.lastName || ''}`.trim() : '', formatMad(r.monthlyRent), r.status,
+            ]),
+            t('msg.noData'),
+          ),
+        },
+        {
+          id: 'documents',
+          label: t('tabs.documents'),
+          hint: t('msg.printLines', { count: docs.length }),
+          html: printTable(
+            [t('columns.name'), t('columns.category'), t('columns.status')],
+            docs.map((d: { name?: string; category?: string; status?: string }) => [d.name, d.category, d.status]),
+            t('msg.noData'),
+          ),
+        },
+      ],
+    });
   }
 
   if (!bien && !error) {
@@ -190,7 +244,7 @@ export default function BienDetailPage() {
   const isSold = bien.status === 'vendu' || !!buyer;
   const isRented = bien.status === 'loué' || (!buyer && !!tenant);
   const hierarchy = bien.floor
-    ? `${bien.floor.lot?.bloc?.tranche?.name ? 'Tranche ' + bien.floor.lot.bloc.tranche.name + ' › ' : ''}${bien.floor.lot?.bloc?.name ? 'Bloc ' + bien.floor.lot.bloc.name + ' › ' : ''}${bien.floor.lot?.name ? 'Lot ' + bien.floor.lot.name + ' › ' : ''}Étage ${bien.floor.name}`
+    ? [bien.floor.lot?.bloc?.tranche?.name, bien.floor.lot?.bloc?.name, bien.floor.lot?.name, bien.floor.name].filter(Boolean).join(' › ')
     : '—';
 
   return (
@@ -369,7 +423,10 @@ export default function BienDetailPage() {
             )}
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 text-[12px]">
               <Info label={t('fields.project')} value={bien.project?.name || '—'} />
-              <Info label={t('fields.city')} value={bien.city || '—'} />
+              <Info
+                label={t('fields.propertyCondition')}
+                value={bien.condition === 'seconde_main' ? t('fields.conditionSecondHand') : bien.condition === 'neuf' ? t('fields.conditionNew') : '—'}
+              />
               <Info label={t('fields.hierarchy')} value={hierarchy} />
               <Info label={t('fields.rooms')} value={bien.rooms ?? '—'} />
               <Info label={t('fields.titleDeedShort')} value={bien.titleNumber || '—'} />
@@ -607,7 +664,7 @@ export default function BienDetailPage() {
                 <tbody>
                   {history.map((h) => (
                     <tr key={h.id}>
-                      <Td mac className="mac-table-muted">{formatDate(h.createdAt)}</Td>
+                      <Td mac className="mac-table-muted">{formatDateTime(h.createdAt)}</Td>
                       <Td mac className="capitalize">{h.action}</Td>
                       <Td mac className="mac-table-muted">
                         {h.user ? `${h.user.firstName} ${h.user.lastName}` : '—'}

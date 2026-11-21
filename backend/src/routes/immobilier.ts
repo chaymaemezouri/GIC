@@ -14,6 +14,19 @@ import {
 import { sendExcel } from '../lib/exportExcel.js';
 import { attachCoClients, decoratePropertyParties } from '../lib/dealParties.js';
 import { entityTypeVariants } from '../lib/documentEntity.js';
+import { matchesLabel } from '../lib/searchText.js';
+
+function designationKey(value: unknown) {
+  return String(value ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('fr');
+}
+
+async function duplicateDesignationMessage(name: unknown, exceptId?: string) {
+  const key = designationKey(name);
+  if (!key) return 'La désignation est obligatoire';
+  const rows = await prisma.property.findMany({ select: { id: true, name: true } });
+  const taken = rows.some((row) => row.id !== exceptId && designationKey(row.name) === key);
+  return taken ? 'Désignation en double, elle existe déjà.' : null;
+}
 
 function buildPropertyWhere(q: string, status: string, projectId: string) {
   return {
@@ -25,6 +38,13 @@ function buildPropertyWhere(q: string, status: string, projectId: string) {
               { reference: { contains: q } },
               { city: { contains: q } },
               { titleNumber: { contains: q } },
+              { description: { contains: q } },
+              { status: { contains: q } },
+              { type: { contains: q } },
+              { contractualDesc: { contains: q } },
+              { project: { name: { contains: q } } },
+              { project: { reference: { contains: q } } },
+              { project: { city: { contains: q } } },
             ],
           }
         : {},
@@ -73,6 +93,7 @@ const PROPERTY_LIST_SELECT = {
   name: true,
   status: true,
   price: true,
+  surface: true,
   floorId: true,
 } as const;
 
@@ -162,6 +183,17 @@ function buildProjectWhere(q: string, status: string, locationId: string, owners
               { city: { contains: q } },
               { address: { contains: q } },
               { description: { contains: q } },
+              { remark: { contains: q } },
+              { status: { contains: q } },
+              { ownershipType: { contains: q } },
+              { client: { firstName: { contains: q } } },
+              { client: { lastName: { contains: q } } },
+              { client: { reference: { contains: q } } },
+              { client: { email: { contains: q } } },
+              { location: { name: { contains: q } } },
+              { location: { city: { contains: q } } },
+              ...(matchesLabel(q, ['personnel', 'personnel gic']) ? [{ ownershipType: 'personnel' }] : []),
+              ...(matchesLabel(q, ['pour un client']) ? [{ ownershipType: 'client' }] : []),
             ],
           }
         : {},
@@ -402,6 +434,102 @@ router.put('/projects/:id/doc-checklist', async (req, res) => {
   res.json(updated);
 });
 
+function bySavedOrder<T extends { id: string; name?: string | null }>(rows: T[], orders: Map<string, number>) {
+  if (!rows.some((row) => (orders.get(row.id) || 0) > 0)) return rows;
+  return [...rows].sort((a, b) => (
+    (orders.get(a.id) || 0) - (orders.get(b.id) || 0)
+    || String(a.name || '').localeCompare(String(b.name || ''), 'fr')
+  ));
+}
+
+async function loadSortMap(table: 'Tranche' | 'Bloc' | 'Lot' | 'Floor', ids: string[]) {
+  const orders = new Map<string, number>();
+  if (!ids.length) return orders;
+  const rows = await prisma.$queryRawUnsafe<Array<{ id: string; sortOrder: number | null }>>(
+    `SELECT id, sortOrder FROM ${table} WHERE id IN (${ids.map(() => '?').join(',')})`,
+    ...ids,
+  );
+  for (const row of rows) orders.set(row.id, Number(row.sortOrder || 0));
+  return orders;
+}
+
+async function applyStructureOrder(project: {
+  tranches: Array<{
+    id: string;
+    name: string;
+    blocs: Array<{
+      id: string;
+      name: string;
+      lots: Array<{ id: string; name: string; floors: Array<{ id: string; name: string }> }>;
+    }>;
+  }>;
+}) {
+  const trancheIds = project.tranches.map((row) => row.id);
+  const blocIds = project.tranches.flatMap((row) => row.blocs.map((bloc) => bloc.id));
+  const lotIds = project.tranches.flatMap((row) => row.blocs.flatMap((bloc) => bloc.lots.map((lot) => lot.id)));
+  const floorIds = project.tranches.flatMap((row) => row.blocs.flatMap((bloc) => bloc.lots.flatMap((lot) => lot.floors.map((floor) => floor.id))));
+  const [tranches, blocs, lots, floors] = await Promise.all([
+    loadSortMap('Tranche', trancheIds),
+    loadSortMap('Bloc', blocIds),
+    loadSortMap('Lot', lotIds),
+    loadSortMap('Floor', floorIds),
+  ]);
+  project.tranches = bySavedOrder(project.tranches, tranches).map((tranche) => ({
+    ...tranche,
+    blocs: bySavedOrder(tranche.blocs, blocs).map((bloc) => ({
+      ...bloc,
+      lots: bySavedOrder(bloc.lots, lots).map((lot) => ({
+        ...lot,
+        floors: bySavedOrder(lot.floors, floors),
+      })),
+    })),
+  }));
+}
+
+router.put('/projects/:id/structure/order', async (req, res) => {
+  const projectId = String(req.params.id);
+  const kind = String(req.body.kind || '');
+  const parentId = String(req.body.parentId || '');
+  const ids: string[] = Array.isArray(req.body.ids) ? req.body.ids.map((id: unknown) => String(id)) : [];
+  const spec = {
+    tranche: { table: 'Tranche', column: 'projectId' },
+    bloc: { table: 'Bloc', column: 'trancheId' },
+    lot: { table: 'Lot', column: 'blocId' },
+    floor: { table: 'Floor', column: 'lotId' },
+  }[kind];
+  if (!spec || !parentId || !ids.length) return res.status(400).json({ message: 'Ordre invalide' });
+  if (kind === 'tranche' && parentId !== projectId) return res.status(400).json({ message: 'Ordre invalide' });
+  if (kind === 'bloc') {
+    const tranche = await prisma.tranche.findFirst({ where: { id: parentId, projectId } });
+    if (!tranche) return res.status(404).json({ message: 'Tranche introuvable' });
+  }
+  if (kind === 'lot') {
+    const bloc = await prisma.bloc.findFirst({ where: { id: parentId, tranche: { projectId } } });
+    if (!bloc) return res.status(404).json({ message: 'Bloc introuvable' });
+  }
+  if (kind === 'floor') {
+    const lot = await prisma.lot.findFirst({ where: { id: parentId, bloc: { tranche: { projectId } } } });
+    if (!lot) return res.status(404).json({ message: 'Lot introuvable' });
+  }
+  const rows = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+    `SELECT id FROM ${spec.table} WHERE ${spec.column} = ?`,
+    parentId,
+  );
+  const allowed = new Set(rows.map((row) => row.id));
+  const ordered = ids.filter((id) => allowed.has(id));
+  for (const row of rows) {
+    if (!ordered.includes(row.id)) ordered.push(row.id);
+  }
+  for (let i = 0; i < ordered.length; i++) {
+    await prisma.$executeRawUnsafe(
+      `UPDATE ${spec.table} SET sortOrder = ? WHERE id = ?`,
+      i + 1,
+      ordered[i],
+    );
+  }
+  res.json({ ok: true });
+});
+
 router.get('/projects/:id/tree', async (req, res) => {
   const project = await prisma.project.findUnique({
     where: { id: req.params.id },
@@ -470,6 +598,7 @@ router.get('/projects/:id/tree', async (req, res) => {
       }
     }
   }
+  await applyStructureOrder(project);
   res.json(project);
 });
 
@@ -661,18 +790,49 @@ router.delete('/projects/:id/images/:imageId', async (req, res) => {
   res.json({ ok: true });
 });
 
+/** Caractéristiques déclarées sur la tranche (sans créer les blocs ni les biens). */
+function optionalCount(value: unknown) {
+  if (value == null || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n);
+}
+
+function optionalMeasure(value: unknown) {
+  if (value == null || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return n;
+}
+
+function trancheData(body: { name?: unknown; blocCount?: unknown; floorCount?: unknown; apartmentCount?: unknown; surface?: unknown; maxHeight?: unknown; remark?: unknown }) {
+  return {
+    name: String(body.name || '').trim(),
+    blocCount: optionalCount(body.blocCount),
+    floorCount: optionalCount(body.floorCount),
+    apartmentCount: optionalCount(body.apartmentCount),
+    surface: optionalMeasure(body.surface),
+    maxHeight: optionalMeasure(body.maxHeight),
+    remark: String(body.remark || '').trim() || null,
+  };
+}
+
 router.post('/projects/:id/tranches', async (req, res) => {
+  const data = trancheData(req.body);
+  if (!data.name) return res.status(400).json({ message: 'Le nom de la tranche est obligatoire' });
   const tranche = await prisma.tranche.create({
-    data: { name: req.body.name, projectId: req.params.id },
+    data: { ...data, projectId: String(req.params.id) },
   });
   await audit(req, 'création', 'Tranche', tranche.id, tranche.name);
   res.status(201).json(tranche);
 });
 
 router.put('/tranches/:id', async (req, res) => {
+  const data = trancheData(req.body);
+  if (!data.name) return res.status(400).json({ message: 'Le nom de la tranche est obligatoire' });
   const tranche = await prisma.tranche.update({
     where: { id: req.params.id },
-    data: { name: req.body.name },
+    data,
   });
   res.json(tranche);
 });
@@ -1019,9 +1179,15 @@ router.post('/properties', async (req, res) => {
   delete body.clientId;
   body.status = occupancyForDeal(deal, body.status || 'disponible');
   body.paymentPlan = deal === 'vente' && body.paymentPlan === 'echeancier' ? 'echeancier' : 'avance';
+  body.condition = body.condition === 'seconde_main' ? 'seconde_main' : body.condition === 'neuf' ? 'neuf' : null;
   const needsContract = (deal === 'vente' && body.status === 'vendu') || (deal === 'location' && body.status === 'loué');
   if (needsContract && !clientId) {
     return res.status(400).json({ message: 'Choisissez un client pour générer la référence du contrat' });
+  }
+  const duplicateName = await duplicateDesignationMessage(body.name);
+  if (duplicateName) return res.status(400).json({ message: duplicateName });
+  if (!String(body.floorId || '').trim()) {
+    return res.status(400).json({ message: 'La hiérarchie est obligatoire' });
   }
   const property = await prisma.property.create({
     data: {
@@ -1061,12 +1227,22 @@ router.put('/properties/:id', async (req, res) => {
   if (data.paymentPlan != null || deal !== 'vente') {
     data.paymentPlan = deal === 'vente' && data.paymentPlan === 'echeancier' ? 'echeancier' : 'avance';
   }
+  if ('condition' in data) {
+    data.condition = data.condition === 'seconde_main' ? 'seconde_main' : data.condition === 'neuf' ? 'neuf' : null;
+  }
   if (data.price != null) data.price = Number(data.price);
   if (data.surface != null) data.surface = Number(data.surface);
   if (data.rooms != null) data.rooms = Number(data.rooms);
   if (data.projectId === '') data.projectId = null;
   if (data.floorId === '') data.floorId = null;
+  if ('floorId' in req.body && !String(data.floorId || '').trim()) {
+    return res.status(400).json({ message: 'La hiérarchie est obligatoire' });
+  }
   const needsContract = (deal === 'vente' && data.status === 'vendu') || (deal === 'location' && data.status === 'loué');
+  if ('name' in data) {
+    const duplicateName = await duplicateDesignationMessage(data.name, existing.id);
+    if (duplicateName) return res.status(400).json({ message: duplicateName });
+  }
   if (needsContract && !clientId) {
     const active = deal === 'vente'
       ? await prisma.sale.findFirst({ where: { propertyId: existing.id, status: { notIn: ['annulée', 'résiliée'] } } })

@@ -1,4 +1,5 @@
-import { extractLegacyPrintBody, printWithCompany } from '../lib/companyPrint';
+import { printFieldGrid, printTable } from '../lib/printBlocks';
+import { requestPrintChoice } from '../components/PrintChoiceModal';
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Printer, ExternalLink, Wallet, Clock, Users, TrendingUp, HardHat } from 'lucide-react';
@@ -53,26 +54,42 @@ export default function SalaireDetailPage() {
     load();
   }, [id, dateFrom, dateTo]);
 
-  async function printFiche() {
+  function printFiche() {
     if (!detail) return;
     const worker = detail.worker;
     const s = detail.salary;
-
-    await printWithCompany({ title: `Salaire — ${worker.firstName} ${worker.lastName}`, bodyHtml: extractLegacyPrintBody(`<html><body style="font-family:sans-serif;padding:24px;font-size:12px">
-      <h1>Fiche salaire — GIC</h1>
-      <h2>${worker.firstName} ${worker.lastName}</h2>
-      <p>Période : ${dateFrom} → ${dateTo}</p>
-      <p>Journées : ${s.totalDays.toFixed(2)} · Salaire/j : ${formatMad(s.dailySalary)}</p>
-      <p>Brut : ${formatMad(s.brut)} · Heures sup : ${formatMad(s.bonuses)} · Avances : −${formatMad(s.advances)}</p>
-      <p><b>Net : ${formatMad(s.net)}</b></p>
-      <h3>Pointages validés (${detail.pointages?.length || 0})</h3>
-      <table border="1" cellpadding="4" style="border-collapse:collapse;width:100%">
-        <tr><th>Date</th><th>Chantier</th><th>Total j.</th><th>Avance</th><th>Heure sup</th></tr>
-        ${(detail.pointages || []).map((p: { date: string; chantier?: { name: string }; totalDay: number; advance: number; bonus: number }) => `<tr>
-          <td>${formatDate(p.date)}</td><td>${p.chantier?.name || '—'}</td><td>${p.totalDay}</td><td>${p.advance}</td><td>${p.bonus}</td>
-        </tr>`).join('')}
-      </table>
-    </body></html>`, { grid: true }) });
+    const pointages = detail.pointages || [];
+    requestPrintChoice({
+      title: `Salaire — ${worker.firstName} ${worker.lastName}`,
+      sections: [
+        {
+          id: 'infos',
+          label: t('tabs.informations'),
+          hint: t('msg.printAllFields'),
+          html: printFieldGrid([
+            [t('columns.name'), `${worker.firstName} ${worker.lastName}`],
+            [t('listPrint.period'), `${dateFrom} → ${dateTo}`],
+            [t('fields.daysCount'), s.totalDays.toFixed(2)],
+            [t('fields.dailySalaryShort'), formatMad(s.dailySalary)],
+            ...(worker.category === 'Chauffeur' ? [[t('columns.brut'), formatMad(s.brut)] as [string, string]] : []),
+            [t('fields.bonusesAdvances'), `${formatMad(s.bonuses)} / ${formatMad(s.advances)}`],
+            [t('columns.netDue'), formatMad(s.net)],
+          ]),
+        },
+        {
+          id: 'pointages',
+          label: t('nav.attendance'),
+          hint: t('msg.printLines', { count: pointages.length }),
+          html: printTable(
+            [t('columns.date'), t('nav.sites'), t('fields.daysCount'), t('fields.advance'), t('columns.bonus')],
+            pointages.map((p: { date: string; chantier?: { name: string }; totalDay: number; advance: number; bonus: number }) => [
+              formatDate(p.date), p.chantier?.name, p.totalDay, formatMad(p.advance), formatMad(p.bonus),
+            ]),
+            t('msg.noData'),
+          ),
+        },
+      ],
+    });
   }
 
   if (loading && !detail) {
@@ -137,9 +154,9 @@ export default function SalaireDetailPage() {
 
       <div className="mac-kpi-grid mac-kpi-grid-4">
         <KpiCard title={t('fields.daysCount')} value={s.totalDays.toFixed(2)} icon={Clock} tone="amber" delta={t('msg.attendanceDelta', { count: s.pointageCount })} deltaTone="muted" />
-        <KpiCard title={t('columns.brut')} value={formatMadCompact(s.brut)} icon={TrendingUp} tone="emerald" compact />
+        {detail.worker?.category === 'Chauffeur' && <KpiCard title={t('columns.brut')} value={formatMadCompact(s.brut)} icon={TrendingUp} tone="emerald" compact />}
         <KpiCard title={t('fields.bonusesAdvances')} value={`+${formatMadCompact(s.bonuses)}`} icon={Wallet} tone="violet" compact delta={`−${formatMadCompact(s.advances)}`} deltaTone="muted" />
-        <KpiCard title={t('fields.netToPay')} value={formatMadCompact(s.net)} icon={Wallet} tone="coral" compact />
+        <KpiCard title={t('columns.netDue')} value={formatMadCompact(s.net)} icon={Wallet} tone="coral" compact />
       </div>
 
       <Card>

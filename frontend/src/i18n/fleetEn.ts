@@ -60,7 +60,8 @@ const fleetEn: Dict = {
   },
   "ownership": {
     "personnel": "Property",
-    "loue": "Rental"
+    "loue": "Rental",
+    "achete": "Purchased"
   },
   "mode": {
     "propriete": "Property",
@@ -161,7 +162,8 @@ const fleetEn: Dict = {
     "especes": "Species",
     "virement": "Transfer",
     "cheque": "Check",
-    "carte": "Map"
+    "carte": "Map",
+    "versement": "Installment"
   },
   "docCat": {
     "carte_grise": "Gray card",
@@ -307,6 +309,7 @@ const fleetEn: Dict = {
     "plannedHours": "Scheduled times",
     "provider": "Provider",
     "purchasePrice": "Acquisition price",
+    "linkedPurchase": "Linked purchase",
     "releaseRental": "Return to the lessor (end of rental)",
     "remark": "Note",
     "rentalContract": "Contract",

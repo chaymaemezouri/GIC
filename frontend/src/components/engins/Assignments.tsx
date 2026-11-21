@@ -10,8 +10,10 @@ import {
   RETURN_CONDITIONS,
   downloadRowsCsv,
   SITE_TOOL_STATUSES,
+  enginChoiceLabel,
   enginLabel,
   fleetStatusLabel,
+  ownershipLabel,
   errorMessage,
   formatMad2,
   inclusiveDays,
@@ -319,7 +321,7 @@ export function AssignmentModal({
               <p className="text-[11px] font-semibold text-gic-muted uppercase tracking-wide">{t('fleet.sections.costing')}</p>
               {engin && (
                 <span className={`mac-chip ${engin.ownershipType === 'loue' ? 'mac-chip-orange' : 'mac-chip-blue'}`}>
-                  {t(engin.ownershipType === 'loue' ? 'fleet.mode.location' : 'fleet.mode.propriete')}
+                  {ownershipLabel(engin.ownershipType, t)}
                 </span>
               )}
             </div>
@@ -856,7 +858,7 @@ export function AssignmentsPanel({
                   value={enginId}
                   onChange={setEnginId}
                   className="w-48 shrink-0"
-                  options={[{ value: '', label: t('fleet.filters.allEngins') }, ...engins.map((e) => ({ value: e.id, label: [e.code, e.designation || e.brand].filter(Boolean).join(' — ') }))]}
+                  options={[{ value: '', label: t('fleet.filters.allEngins') }, ...engins.map((e) => ({ value: e.id, label: enginChoiceLabel(e) }))]}
                 />
               )}
               {showChantier && (

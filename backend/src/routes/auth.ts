@@ -15,6 +15,7 @@ import { upload } from '../lib/upload.js';
 import path from 'path';
 import { parseSidebarPrefs, sanitizeSidebarPrefs } from '../lib/sidebarPrefs.js';
 import { actionFilterClause, entityFilterClause } from '../lib/auditFilters.js';
+import { parseAccessModules } from '../lib/permissions.js';
 
 const router = Router();
 
@@ -23,11 +24,18 @@ const loginSchema = z.object({
   password: z.string().min(1),
 });
 
-function signToken(user: { id: string; email: string; role: string; workspaceId?: string }) {
+function signToken(user: { id: string; email: string; role: string; workspaceId?: string; accessModules?: unknown }) {
   const secret = process.env.JWT_SECRET || 'dev';
   const expiresIn = (process.env.JWT_EXPIRES_IN || '8h') as jwt.SignOptions['expiresIn'];
+  const accessModules = parseAccessModules(user.accessModules);
   return jwt.sign(
-    { id: user.id, email: user.email, role: user.role, workspaceId: user.workspaceId || 'demo' },
+    {
+      id: user.id,
+      email: user.email,
+      role: user.role,
+      workspaceId: user.workspaceId || 'demo',
+      ...(accessModules ? { accessModules } : {}),
+    },
     secret,
     { expiresIn },
   );
@@ -45,6 +53,7 @@ function serializeSessionUser(user: {
   lastLoginAt?: Date | null;
   createdAt?: Date;
   sidebarPrefs?: unknown;
+  accessModules?: unknown;
 }) {
   return {
     id: user.id,
@@ -57,7 +66,8 @@ function serializeSessionUser(user: {
     twoFactorEnabled: user.twoFactorEnabled,
     lastLoginAt: user.lastLoginAt,
     createdAt: user.createdAt,
-    sidebarPrefs: parseSidebarPrefs(user.role, user.sidebarPrefs),
+    sidebarPrefs: parseSidebarPrefs(user.role, user.sidebarPrefs, parseAccessModules(user.accessModules)),
+    accessModules: parseAccessModules(user.accessModules),
   };
 }
 
@@ -93,7 +103,7 @@ router.post('/login', async (req, res) => {
   });
   const workspaceId = (user as { workspaceId?: string }).workspaceId || 'demo';
   const token = signToken({ ...user, workspaceId });
-  req.user = { id: user.id, email: user.email, role: user.role, workspaceId };
+  req.user = { id: user.id, email: user.email, role: user.role, workspaceId, accessModules: parseAccessModules((user as { accessModules?: unknown }).accessModules) };
   await audit(req, 'connexion', 'User', user.id);
   res.json({
     token,
@@ -412,10 +422,10 @@ router.put('/me/sidebar', requireAuth, async (req, res) => {
         data: { sidebarPrefs: Prisma.DbNull },
       });
       await audit(req, 'modification', 'User', user.id, 'Barre latérale — défaut');
-      return res.json({ sidebarPrefs: parseSidebarPrefs(updated.role, updated.sidebarPrefs) });
+      return res.json({ sidebarPrefs: parseSidebarPrefs(updated.role, updated.sidebarPrefs, parseAccessModules((updated as { accessModules?: unknown }).accessModules)) });
     }
 
-    const prefs = sanitizeSidebarPrefs(user.role, req.body);
+    const prefs = sanitizeSidebarPrefs(user.role, req.body, parseAccessModules((user as { accessModules?: unknown }).accessModules));
     if (!prefs) {
       return res.status(400).json({ message: 'Configuration barre latérale invalide' });
     }
@@ -425,7 +435,7 @@ router.put('/me/sidebar', requireAuth, async (req, res) => {
       data: { sidebarPrefs: prefs },
     });
     await audit(req, 'modification', 'User', user.id, 'Barre latérale');
-    res.json({ sidebarPrefs: parseSidebarPrefs(updated.role, updated.sidebarPrefs) });
+    res.json({ sidebarPrefs: parseSidebarPrefs(updated.role, updated.sidebarPrefs, parseAccessModules((updated as { accessModules?: unknown }).accessModules)) });
   } catch (e) {
     console.error('PUT /me/sidebar', e);
     res.status(500).json({ message: 'Erreur lors de la mise à jour de la barre latérale' });

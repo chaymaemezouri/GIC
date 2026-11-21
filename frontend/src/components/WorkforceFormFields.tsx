@@ -1,7 +1,11 @@
 import { useI18n } from '../i18n/I18nContext';
 import { FormPhotoField, emptyPhotoFields, photoFieldsFrom } from './FormPhotoField';
+import { BankField } from './BankField';
+import { CinField } from './CinField';
+import { PhoneField } from './PhoneField';
+import { CnssField } from './CnssField';
+import { RibField } from './RibField';
 import { Input, Select } from './ui';
-import { MAROC_BANKS } from '../lib/marocBanks';
 import { clampRib } from '../lib/rib';
 
 export type WorkforceFormData = {
@@ -73,7 +77,7 @@ export function workforceToForm(w: Record<string, unknown>): WorkforceFormData {
     groupe: String(w.groupe || ''),
     workPassport: String(w.workPassport || ''),
     hireDate: w.hireDate ? String(w.hireDate).slice(0, 10) : '',
-    contractType: period === 'mois' ? 'Mensuel' : String(w.contractType || 'Journalier'),
+    contractType: String(w.contractType || (period === 'mois' ? 'Mensuel' : 'Journalier')),
     salaryPeriod: period,
     cnssNumber: String(w.cnssNumber || ''),
     dailySalary: String(w.dailySalary ?? ''),
@@ -108,13 +112,13 @@ export function WorkforceFormFields({
       <p className="sm:col-span-2 text-[11px] font-semibold text-gic-violet uppercase tracking-wide">{t('fields.sectionIdentity')}</p>
       <Input label={`${t('fields.firstName')} *`} required value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} />
       <Input label={`${t('fields.lastName')} *`} required value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} />
-      <Input label={`${t('fields.cin')} *`} required value={form.cin} onChange={(e) => setForm({ ...form, cin: e.target.value })} />
+      <CinField label={`${t('fields.cin')} *`} value={form.cin} onChange={(cin) => setForm({ ...form, cin })} />
       <Input label={t('fields.birthDate')} type="date" value={form.birthDate} onChange={(e) => setForm({ ...form, birthDate: e.target.value })} />
       <Input className="sm:col-span-2" label={t('fields.address')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
 
       <p className="sm:col-span-2 text-[11px] font-semibold text-gic-violet uppercase tracking-wide pt-1">{t('fields.sectionContact')}</p>
-      <Input label={`${t('fields.phone1')} *`} required value={form.phone1} onChange={(e) => setForm({ ...form, phone1: e.target.value })} />
-      <Input label={t('fields.phone2')} value={form.phone2} onChange={(e) => setForm({ ...form, phone2: e.target.value })} />
+      <PhoneField label={`${t('fields.phone1')} *`} required value={form.phone1} onChange={(phone1) => setForm({ ...form, phone1 })} />
+      <PhoneField label={t('fields.phone2')} value={form.phone2} onChange={(phone2) => setForm({ ...form, phone2 })} />
       <Input label={t('fields.email')} type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
 
       <p className="sm:col-span-2 text-[11px] font-semibold text-gic-violet uppercase tracking-wide pt-1">{t('fields.sectionEmployment')}</p>
@@ -134,15 +138,7 @@ export function WorkforceFormFields({
         label={`${t('fields.payMode')} *`}
         required
         value={form.salaryPeriod}
-        onChange={(e) => {
-          const salaryPeriod = e.target.value;
-          const isMoisNext = salaryPeriod === 'mois';
-          setForm({
-            ...form,
-            salaryPeriod,
-            contractType: isMoisNext ? 'Mensuel' : (form.contractType === 'Mensuel' ? 'Journalier' : form.contractType),
-          });
-        }}
+        onChange={(e) => setForm({ ...form, salaryPeriod: e.target.value })}
       >
         <option value="jour">{driverModes ? t('fields.driverPointage') : t('fields.payDaily')}</option>
         <option value="mois">{driverModes ? t('fields.driverMonthly') : t('fields.payMonthly')}</option>
@@ -151,11 +147,18 @@ export function WorkforceFormFields({
         label={t('fields.contractType')}
         value={form.contractType}
         onChange={(e) => setForm({ ...form, contractType: e.target.value })}
-        disabled={isMois}
       >
-        <option value="Journalier">{t('fields.contractDaily')}</option>
-        <option value="Mensuel">{t('fields.contractMonthly')}</option>
-        <option value="Saisonnier">{t('fields.contractSeasonal')}</option>
+        {['Journalier', 'Mensuel', 'Saisonnier', 'CDI', 'CDD', 'Stage', 'Préembauche', 'Freelance'].map((type) => (
+          <option key={type} value={type}>
+            {type === 'Journalier' ? t('fields.contractDaily')
+              : type === 'Mensuel' ? t('fields.contractMonthly')
+              : type === 'Saisonnier' ? t('fields.contractSeasonal')
+              : type}
+          </option>
+        ))}
+        {form.contractType && !['Journalier', 'Mensuel', 'Saisonnier', 'CDI', 'CDD', 'Stage', 'Préembauche', 'Freelance'].includes(form.contractType) && (
+          <option value={form.contractType}>{form.contractType}</option>
+        )}
       </Select>
       <Input label={t('fields.hireDate')} type="date" value={form.hireDate} onChange={(e) => setForm({ ...form, hireDate: e.target.value })} />
       {isMois ? (
@@ -179,7 +182,7 @@ export function WorkforceFormFields({
           onChange={(e) => setForm({ ...form, dailySalary: e.target.value })}
         />
       )}
-      <Input label={t('fields.cnss')} value={form.cnssNumber} onChange={(e) => setForm({ ...form, cnssNumber: e.target.value })} />
+      <CnssField label={t('fields.cnss')} value={form.cnssNumber} onChange={(cnssNumber) => setForm({ ...form, cnssNumber })} />
       <Select label={t('fields.declaredCnss')} value={form.declared} onChange={(e) => setForm({ ...form, declared: e.target.value })}>
         <option value="false">{t('fields.no')}</option>
         <option value="true">{t('fields.yes')}</option>
@@ -192,27 +195,17 @@ export function WorkforceFormFields({
       <p className="sm:col-span-2 text-[11px] font-semibold text-gic-violet uppercase tracking-wide pt-1">
         {t('fields.sectionBankDetails')}
       </p>
-      <Select
+      <BankField
         label={isMois ? `${t('fields.bankName')} *` : t('fields.bankName')}
         required={isMois}
         value={form.bankName}
-        onChange={(e) => setForm({ ...form, bankName: e.target.value })}
-      >
-        <option value="">{t('fields.chooseBank')}</option>
-        {MAROC_BANKS.map((b) => (
-          <option key={b} value={b}>{b}</option>
-        ))}
-        {form.bankName && !(MAROC_BANKS as readonly string[]).includes(form.bankName) && (
-          <option value={form.bankName}>{form.bankName}</option>
-        )}
-      </Select>
-      <Input
+        onChange={(bankName) => setForm({ ...form, bankName })}
+      />
+      <RibField
         label={isMois ? `${t('fields.rib')} *` : t('fields.rib')}
         required={isMois}
         value={form.rib}
-        inputMode="numeric"
-        onChange={(e) => setForm({ ...form, rib: clampRib(e.target.value) })}
-        placeholder={t('fields.ribDigitsPlaceholder')}
+        onChange={(rib) => setForm({ ...form, rib })}
       />
       {isMois && (
         <p className="sm:col-span-2 text-[11px] text-gic-muted">

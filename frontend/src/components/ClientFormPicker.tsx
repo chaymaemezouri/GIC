@@ -8,8 +8,8 @@ import { omitPhotoFields, uploadEntityPhoto } from './FormPhotoField';
 import { useI18n } from '../i18n/I18nContext';
 import { alertCinDuplicate } from '../lib/dialog';
 
-function labelClient(c: { firstName: string; lastName: string; reference?: string }) {
-  return `${c.firstName} ${c.lastName}${c.reference ? ` (${c.reference})` : ''}`;
+function labelClient(c: { firstName: string; lastName: string }) {
+  return `${c.firstName} ${c.lastName}`.trim();
 }
 
 export function ClientFormPicker({

@@ -12,6 +12,7 @@ import {
   type TrackStep,
 } from '../lib/progressPhases';
 import { Btn, Input, Modal, Select } from './ui';
+import { PhoneField } from './PhoneField';
 import { PaymentBox, type TaskSubcontract } from './TaskSubcontractEditor';
 import { useI18n } from '../i18n/I18nContext';
 
@@ -31,6 +32,24 @@ const STATUS_LABEL = {
   current: 'En cours',
   pending: 'À faire',
 } as const;
+
+function subcontractPercent(task: TaskPhaseContext | undefined, phaseLabel: string | undefined) {
+  if (!task || !phaseLabel) return null;
+  const rows = task.subcontracts || [];
+  const phase = rows.find((item) => item.scope === 'phase' && item.phaseLabel === phaseLabel);
+  const whole = rows.find((item) => item.scope !== 'phase');
+  const contract = phase || whole;
+  if (!contract?.companyName) return null;
+  const follows = contract.follows || [];
+  const follow = follows.find((item) => item.label === phaseLabel) || (contract.scope === 'phase' ? follows[0] : undefined);
+  const raw = follow?.percent ?? (contract.scope === 'phase' ? contract.progressPct : 0) ?? 0;
+  return Math.max(0, Math.min(100, Math.round(Number(raw) || 0)));
+}
+
+function subcontractStillOpen(task: TaskPhaseContext | undefined, phaseLabel: string | undefined) {
+  const percent = subcontractPercent(task, phaseLabel);
+  return percent != null && percent < 100;
+}
 
 function stepTitle(step: TrackStep) {
   if (step.kind === 'start') return '0 % — Début';
@@ -60,6 +79,7 @@ export default function ProgressSteps({ percent, onChange, size = 'md', showLabe
   const selectedStatus = popupStage != null ? phaseStatus(p, popupStage, [0, ...stages]) : null;
   const selectedIsValidation = selectedStep?.kind === 'validation';
   const selectedIsStart = selectedStep?.kind === 'start';
+  const subcontractOpen = selectedStep?.kind === 'phase' && subcontractStillOpen(task, selectedPhase?.label);
 
   return (
     <>
@@ -76,6 +96,9 @@ export default function ProgressSteps({ percent, onChange, size = 'md', showLabe
                 ? p >= 100
                 : nearestStage(p, stages) === stage && p > 0 && p < 100;
             const lineOn = i > 0 && p > track[i - 1].percent;
+            const stPct = step.kind === 'phase' ? subcontractPercent(task, step.label) : null;
+            const stStarted = stPct != null && stPct > 0 && stPct < 100;
+            const stDone = stPct != null && stPct >= 100;
             return (
               <div key={`${step.kind}-${stage}`} className="mac-steps-item">
                 {i > 0 && (
@@ -107,9 +130,10 @@ export default function ProgressSteps({ percent, onChange, size = 'md', showLabe
                     isStart && p > 0 ? 'mac-steps-dot-done' : '',
                     isValidation && validated ? 'mac-steps-dot-validation-done' : '',
                     isValidation && !validated && isCurrent ? 'mac-steps-dot-validation-pending' : '',
-                    !isStart && !isValidation && reached && status === 'done' ? 'mac-steps-dot-done' : '',
-                    !isStart && !isValidation && reached && status !== 'done' ? 'mac-steps-dot-progress' : '',
-                    !isStart && !isValidation && isCurrent && p < 100 ? 'mac-steps-dot-current' : '',
+                    !isStart && !isValidation && ((reached && status === 'done') || stDone) ? 'mac-steps-dot-done' : '',
+                    !isStart && !isValidation && reached && status !== 'done' && !stDone ? 'mac-steps-dot-progress' : '',
+                    !isStart && !isValidation && isCurrent && p < 100 && !stDone ? 'mac-steps-dot-current' : '',
+                    stStarted ? 'mac-steps-dot-st' : '',
                     interactive || task ? 'mac-steps-dot-interactive' : '',
                   ].filter(Boolean).join(' ')}
                   onClick={() => {
@@ -134,7 +158,7 @@ export default function ProgressSteps({ percent, onChange, size = 'md', showLabe
                 >
                   {isValidation ? (
                     validated ? <ShieldCheck size={sm ? 10 : 12} strokeWidth={2.5} /> : <Flag size={sm ? 9 : 11} strokeWidth={2.5} />
-                  ) : (isStart && p > 0) || (!isStart && reached) ? (
+                  ) : (isStart && p > 0) || (!isStart && (reached || stDone)) ? (
                     <Check size={sm ? 9 : 11} strokeWidth={3} />
                   ) : null}
                 </button>
@@ -224,7 +248,18 @@ export default function ProgressSteps({ percent, onChange, size = 'md', showLabe
               {selectedStatus && onChange && !selectedIsStart && (
                 <div className="mt-3 flex flex-wrap gap-2">
                   {selectedStatus !== 'done' && (
-                    <Btn type="button" onClick={() => onChange(popupStage!)}>Marquer la phase</Btn>
+                    <Btn
+                      type="button"
+                      disabled={subcontractOpen}
+                      className={subcontractOpen ? 'opacity-40 cursor-not-allowed' : ''}
+                      title={subcontractOpen ? t('detail.stFinishBeforePhase') : undefined}
+                      onClick={() => { if (!subcontractOpen) onChange(popupStage!); }}
+                    >
+                      Marquer la phase
+                    </Btn>
+                  )}
+                  {subcontractOpen && (
+                    <p className="w-full text-[12px] text-[#9a3412]">{t('detail.stFinishBeforePhase')}</p>
                   )}
                   {selectedStatus === 'done' && (
                     <Btn type="button" variant="secondary" onClick={() => {
@@ -295,7 +330,7 @@ function PhaseSubcontractPanel({
   const phaseContract = existing.find((item) => item.scope === 'phase' && item.phaseLabel === phaseLabel);
   const wholeContract = existing.find((item) => item.scope !== 'phase');
   const current = phaseContract || null;
-  const [companies, setCompanies] = useState<string[]>([]);
+  const [companies, setCompanies] = useState<{ companyName: string; phone?: string | null }[]>([]);
   const [choice, setChoice] = useState(current ? current.companyName : wholeContract ? wholeContract.companyName : NONE);
   const [newName, setNewName] = useState('');
   const [amount, setAmount] = useState(current?.amount != null ? String(current.amount) : '');
@@ -307,16 +342,20 @@ function PhaseSubcontractPanel({
   const [savingProgress, setSavingProgress] = useState(false);
 
   useEffect(() => {
-    if (!task.chantierId) return;
-    api<{ companyName: string }[]>(`/chantiers/${task.chantierId}/subcontractors`)
-      .then((rows) => {
-        const names = [...new Set([
-          ...rows.map((row) => row.companyName),
-          ...existing.map((row) => row.companyName),
-        ].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
+    api<{ items: { companyName: string; phone?: string | null }[] }>('/entreprises')
+      .then((res) => {
+        const names = [...(res.items || [])];
+        for (const row of existing) {
+          if (row.companyName && !names.some((item) => item.companyName === row.companyName)) {
+            names.push({ companyName: row.companyName, phone: row.phone });
+          }
+        }
+        names.sort((a, b) => a.companyName.localeCompare(b.companyName, 'fr'));
         setCompanies(names);
       })
-      .catch(() => setCompanies([...new Set(existing.map((row) => row.companyName).filter(Boolean))]));
+      .catch(() => setCompanies(
+        [...new Set(existing.map((row) => row.companyName).filter(Boolean))].map((companyName) => ({ companyName })),
+      ));
   }, [task.chantierId, phaseLabel]);
 
   useEffect(() => {
@@ -333,7 +372,7 @@ function PhaseSubcontractPanel({
   }, [phaseLabel, task.progressId]);
 
   const optionNames = [...new Set([
-    ...companies,
+    ...companies.map((item) => item.companyName),
     ...existing.map((row) => row.companyName),
     current?.companyName || '',
   ].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
@@ -383,7 +422,7 @@ function PhaseSubcontractPanel({
         if (weight > 0 && pct > 0) return Math.round((total * pct) / weight * 100) / 100;
         return allLabels.length ? Math.round((total / allLabels.length) * 100) / 100 : total;
       };
-      const phases = otherPhases.map((item) => ({
+      const phases: Array<{ label: string; companyName: string; phone: string; amount: number | null; startDate: string | null; endDate: string | null }> = otherPhases.map((item) => ({
         label: String(item.phaseLabel || ''),
         companyName: item.companyName,
         phone: item.phone || '',
@@ -400,7 +439,7 @@ function PhaseSubcontractPanel({
           method: 'PUT',
           body: JSON.stringify({
             mode: 'task',
-            task: { companyName, phone, amount: Number(amount || 0), startDate: startDate || null, endDate: endDate || null },
+            task: { companyName, phone, amount: amount === '' ? null : Number(amount), startDate: startDate || null, endDate: endDate || null },
           }),
         });
         const saved = updated.find((item) => item.scope !== 'phase') || updated[0];
@@ -426,7 +465,7 @@ function PhaseSubcontractPanel({
           label: phaseLabel,
           companyName,
           phone,
-          amount: Number(amount || 0),
+          amount: amount === '' ? null : Number(amount),
           startDate: startDate || null,
           endDate: endDate || null,
         });
@@ -452,7 +491,12 @@ function PhaseSubcontractPanel({
       <Select
         label={t('detail.stExistingCompany')}
         value={choice}
-        onChange={(e) => setChoice(e.target.value)}
+        onChange={(e) => {
+          const next = e.target.value;
+          setChoice(next);
+          const found = companies.find((item) => item.companyName === next);
+          if (found?.phone) setPhone(found.phone);
+        }}
       >
         <option value={NONE}>{t('detail.stStandard')}</option>
         {optionNames.map((name) => (
@@ -470,7 +514,7 @@ function PhaseSubcontractPanel({
       )}
       {stOn && (
         <div className="grid gap-2 sm:grid-cols-2">
-          <Input label={t('fields.phone')} value={phone} onChange={(e) => setPhone(e.target.value)} />
+          <PhoneField label={t('fields.phone')} value={phone} onChange={setPhone} />
           <Input label={t('detail.stAmount')} type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} />
           <Input label={t('detail.stFrom')} type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
           <Input label={t('detail.stTo')} type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />

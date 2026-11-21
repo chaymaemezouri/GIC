@@ -1,6 +1,5 @@
 import { useI18n } from '../i18n/I18nContext';
 import { occupancyForDeal, propertyDealOf } from '../lib/propertyDeal';
-import { isBankPaymentMode } from '../lib/paymentMode';
 import { uploadDocument, uploadForm } from '../lib/api';
 import { DocumentFileActions } from './DocumentScanner';
 import { Input, Select, Textarea } from './ui';
@@ -89,7 +88,7 @@ export function saleToForm(s: Record<string, unknown>): SaleFormData {
     paymentPlan: s.paymentPlan === 'echeancier' || (Array.isArray(s.schedules) && (s.schedules as unknown[]).length > 0 && s.paymentPlan !== 'avance')
       ? 'echeancier'
       : 'avance',
-    contractType: String(s.contractType || 'compromis'),
+    contractType: (s.contractType === 'promesse' ? 'reservation' : String(s.contractType || 'compromis')),
     description: String(s.description || ''),
     contractDate: dateField(s.contractDate) || new Date().toISOString().slice(0, 10),
     status: String(s.status || 'en_cours'),
@@ -112,9 +111,6 @@ export function saleFormToCreateBody(f: SaleFormData) {
     salePrice: f.salePrice,
     discount: f.discount,
     advance: f.advance,
-    advancePaid: f.advancePaid,
-    advanceMode: f.advanceMode || 'especes',
-    advanceBank: f.advanceBank || null,
     paymentPlan: f.paymentPlan === 'echeancier' ? 'echeancier' : 'avance',
     contractType: f.contractType,
     description: f.description || null,
@@ -220,7 +216,7 @@ export function SaleFormFields({
                 if (!(p.status === 'disponible' || p.status === 'réservé' || p.id === form.propertyId)) return false;
                 return propertyDealOf(p) === 'vente';
               }).map((p) => (
-                <option key={p.id} value={p.id}>{p.reference} — {p.name}</option>
+                <option key={p.id} value={p.id}>{p.name}</option>
               ))}
             </Select>
           )}
@@ -270,59 +266,7 @@ export function SaleFormFields({
         <>
           <Input label={t('fields.advanceMad')} type="number" min="0" value={form.advance} onChange={(e) => setForm({ ...form, advance: e.target.value })} disabled={editMode} />
           {!editMode && (
-            <Input
-              label={t('fields.advancePaidMad')}
-              type="number"
-              min="0"
-              max={form.advance || undefined}
-              value={form.advancePaid}
-              onChange={(e) => setForm({ ...form, advancePaid: e.target.value })}
-            />
-          )}
-          {!editMode && Number(form.advance) > 0 && (
-            <p className="sm:col-span-2 -mt-1 text-[11px] text-gic-muted">
-              {t('fields.advancePaidHint')}
-              {' '}
-              {t('fields.advanceComplement')} :{' '}
-              <span className="font-medium text-gic-ink">
-                {Math.max(0, Number(form.advance) - (form.advancePaid === '' ? Number(form.advance) : Number(form.advancePaid) || 0)).toLocaleString('fr-MA')} MAD
-              </span>
-            </p>
-          )}
-          {(Number(form.advance) > 0 || editMode) && (
-            <>
-              <Select
-                label={t('fields.advancePaymentMode')}
-                value={form.advanceMode}
-                onChange={(e) => setForm({ ...form, advanceMode: e.target.value, advanceBank: isBankPaymentMode(e.target.value) ? form.advanceBank : '' })}
-                disabled={editMode}
-              >
-                <option value="especes">{t('fields.modeCash')}</option>
-                <option value="cheque">{t('fields.modeCheck')}</option>
-                <option value="virement_national">{t('fields.modeTransferNational')}</option>
-                <option value="virement_international">{t('fields.modeTransferInternational')}</option>
-                <option value="carte">{t('fields.modeCard')}</option>
-                <option value="mandat">{t('fields.modeMandate')}</option>
-              </Select>
-              {isBankPaymentMode(form.advanceMode) && (
-                <Input
-                  label={t('fields.bankRef')}
-                  value={form.advanceBank}
-                  onChange={(e) => setForm({ ...form, advanceBank: e.target.value })}
-                  disabled={editMode}
-                />
-              )}
-              {!editMode && (
-                <div className={isBankPaymentMode(form.advanceMode) ? '' : 'sm:col-span-2'}>
-                  <label className="mb-1 block text-[11px] font-medium text-gic-muted">{t('fields.advanceProof')}</label>
-                  <DocumentFileActions
-                    accept=".pdf,.jpg,.jpeg,.png,.webp"
-                    inputClassName="min-w-[12rem] flex-1 text-[12px] file:mr-2 file:rounded-full file:border-0 file:bg-white file:px-3 file:py-1.5 file:text-[12px] file:font-medium file:border file:border-gic-border"
-                    onChange={(e) => setForm({ ...form, advanceProof: e.target.files?.[0] || null })}
-                  />
-                </div>
-              )}
-            </>
+            <p className="sm:col-span-2 -mt-1 text-[11px] text-gic-muted">{t('fields.advancePaidLater')}</p>
           )}
         </>
       )}
@@ -344,7 +288,7 @@ export function SaleFormFields({
       <Input label={t('fields.contractDate')} type="date" value={form.contractDate} onChange={(e) => setForm({ ...form, contractDate: e.target.value })} />
       <Select label={t('fields.contractType')} value={form.contractType} onChange={(e) => setForm({ ...form, contractType: e.target.value })}>
         <option value="compromis">{t('fields.compromis')}</option>
-        <option value="promesse">{t('fields.promesse')}</option>
+        <option value="reservation">{t('fields.reservation')}</option>
         <option value="acte">{t('fields.acteAuthentique')}</option>
       </Select>
       <Select label={t('fields.propertyStatus')} value={form.propertyStatus === 'loué' ? 'vendu' : form.propertyStatus} onChange={(e) => setForm({ ...form, propertyStatus: e.target.value })}>

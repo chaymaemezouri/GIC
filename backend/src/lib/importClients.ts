@@ -1,5 +1,5 @@
-import * as XLSX from 'xlsx';
 import { prisma } from './prisma.js';
+import { mapRows, type ColumnSpec } from './excelColumns.js';
 import { nextReference } from './references.js';
 import { cinOwnerLabel } from './uniqueness.js';
 import { rememberCin, takeCinDuplicate, type ImportDuplicate, type SeenPerson } from './importDuplicates.js';
@@ -26,6 +26,7 @@ export async function importClientRows(rows: ClientImportRow[]) {
     const { firstName, lastName, email, phone1, identityNumber } = row;
     if (!firstName || !lastName || !email) {
       skipped++;
+      errors.push(`Ligne ${line} : prénom, nom ou e-mail manquant`);
       continue;
     }
     const contactError = requiredCinPhoneError({
@@ -98,53 +99,20 @@ export function parseCsvClientRows(csv: string): ClientImportRow[] {
     });
 }
 
+const CLIENT_COLUMNS: ColumnSpec[] = [
+  { key: 'firstName', aliases: ['prenom', 'firstname'], fallback: 0 },
+  { key: 'lastName', aliases: ['nom', 'lastname'], avoid: ['prenom'], fallback: 1 },
+  { key: 'email', aliases: ['email', 'e-mail', 'mail'], fallback: 2 },
+  { key: 'phone1', aliases: ['telephone 1', 'telephone', 'tel 1', 'tel1', 'gsm', 'portable', 'mobile', 'phone', 'tel'], fallback: 3 },
+  { key: 'identityNumber', aliases: ['cin', 'n piece', 'piece', 'n cin'], avoid: ['type'], fallback: 4 },
+];
+
 export function parseExcelClientRows(buffer: Buffer): ClientImportRow[] {
-  const wb = XLSX.read(buffer, { type: 'buffer' });
-  const sheet = wb.Sheets[wb.SheetNames[0]];
-  if (!sheet) return [];
-
-  const raw = XLSX.utils.sheet_to_json<(string | number)[]>(sheet, { header: 1, defval: '' });
-  if (!raw.length) return [];
-
-  const header = raw[0].map((c) => String(c).toLowerCase().trim());
-  const hasHeader =
-    header.some((h) => h.includes('prénom') || h.includes('prenom')) ||
-    header.some((h) => h.includes('nom')) ||
-    header.some((h) => h.includes('email'));
-
-  const dataRows = hasHeader ? raw.slice(1) : raw;
-  const col = (names: string[]) => {
-    for (const n of names) {
-      const i = header.indexOf(n);
-      if (i >= 0) return i;
-    }
-    return -1;
-  };
-
-  if (hasHeader) {
-    const iFirst = col(['prénom', 'prenom', 'firstname']);
-    const iLast = col(['nom', 'lastname']);
-    const iEmail = col(['email', 'e-mail', 'mail']);
-    const iPhone = col(['téléphone', 'telephone', 'tel', 'phone', 'tél']);
-    const iCin = col(['cin', 'n° pièce', 'piece', 'identité', 'identite']);
-    return dataRows
-      .filter((r) => r.some((c) => String(c).trim()))
-      .map((r) => ({
-        firstName: String(iFirst >= 0 ? r[iFirst] : r[0] ?? '').trim(),
-        lastName: String(iLast >= 0 ? r[iLast] : r[1] ?? '').trim(),
-        email: String(iEmail >= 0 ? r[iEmail] : r[2] ?? '').trim(),
-        phone1: String(iPhone >= 0 ? r[iPhone] : r[3] ?? '').trim(),
-        identityNumber: String(iCin >= 0 ? r[iCin] : r[4] ?? '').trim() || undefined,
-      }));
-  }
-
-  return dataRows
-    .filter((r) => r.some((c) => String(c).trim()))
-    .map((r) => ({
-      firstName: String(r[0] ?? '').trim(),
-      lastName: String(r[1] ?? '').trim(),
-      email: String(r[2] ?? '').trim(),
-      phone1: String(r[3] ?? '').trim(),
-      identityNumber: String(r[4] ?? '').trim() || undefined,
-    }));
+  return mapRows(buffer, CLIENT_COLUMNS).map((row) => ({
+    firstName: row.firstName,
+    lastName: row.lastName,
+    email: row.email,
+    phone1: row.phone1,
+    identityNumber: row.identityNumber || undefined,
+  }));
 }

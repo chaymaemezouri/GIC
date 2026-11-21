@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Building2, ChevronLeft, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
 import { api, formatDate, formatMad } from '../lib/api';
 import { Btn, Input, MacActionBtn, Modal, Select, TableWrap, Td, Th } from './ui';
+import { PhoneField } from './PhoneField';
 import { useI18n } from '../i18n/I18nContext';
 import { paymentPhaseOf } from './TaskSubcontractEditor';
 import ProgressSteps from './ProgressSteps';
@@ -196,6 +197,7 @@ export function SubcontractContractView({
                 <option value="especes">{t('fields.modeCash')}</option>
                 <option value="virement">{t('fields.modeTransfer')}</option>
                 <option value="cheque">{t('fields.modeCheck')}</option>
+                <option value="versement">{t('fields.modeVersement')}</option>
               </Select>
               <Select label={t('detail.stPayKind')} value={payKind} onChange={(e) => changePayKind(e.target.value)}>
                 <option value="avance">{t('columns.advance')}</option>
@@ -557,7 +559,7 @@ export function ChantierSubcontractorsPanel({ chantierId }: { chantierId: string
             </Select>
           )}
           <Input label={t('fields.companyRequired')} required value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} />
-          <Input label={t('fields.phone')} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+          <PhoneField label={t('fields.phone')} value={form.phone} onChange={(phone) => setForm({ ...form, phone })} />
           <Input label={t('fields.contractAmountMad')} type="number" min="0" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
           <Input label={t('fields.remark')} value={form.remark} onChange={(e) => setForm({ ...form, remark: e.target.value })} />
         </form>

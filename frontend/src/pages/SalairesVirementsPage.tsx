@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Printer, Plus, Trash2, RefreshCw, Building2, Users, HardHat, CheckSquare, Square,
 } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, formatMad } from '../lib/api';
 import { marocBankSelectOptions } from '../lib/marocBanks';
 import {
   printBankTransferList,
@@ -199,6 +199,7 @@ export default function SalairesVirementsPage({ embedded = false }: { embedded?:
                   <Th mac>{t('columns.type')}</Th>
                   <Th mac>{t('columns.bank')}</Th>
                   <Th mac>{t('columns.rib')}</Th>
+                  <Th mac>{t('pointageMgmt.netToPay')}</Th>
                 </tr>
               </thead>
               <tbody>
@@ -220,6 +221,7 @@ export default function SalairesVirementsPage({ embedded = false }: { embedded?:
                     </Td>
                     <Td mac className="mac-table-muted text-[11px]">{p.bankName || '—'}</Td>
                     <Td mac className="font-mono text-[11px]">{p.rib || '—'}</Td>
+                    <Td mac className="font-medium">{formatMad(p.amount)}</Td>
                   </tr>
                 ))}
               </tbody>
@@ -258,6 +260,7 @@ export default function SalairesVirementsPage({ embedded = false }: { embedded?:
                   <Th mac>{t('columns.name')}</Th>
                   <Th mac>{t('columns.cin')}</Th>
                   <Th mac>{t('columns.bankRib')}</Th>
+                  <Th mac>{t('pointageMgmt.netToPay')}</Th>
                   <Th mac aria-label={t('common.remove')} />
                 </tr>
               </thead>
@@ -279,6 +282,7 @@ export default function SalairesVirementsPage({ embedded = false }: { embedded?:
                       <span className="text-[11px]">{p.bankName || '—'}</span>
                       <span className="block font-mono text-[11px] font-medium">{p.rib || '—'}</span>
                     </Td>
+                    <Td mac className="font-medium">{formatMad(p.amount)}</Td>
                     <Td mac>
                       <button
                         type="button"
@@ -294,7 +298,10 @@ export default function SalairesVirementsPage({ embedded = false }: { embedded?:
             </TableWrap>
           )}
           {selected.length > 0 && (
-            <div className="px-4 py-3 border-t border-gic-border/80 flex flex-wrap gap-2 justify-end">
+            <div className="px-4 py-3 border-t border-gic-border/80 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[13px] font-semibold text-gic-ink">
+                {t('pointageMgmt.netToPay')} {formatMad(selected.reduce((sum, person) => sum + (Number(person.amount) || 0), 0))}
+              </p>
               <Btn icon={Printer} onClick={printList}>
                 {t('actions.printList', { count: selected.length })}
               </Btn>

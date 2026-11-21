@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { nextReference } from '../lib/references.js';
 import { ensureExploitationUsage, plannedCostOf, suggestAssignmentCost } from '../lib/enginCosts.js';
+import { saveEnginPurchaseLink } from './engins.js';
 import { audit } from '../lib/audit.js';
 import { notifyAllAdmins } from '../lib/notifications.js';
 import { sendExcel } from '../lib/exportExcel.js';
@@ -88,6 +89,15 @@ function buildPurchaseWhere(f: Filters, opts: { ignoreStatus?: boolean } = {}): 
               { responsible: { contains: f.q } },
               { lines: { some: { OR: [{ product: { contains: f.q } }, { reference: { contains: f.q } }] } } },
               { supplier: { companyName: { contains: f.q } } },
+              { supplier: { contactName: { contains: f.q } } },
+              { author: { contains: f.q } },
+              { paymentMode: { contains: f.q } },
+              { status: { contains: f.q } },
+              { purchaseType: { contains: f.q } },
+              { tranche: { contains: f.q } },
+              { chantier: { name: { contains: f.q } } },
+              { project: { name: { contains: f.q } } },
+              { project: { reference: { contains: f.q } } },
             ],
           }
         : {},
@@ -99,7 +109,7 @@ function buildPurchaseWhere(f: Filters, opts: { ignoreStatus?: boolean } = {}): 
       f.supplierId ? { supplierId: f.supplierId } : {},
       f.chantierId ? { chantierId: f.chantierId } : {},
       f.tranche ? { tranche: f.tranche } : {},
-      f.purchaseType && ['outil', 'materiel', 'marchandise'].includes(f.purchaseType) ? { purchaseType: f.purchaseType } : {},
+      f.purchaseType && ['outil', 'materiel', 'marchandise', 'engin'].includes(f.purchaseType) ? { purchaseType: f.purchaseType } : {},
       f.paymentStatus === 'a_payer'
         ? { paymentStatus: { in: ['non_paye', 'partiel'] } }
         : f.paymentStatus
@@ -127,7 +137,7 @@ function validPaymentMode(mode: unknown) {
 
 function parsePurchaseType(value: unknown) {
   const s = String(value || '');
-  return s === 'outil' || s === 'materiel' ? s : 'marchandise';
+  return s === 'outil' || s === 'materiel' || s === 'engin' ? s : 'marchandise';
 }
 
 async function createCatalogFromPurchase(purchase: {
@@ -139,22 +149,26 @@ async function createCatalogFromPurchase(purchase: {
   projectId: string | null;
   date: Date;
 }, lines: { product: string; quantity: number; amountTTC: number }[]) {
-  if (purchase.purchaseType !== 'outil' && purchase.purchaseType !== 'materiel') return;
+  if (!['outil', 'materiel', 'engin'].includes(purchase.purchaseType)) return;
   const chantier = purchase.chantierId
     ? await prisma.chantier.findUnique({ where: { id: purchase.chantierId }, select: { name: true } })
     : null;
   for (const line of lines) {
-    const code = await nextReference('MAT');
+    const isEngin = purchase.purchaseType === 'engin';
+    const code = await nextReference(isEngin ? 'ENG' : 'MAT');
     const engin = await prisma.engin.create({
       data: {
         code,
-        kind: 'materiel',
+        kind: purchase.purchaseType === 'engin' ? 'engin' : 'materiel',
+        ownershipType: 'achete',
+        acquisitionDate: purchase.date,
         designation: line.quantity > 1 ? `${line.product} × ${line.quantity}` : line.product,
         purchasePrice: line.amountTTC,
         status: purchase.chantierId ? 'en_exploitation' : 'disponible',
         location: chantier?.name || `Achat ${purchase.reference}`,
       },
     });
+    await saveEnginPurchaseLink(engin.id, 'achete', purchase.id);
     if (purchase.chantierId) {
       const suggestion = suggestAssignmentCost(engin, purchase.date);
       const cost = {
@@ -373,7 +387,7 @@ async function exportRows(req: Request) {
   return purchases.map((p) => ({
     Référence: p.reference,
     Date: p.date.toISOString().slice(0, 10),
-    Type: p.purchaseType === 'outil' ? 'Outils' : p.purchaseType === 'materiel' ? 'Matériel' : 'Marchandises',
+    Type: p.purchaseType === 'outil' ? 'Outils' : p.purchaseType === 'materiel' ? 'Matériel' : p.purchaseType === 'engin' ? 'Engin' : 'Marchandises',
     Désignation: p.designation,
     Famille: p.family || '',
     Fournisseur: p.supplier?.companyName || '',

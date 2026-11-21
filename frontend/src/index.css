@@ -3099,6 +3099,16 @@ button.mac-avatar img {
   box-shadow: 0 0 0 3px rgba(255, 149, 0, 0.22);
 }
 
+.mac-steps-dot-st {
+  background: #007aff;
+  border-color: #007aff;
+  color: #fff;
+}
+
+.mac-steps-dot-st.mac-steps-dot-current {
+  box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.22);
+}
+
 .mac-steps-dot-validation {
   width: 22px;
   height: 22px;
@@ -3164,6 +3174,24 @@ button.mac-avatar img {
 
 .mac-task-row:first-child {
   padding-top: 0;
+}
+
+.mac-task-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  color: #8e8e93;
+  cursor: grab;
+  flex-shrink: 0;
+}
+
+.mac-task-grip:active {
+  cursor: grabbing;
+}
+
+.mac-task-row-over {
+  background: rgba(0, 122, 255, 0.06);
 }
 
 .mac-task-meta {
@@ -4518,7 +4546,59 @@ button.mac-avatar img {
 .mac-structure-name {
   font-size: 13px;
   font-weight: 600;
-  color: var(--color-gic-ink);
+  color: #1d1d1f;
+}
+
+.mac-tranche-open {
+  position: relative;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  text-align: start;
+}
+
+.mac-tranche-open:hover .mac-structure-name {
+  color: #007aff;
+}
+
+.mac-structure-label {
+  position: relative;
+}
+
+.mac-tranche-pop {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(280px, 70vw);
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+  text-align: start;
+}
+
+.mac-tranche-pop-title {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1d1d1f;
+}
+
+.mac-tranche-pop p {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 3px 0;
+  font-size: 12px;
+  color: #1d1d1f;
+}
+
+.mac-tranche-pop p span {
+  color: #636366;
 }
 
 .mac-structure-count {
@@ -4582,20 +4662,67 @@ button.mac-avatar img {
 .mac-structure-unit {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   width: 100%;
-  padding: 6px 8px;
+  padding: 2px 4px 2px 2px;
   border-radius: 8px;
-  border: none;
   background: #fff;
+  font-size: 11px;
+}
+
+.mac-structure-unit-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
   text-align: left;
   cursor: pointer;
   font-size: 11px;
-  transition: background 0.12s ease;
 }
 
-.mac-structure-unit:hover {
+.mac-structure-unit-open:hover {
   background: rgba(0, 122, 255, 0.06);
+}
+
+.mac-structure-unit-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #ff9500;
+  cursor: pointer;
+}
+
+.mac-structure-unit-edit:hover {
+  background: rgba(255, 149, 0, 0.12);
+}
+
+.mac-structure-unit-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #ff3b30;
+  cursor: pointer;
+}
+
+.mac-structure-unit-delete:hover {
+  background: rgba(255, 59, 48, 0.1);
 }
 
 .mac-structure-unit-ref {

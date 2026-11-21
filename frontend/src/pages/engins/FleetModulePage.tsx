@@ -5,12 +5,13 @@ import { api, formatDate, uploadDocument, type PaginatedResponse } from '../../l
 import { appAlert } from '../../lib/dialog';
 import { FilePieceLinks, formatSize } from '../../lib/documentDisplay';
 import { ActionBadge, auditActionLabel, auditEntityLabel, formatAuditDateTime } from '../../lib/auditDisplay';
-import { enginLabel, errorMessage, queryString } from '../../lib/engins';
+import { enginChoiceLabel, enginLabel, errorMessage, queryString } from '../../lib/engins';
 import { fetchAllRows, printRows } from '../../lib/listPrint';
 import { useRowSelection } from '../../hooks/useRowSelection';
 import { useI18n } from '../../i18n/I18nContext';
 import { Btn, Card, EmptyState, Input, MacDateInput, MacSearch, MacSelect, Modal, PageHeader, Pagination, Select, TableWrap, Td, Th } from '../../components/ui';
 import { DocumentFileActions } from '../../components/DocumentScanner';
+import { DocumentExpiryField } from '../../components/DocumentExpiryField';
 import { SelectAllTh, SelectTd, SelectionBar } from '../../components/RowSelection';
 import { AssignmentsPanel } from '../../components/engins/Assignments';
 import { ExpensePanel, FuelPanel, UsagePanel } from '../../components/engins/Logs';
@@ -22,7 +23,7 @@ export default function FleetModulePage({ section }: { section: FleetSection }) 
   const { t } = useI18n();
   return (
     <div className="space-y-3">
-      <PageHeader mac title={t(`fleet.nav.${section}`)} subtitle={t(`fleet.pages.${section}Subtitle`)} backTo={false} />
+      <PageHeader mac title={t(`fleet.nav.${section}`)} subtitle={t(`fleet.pages.${section}Subtitle`)} />
       {section === 'affectations' && <AssignmentsPanel toolbar showKpis lockKind="engin" />}
       {section === 'retours' && <AssignmentsPanel toolbar showKpis initialStatus="actifs" returnFocus lockKind="engin" />}
       {section === 'utilisation' && <UsagePanel toolbar showKpis />}
@@ -137,7 +138,7 @@ function FleetDocuments() {
             value={enginId}
             onChange={setEnginId}
             className="w-48 shrink-0"
-            options={[{ value: '', label: t('fleet.filters.allEngins') }, ...engins.map((e) => ({ value: e.id, label: [e.code, e.designation || e.brand].filter(Boolean).join(' — ') }))]}
+            options={[{ value: '', label: t('fleet.filters.allEngins') }, ...engins.map((e) => ({ value: e.id, label: enginChoiceLabel(e) }))]}
           />
           <MacSelect
             value={category}
@@ -212,13 +213,13 @@ function FleetDocuments() {
         <form id="fleet-doc-form" onSubmit={submitUpload} className="grid gap-3">
           <Select label={`${t('fleet.fields.engin')} *`} required value={upload.enginId} onChange={(e) => setUpload({ ...upload, enginId: e.target.value })}>
             <option value="">—</option>
-            {engins.map((e) => <option key={e.id} value={e.id}>{[e.code, e.designation || e.brand].filter(Boolean).join(' — ')}</option>)}
+            {engins.map((e) => <option key={e.id} value={e.id}>{enginChoiceLabel(e)}</option>)}
           </Select>
           <Select label={t('fleet.fields.category')} value={upload.category} onChange={(e) => setUpload({ ...upload, category: e.target.value })}>
             {DOC_CATEGORIES.map((c) => <option key={c} value={c}>{catLabel(c)}</option>)}
           </Select>
           <Input label={t('fleet.fields.documentName')} value={upload.name} onChange={(e) => setUpload({ ...upload, name: e.target.value })} />
-          <Input label={t('fleet.fields.expiry')} type="date" value={upload.expiresAt} onChange={(e) => setUpload({ ...upload, expiresAt: e.target.value })} />
+          <DocumentExpiryField value={upload.expiresAt} onChange={(expiresAt) => setUpload({ ...upload, expiresAt })} />
           <div>
             <span className="mb-1 block text-[11px] font-medium text-gic-muted">{t('fleet.fields.file')} *</span>
             <DocumentFileActions

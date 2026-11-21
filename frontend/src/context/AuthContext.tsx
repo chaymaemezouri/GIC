@@ -14,6 +14,7 @@ export type User = {
   lastLoginAt?: string | null;
   createdAt?: string;
   sidebarPrefs?: SidebarPrefs | null;
+  accessModules?: string[] | null;
 };
 
 type LoginResult = { requires2FA: true; pendingToken: string } | { token: string; user: User };

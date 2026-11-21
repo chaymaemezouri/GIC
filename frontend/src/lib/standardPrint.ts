@@ -1,4 +1,6 @@
-import { escHtml, printWithCompany } from './companyPrint';
+import { escHtml } from './companyPrint';
+import { requestPrintChoice } from '../components/PrintChoiceModal';
+import type { PrintSection } from './printBlocks';
 
 export function standardTableHtml(intro: string, headers: string[], rows: string[][]) {
   const head = headers.map((h) => `<th>${escHtml(h)}</th>`).join('');
@@ -12,5 +14,24 @@ export function signatureSlotsHtml() {
 }
 
 export function printStandardTable(title: string, intro: string, headers: string[], rows: string[][]) {
-  return printWithCompany({ title, bodyHtml: standardTableHtml(intro, headers, rows) });
+  const sections: PrintSection[] = [
+    { id: 'intro', label: intro.trim().slice(0, 80) || title, html: `<p>${escHtml(intro)}</p>` },
+    ...headers.map((header, index) => ({ id: `col-${index}`, label: header, html: '' })),
+    { id: 'sign', label: 'Signatures', html: signatureSlotsHtml() },
+  ];
+  requestPrintChoice({
+    title,
+    sections,
+    compose: (chosen) => {
+      const ids = new Set(chosen.map((section) => section.id));
+      const cols = headers.map((header, index) => ({ header, index })).filter((col) => ids.has(`col-${col.index}`));
+      const table = cols.length
+        ? `<table><thead><tr>${cols.map((col) => `<th>${escHtml(col.header)}</th>`).join('')}</tr></thead><tbody>${
+          rows.map((row) => `<tr>${cols.map((col) => `<td>${escHtml(row[col.index] ?? '')}</td>`).join('')}</tr>`).join('')
+          || '<tr><td>—</td></tr>'
+        }</tbody></table>`
+        : '';
+      return `${ids.has('intro') ? `<p>${escHtml(intro)}</p>` : ''}${table}${ids.has('sign') ? signatureSlotsHtml() : ''}`;
+    },
+  });
 }

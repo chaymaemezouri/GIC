@@ -8,6 +8,7 @@ import {
 import { api, downloadCsv, downloadExcel, uploadForm, type PaginatedResponse } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import MacProfilePhoto from '../components/MacProfilePhoto';
+import { PhoneField } from '../components/PhoneField';
 import { roleLabel, canAccessRoute } from '../lib/permissions';
 import { ActionBadge, AUDIT_ACTION_FILTERS, AUDIT_ENTITY_FILTERS, auditActionLabel, auditEntityLabel, auditEntityLink, formatAuditDateTime } from '../lib/auditDisplay';
 import { DEFAULT_RAIL_PATHS, buildNavCatalog, settingsAdminItems } from '../lib/navConfig';
@@ -165,7 +166,7 @@ export default function ParametresPage() {
 
   const navCatalog = useMemo(() => buildNavCatalog(), []);
   const catalogForRole = useMemo(
-    () => (user ? getCatalogForRole(user.role) : []),
+    () => (user ? getCatalogForRole(user.role, user.accessModules) : []),
     [user],
   );
   const availableModules = useMemo(
@@ -173,7 +174,7 @@ export default function ParametresPage() {
     [catalogForRole, railPaths],
   );
   const adminModules = useMemo(
-    () => (user ? settingsAdminItems.filter((item) => canAccessRoute(user.role, item.to)) : []),
+    () => (user ? settingsAdminItems.filter((item) => canAccessRoute(user.role, item.to, user.accessModules)) : []),
     [user],
   );
 
@@ -350,6 +351,7 @@ export default function ParametresPage() {
           bankName: 'Attijariwafa Bank',
           rib: '007 780 0001234567890123 45',
           category: 'Exemple',
+          amount: 3200,
         },
         {
           id: 'demo2',
@@ -360,6 +362,7 @@ export default function ParametresPage() {
           bankName: 'CIH Bank',
           rib: '230 780 0009876543210987 65',
           category: 'Exemple',
+          amount: 8500,
         },
       ],
       company,
@@ -1019,10 +1022,10 @@ export default function ParametresPage() {
                     value={company.address}
                     onChange={(e) => setCompany({ ...company, address: e.target.value })}
                   />
-                  <Input
+                  <PhoneField
                     label={t('fields.phone')}
                     value={company.phone}
-                    onChange={(e) => setCompany({ ...company, phone: e.target.value })}
+                    onChange={(phone) => setCompany({ ...company, phone })}
                   />
                   <Input
                     label={t('fields.email')}

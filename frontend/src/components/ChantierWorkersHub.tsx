@@ -1,7 +1,7 @@
 import { appAlert } from '../lib/dialog';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Check, Clock, PauseCircle, SlidersHorizontal, Users, Wallet } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CalendarDays, Check, Clock, PauseCircle, SlidersHorizontal } from 'lucide-react';
 import { api, fetchWorkforceList, formatDate, formatMad } from '../lib/api';
 import { CHAUFFEUR_CATEGORY, workforceDetailPathForCategory } from '../lib/workforceScope';
 import { Btn, KpiCard, MacDateInput, MacSearch, Modal, Select, TableWrap, Tabs, Td, Th } from './ui';
@@ -208,7 +208,7 @@ export function ChantierWorkersHub({
     const needle = q.trim().toLowerCase();
     return rows.filter((a) => {
       if (filter === 'whole' && a.tranche) return false;
-      if (filter !== 'all' && filter !== 'whole' && a.tranche !== filter) return false;
+      if (filter !== 'all' && filter !== 'whole' && a.tranche && a.tranche !== filter) return false;
       if (!needle) return true;
       return `${a.workforce.firstName} ${a.workforce.lastName} ${a.workforce.category || ''}`.toLowerCase().includes(needle);
     });
@@ -234,9 +234,7 @@ export function ChantierWorkersHub({
 
   const synthesisTotals = useMemo(() => ({
     pointages: visibleSessions.length,
-    workers: visibleSessions.reduce((sum, row) => sum + row.linesCount, 0),
-    days: visibleSessions.reduce((sum, row) => sum + row.totalDays, 0),
-    net: visibleSessions.reduce((sum, row) => sum + sessionNet(row), 0),
+    days: new Set(visibleSessions.map((row) => isoDay(row.date))).size,
   }), [visibleSessions]);
 
   const sourceWorkers = useMemo(() => visibleOf(assignments, sourceFilter, query), [assignments, sourceFilter, query]);
@@ -406,11 +404,9 @@ export function ChantierWorkersHub({
 
       {section === 'synthese' && (
         <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 max-w-xl">
             <KpiCard title={t('siteOps.attendance')} value={synthesisTotals.pointages} icon={Clock} compact />
-            <KpiCard title={t('tabs.workers')} value={synthesisTotals.workers} icon={Users} compact />
-            <KpiCard title={t('columns.workDays')} value={synthesisTotals.days.toFixed(1)} icon={Clock} compact />
-            <KpiCard title={t('pointageMgmt.netToPay')} value={formatMad(synthesisTotals.net)} icon={Wallet} compact />
+            <KpiCard title={t('siteOps.pointedDays')} value={synthesisTotals.days} icon={CalendarDays} compact />
           </div>
           {visibleSessions.length === 0 ? (
             <p className="py-6 text-[12px] text-gic-muted text-center">{t('msg.emptyAttendanceOnSite')}</p>

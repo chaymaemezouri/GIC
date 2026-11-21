@@ -8,7 +8,7 @@ import {
 import {
   api, downloadCsv, downloadExcel, formatDate, formatMad, type PaginatedResponse,
 } from '../lib/api';
-import { chantierTrancheLabel, enginLabel, errorMessage, fleetStatusLabel, type EnginRef } from '../lib/engins';
+import { chantierTrancheLabel, enginChoiceLabel, enginLabel, errorMessage, fleetStatusLabel, type EnginRef } from '../lib/engins';
 import {
   Btn, Card, EmptyState, KpiCard, MacActionBtn, MacDateInput, MacSearch, MacSelect,
   PageHeader, Pagination, TableWrap, Td, Th,
@@ -242,7 +242,6 @@ export default function MaintenancePage({ kind: fixedKind }: { kind?: Kind } = {
       <PageHeader
         mac
         title={title}
-        backTo={fixedKind ? false : undefined}
         subtitle={subtitle}
         actions={
           <>
@@ -311,7 +310,7 @@ export default function MaintenancePage({ kind: fixedKind }: { kind?: Kind } = {
             <MacSelect
               value={enginFilter}
               onChange={setEnginFilter}
-              options={[{ value: '', label: t('pages.allEquipment') }, ...engins.map((e) => ({ value: e.id, label: enginLabel(e) }))]}
+              options={[{ value: '', label: t('pages.allEquipment') }, ...engins.map((e) => ({ value: e.id, label: enginChoiceLabel(e) }))]}
               className="w-56 shrink-0"
             />
             <MacSelect

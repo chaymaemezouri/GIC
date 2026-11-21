@@ -1,4 +1,5 @@
-import { extractLegacyPrintBody, printWithCompany } from '../lib/companyPrint';
+import { printFieldGrid, printTable } from '../lib/printBlocks';
+import { requestPrintChoice } from '../components/PrintChoiceModal';
 import { appAlert, appConfirm } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 
@@ -6,7 +7,7 @@ import { Link, useNavigate, useParams, useLocation } from 'react-router-dom';
 
 import { Pencil, Trash2, Printer, Wrench, Truck, Wallet, Paperclip, ExternalLink, Info, FileText, History, Eye } from 'lucide-react';
 
-import { api, formatDate, formatMad } from '../lib/api';
+import { api, formatDate, formatDateTime, formatMad } from '../lib/api';
 
 import {
 
@@ -285,31 +286,38 @@ export default function MaintenanceDetailPage() {
 
 
 
-  async function printFiche() {
-
+  function printFiche() {
     if (!item) return;
-
-
-
-    await printWithCompany({ title: `Maintenance — ${item.designation}`, bodyHtml: extractLegacyPrintBody(`<html><body style="font-family:sans-serif;padding:24px;font-size:12px">
-
-      <h1>Maintenance — GIC</h1>
-
-      <h2>${item.designation}</h2>
-
-      <p><b>Engin :</b> ${item.engin.matricule || '—'} — ${item.engin.brand || ''}</p>
-
-      <p><b>Date :</b> ${formatDate(item.date)}</p>
-
-      <p><b>Budget :</b> ${item.budget ? formatMad(item.budget) : '—'}</p>
-
-      <p><b>Responsable :</b> ${item.responsible || '—'}</p>
-
-      <p><b>Superviseur :</b> ${item.supervisor || '—'}</p>
-
-      <p><b>Remarque :</b> ${item.remark || '—'}</p>
-
-    </body></html>`, { grid: true }) });
+    const docs = item.documents || [];
+    requestPrintChoice({
+      title: `Maintenance — ${item.designation}`,
+      sections: [
+        {
+          id: 'infos',
+          label: t('tabs.informations'),
+          hint: t('msg.printAllFields'),
+          html: printFieldGrid([
+            [t('columns.designation'), item.designation],
+            [t('nav.equipment'), `${item.engin?.matricule || '—'} — ${item.engin?.brand || ''}`],
+            [t('columns.date'), formatDate(item.date)],
+            [t('fields.budget'), item.budget ? formatMad(item.budget) : ''],
+            [t('columns.manager'), item.responsible],
+            [t('fields.supervisor'), item.supervisor],
+            [t('fields.remark'), item.remark],
+          ]),
+        },
+        {
+          id: 'documents',
+          label: t('tabs.documents'),
+          hint: t('msg.printLines', { count: docs.length }),
+          html: printTable(
+            [t('columns.name'), t('columns.category')],
+            docs.map((d) => [d.name, d.category]),
+            t('msg.noData'),
+          ),
+        },
+      ],
+    });
   }
 
 
@@ -602,7 +610,7 @@ export default function MaintenanceDetailPage() {
 
                   <p className="text-[10px] text-gic-muted mt-1">
 
-                    {formatDate(h.createdAt)} · {h.user ? `${h.user.firstName} ${h.user.lastName}` : t('common.system')}
+                    {formatDateTime(h.createdAt)} · {h.user ? `${h.user.firstName} ${h.user.lastName}` : t('common.system')}
 
                   </p>
 

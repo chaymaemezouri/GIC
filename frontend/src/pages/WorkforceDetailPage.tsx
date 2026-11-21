@@ -5,7 +5,7 @@ import { alertCinDuplicate, appAlert } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Trash2, Printer, Clock, Wallet, Mail, Phone, Calendar, MapPin, Hash, FileText, User, BadgeCheck, Info as InfoIcon, History, MessageCircle, Truck } from 'lucide-react';
-import { api, formatDate, formatMad, openPrintUrl, uploadForm } from '../lib/api';
+import { api, formatDate, formatDateTime, formatMad, openPrintUrl, uploadForm } from '../lib/api';
 import { Btn, Card, KpiCard, MacActionBtn, MacDateInput, Modal, StatusPill, TableWrap, Td, Th, PageBackLink } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import { useI18n } from '../i18n/I18nContext';import { EntityDocChecklist } from '../components/EntityDocChecklist';
@@ -528,10 +528,11 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
               <>
                 <div className="mac-kpi-grid mac-kpi-grid-4 mb-4">
                   <KpiCard title={t('msg.equivalentDays')} value={salary.totalDays.toFixed(2)} icon={Clock} tone="violet" />
-                  <KpiCard title={t('columns.brut')} value={formatMad(salary.brut)} icon={Wallet} tone="emerald" />
+                  {mode !== 'main_oeuvre' && <KpiCard title={t('columns.brut')} value={formatMad(salary.brut)} icon={Wallet} tone="emerald" />}
                   <KpiCard title={t('columns.bonuses')} value={formatMad(salary.bonuses)} icon={Wallet} tone="amber" />
-                  <KpiCard title={t('columns.net')} value={formatMad(salary.net)} icon={Wallet} tone="coral" compact />
+                  <KpiCard title={t('columns.netDue')} value={formatMad(salary.net)} icon={Wallet} tone="coral" compact />
                 </div>
+                {mode !== 'main_oeuvre' && (
                 <p className="text-[12px] text-gic-muted">
                   {t('msg.brutFormula', {
                     days: salary.totalDays.toFixed(2),
@@ -540,6 +541,7 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
                     advances: formatMad(salary.advances),
                   })}
                 </p>
+                )}
               </>
             )}
             <Link to="/salaires" className="inline-block mt-3 text-[11px] text-gic-violet hover:underline">
@@ -565,7 +567,7 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
                 <tbody>
                   {history.map((h) => (
                     <tr key={h.id}>
-                      <Td mac className="mac-table-muted">{formatDate(h.createdAt)}</Td>
+                      <Td mac className="mac-table-muted">{formatDateTime(h.createdAt)}</Td>
                       <Td mac className="capitalize">{h.action}</Td>
                       <Td mac className="mac-table-muted">
                         {h.user ? `${h.user.firstName} ${h.user.lastName}` : '—'}
@@ -740,10 +742,10 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
         html: printFieldGrid([
           [t('msg.equivalentDays'), salary?.totalDays ?? ''],
           [t('fields.dailySalary'), salary ? formatMad(salary.dailySalary) : ''],
-          [t('columns.brut'), salary ? formatMad(salary.brut) : ''],
+          ...(mode === 'main_oeuvre' ? [] : [[t('columns.brut'), salary ? formatMad(salary.brut) : ''] as [string, string]]),
           [t('columns.bonuses'), salary ? formatMad(salary.bonuses) : ''],
           [t('columns.advances'), salary ? formatMad(salary.advances) : ''],
-          [t('columns.net'), salary ? formatMad(salary.net) : ''],
+          [t('columns.netDue'), salary ? formatMad(salary.net) : ''],
         ]),
       },
       {
@@ -762,7 +764,7 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
         hint: lines(history.length),
         html: printTable(
           [t('columns.date'), t('columns.action'), t('columns.details'), t('columns.user')],
-          history.map((h) => [when(h.createdAt), h.action, h.details, h.user ? `${h.user.firstName} ${h.user.lastName}` : '']),
+          history.map((h) => [formatDateTime(h.createdAt), h.action, h.details, h.user ? `${h.user.firstName} ${h.user.lastName}` : '']),
           empty,
         ),
       },

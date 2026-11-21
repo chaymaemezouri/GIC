@@ -105,29 +105,42 @@ export default function ClientsPage() {
     return qs.toString();
   }
 
-  function syncUrl(pageNum = page) {
+  function syncUrl(
+    pageNum: number,
+    params: { q: string; type: string; archived: string; sort: string; order: SortOrder },
+  ) {
     const qs = new URLSearchParams();
-    if (q) qs.set('q', q);
-    if (typeFilter) qs.set('type', typeFilter);
-    if (archivedFilter) qs.set('archived', archivedFilter);
-    if (sort !== 'createdAt') qs.set('sort', sort);
-    if (order !== 'desc') qs.set('order', order);
+    if (params.q) qs.set('q', params.q);
+    if (params.type) qs.set('type', params.type);
+    if (params.archived) qs.set('archived', params.archived);
+    if (params.sort !== 'createdAt') qs.set('sort', params.sort);
+    if (params.order !== 'desc') qs.set('order', params.order);
     if (pageNum > 1) qs.set('page', String(pageNum));
     setSearchParams(qs, { replace: true });
   }
 
   function load(
     pageNum = page,
-    overrides?: { type?: string; archived?: string; sort?: string; order?: SortOrder },
+    overrides?: { q?: string; type?: string; archived?: string; sort?: string; order?: SortOrder },
   ) {
     setLoading(true);
     setError('');
-    const statsQs = buildStatsQuery({
-      type: overrides?.type,
-      archived: overrides?.archived,
-    });
+    const qVal = overrides?.q !== undefined ? overrides.q : q;
+    const type = overrides?.type !== undefined ? overrides.type : typeFilter;
+    const archived = overrides?.archived !== undefined ? overrides.archived : archivedFilter;
+    const sortVal = overrides?.sort !== undefined ? overrides.sort : sort;
+    const orderVal = overrides?.order !== undefined ? overrides.order : order;
+    const statsQs = buildStatsQuery({ q: qVal, type, archived });
+    const qs = new URLSearchParams();
+    if (qVal) qs.set('q', qVal);
+    if (type) qs.set('type', type);
+    if (archived) qs.set('archived', archived);
+    qs.set('sort', sortVal);
+    qs.set('order', orderVal);
+    qs.set('page', String(pageNum));
+    qs.set('limit', String(PAGE_SIZE));
     Promise.all([
-      api<PaginatedClients<Client>>(`/clients?${buildListQuery(pageNum, overrides)}`),
+      api<PaginatedClients<Client>>(`/clients?${qs}`),
       api<Stats>(`/clients/stats?${statsQs}`),
     ])
       .then(([res, st]) => {
@@ -136,7 +149,7 @@ export default function ClientsPage() {
         setPages(res.pages);
         setTotal(res.total);
         setStats(st);
-        syncUrl(res.page);
+        syncUrl(res.page, { q: qVal, type, archived, sort: sortVal, order: orderVal });
       })
       .catch((err) => setError(err instanceof Error ? err.message : t('msg.serverError')))
       .finally(() => setLoading(false));
@@ -192,22 +205,36 @@ export default function ClientsPage() {
 
   async function doImport(e: React.FormEvent) {
     e.preventDefault();
-    let res: { created: number; skipped: number; errors: string[]; duplicates?: ImportDuplicateItem[] };
-    if (importMode === 'xlsx') {
-      if (!importFile) return;
-      const fd = new FormData();
-      fd.append('file', importFile);
-      res = await uploadForm('/clients/import/xlsx', fd);
-      setImportFile(null);
-    } else {
-      res = await api('/clients/import/csv', { method: 'POST', body: JSON.stringify({ csv: importCsv }) });
-      setImportCsv('');
+    try {
+      let res: { created: number; skipped: number; errors: string[]; duplicates?: ImportDuplicateItem[] };
+      if (importMode === 'xlsx') {
+        if (!importFile) return;
+        const fd = new FormData();
+        fd.append('file', importFile);
+        res = await uploadForm('/clients/import/xlsx', fd);
+        setImportFile(null);
+      } else {
+        res = await api('/clients/import/csv', { method: 'POST', body: JSON.stringify({ csv: importCsv }) });
+        setImportCsv('');
+      }
+      const detail = (res.errors || []).slice(0, 3).join(' · ');
+      setImportResult(`${t('msg.createdSkipped', { created: res.created, skipped: res.skipped })}${detail ? ` — ${detail}` : ''}`);
+      setDuplicates(res.duplicates || []);
+      if (res.errors?.length) await alertCinDuplicateLines(res.errors);
+      if (res.created > 0) {
+        setQ('');
+        setTypeFilter('');
+        setArchivedFilter('');
+        setSort('createdAt');
+        setOrder('desc');
+        load(1, { q: '', type: '', archived: '', sort: 'createdAt', order: 'desc' });
+      } else {
+        load(1);
+      }
+      setPage(1);
+    } catch (err) {
+      setImportResult(err instanceof Error ? err.message : t('msg.importError'));
     }
-    setImportResult(t('msg.createdSkipped', { created: res.created, skipped: res.skipped }));
-    setDuplicates(res.duplicates || []);
-    if (res.errors?.length) await alertCinDuplicateLines(res.errors);
-    load(1);
-    setPage(1);
   }
 
   async function confirmDelete() {
@@ -536,7 +563,7 @@ export default function ClientsPage() {
               <input type="file" accept=".xlsx,.xls" className="text-[12px]" onChange={(e) => setImportFile(e.target.files?.[0] || null)} />
             </>
           )}
-          {importResult && <p className="text-[11px] text-gic-emerald">{importResult}</p>}
+          {importResult && <p className={`text-[11px] ${importResult.startsWith('0 ') ? 'text-gic-coral' : 'text-gic-emerald'}`}>{importResult}</p>}
         </form>
       </Modal>
       <ImportDuplicatesModal items={duplicates} onClose={() => setDuplicates([])} onChanged={() => load(1)} />

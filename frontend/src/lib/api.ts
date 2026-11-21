@@ -224,6 +224,17 @@ export function formatDate(d?: string | Date | null) {
   }).format(new Date(d));
 }
 
+export function formatDateTime(d?: string | Date | null) {
+  if (!d) return '—';
+  return new Intl.DateTimeFormat('fr-MA', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(d));
+}
+
 export function downloadCsv(path: string, filename: string) {
   const token = getToken();
   fetch(`/api${path}`, {

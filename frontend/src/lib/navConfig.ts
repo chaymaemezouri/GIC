@@ -3,7 +3,7 @@ import {
   LayoutDashboard, Users, UserCircle, Building2, MapPin, Handshake, Home,
   Wallet, CreditCard, Calculator, Truck, ShoppingCart, HardHat, Cog,
   Clock, Banknote, TrendingUp, TrendingDown, FolderOpen, Settings, Shield,
-  BookOpen, UserCog, FileSearch, Bell, Car, Coins, Contact,
+  BookOpen, UserCog, FileSearch, Bell, Car, Coins, Contact, BadgeCheck,
   Package, CalendarRange, PieChart, Warehouse, Undo2, Gauge, ArrowLeftRight,
 } from 'lucide-react';
 import { isNavPathVisible } from './featureFlags';
@@ -40,6 +40,7 @@ export const navbarGroups: NavGroup[] = [
       { to: '/reconnus', label: 'nav.reconnus', icon: Contact },
       { to: '/entreprises', label: 'nav.companies', icon: Building2 },
       { to: '/fournisseurs', label: 'nav.suppliers', icon: Truck },
+      { to: '/fournisseurs/comptes', label: 'nav.supplierAccounts', icon: Banknote },
       { to: '/equipe-interne', label: 'nav.internalTeam', icon: Shield },
       { to: '/main-oeuvre', label: 'nav.workforce', icon: HardHat },
       { to: '/chauffeurs', label: 'nav.drivers', icon: Car },
@@ -71,6 +72,7 @@ export const navbarGroups: NavGroup[] = [
       { to: '/decaissements', label: 'nav.disbursements', icon: TrendingDown },
       { to: '/comptabilite', label: 'nav.accounting', icon: Calculator },
       { to: '/salaires', label: 'nav.salaries', icon: Banknote },
+      { to: '/cnss', label: 'nav.cnss', icon: BadgeCheck },
     ].filter((item) => isNavPathVisible(item.to)),
   },
   {

@@ -13,6 +13,7 @@ export const MOVEMENT_TAGS = {
   MAINTENANCE: 'GIC_MAINTENANCE:',
   CARBURANT: 'GIC_CARBURANT:',
   ENGIN_DEPENSE: 'GIC_ENGIN_DEPENSE:',
+  CNSS: 'GIC_CNSS:',
 } as const;
 
 export type CashSourceType =
@@ -23,11 +24,15 @@ export type CashSourceType =
   | 'equipe_interne'
   | 'maintenance'
   | 'carburant'
-  | 'engin_depense';
+  | 'engin_depense'
+  | 'cnss';
 
 export function accountIdForPaymentMode(mode: string | null | undefined) {
   if (mode === 'especes') return 'caisse-principale';
-  if (mode === 'virement' || mode === 'cheque' || mode === 'carte') return 'banque-principale';
+  if (
+    mode === 'virement' || mode === 'virement_national' || mode === 'virement_international'
+    || mode === 'cheque' || mode === 'carte' || mode === 'mandat' || mode === 'versement'
+  ) return 'banque-principale';
   return 'caisse-principale';
 }
 
@@ -60,6 +65,7 @@ function movementTag(sourceType: CashSourceType, sourceId: string) {
     maintenance: MOVEMENT_TAGS.MAINTENANCE,
     carburant: MOVEMENT_TAGS.CARBURANT,
     engin_depense: MOVEMENT_TAGS.ENGIN_DEPENSE,
+    cnss: MOVEMENT_TAGS.CNSS,
   };
   return `${map[sourceType]}${sourceId}`;
 }
@@ -327,6 +333,52 @@ async function staffPaymentMode(recordId: string, mode?: string | null) {
     recordId,
   );
   return rows[0]?.paymentMode || 'virement';
+}
+
+export async function syncCnssMovement(input: {
+  id: string;
+  workspaceId: string;
+  year: number;
+  month: number;
+  cnssAmount: number;
+  igrAmount: number;
+  paymentMode?: string | null;
+  paidAt?: Date | null;
+  name: string;
+  validated: boolean;
+}, req?: Request) {
+  const total = Math.round((Number(input.cnssAmount) + Number(input.igrAmount)) * 100) / 100;
+  if (!input.validated || total <= 0) {
+    await removeAutomaticMovement('cnss', input.id);
+    return null;
+  }
+  const period = `${String(input.month).padStart(2, '0')}/${input.year}`;
+  const designation = `CNSS ${input.name} — ${period}`;
+  const movement = await upsertAutomaticMovement({
+    sourceType: 'cnss',
+    sourceId: input.id,
+    date: input.paidAt || new Date(),
+    designation,
+    mode: input.paymentMode,
+    debit: total,
+    credit: 0,
+    remarkExtra: `CNSS ${input.cnssAmount} · IGR ${input.igrAmount}`,
+    req,
+  });
+  await syncOfficeCash({
+    sourceType: 'cnss',
+    sourceId: input.id,
+    workspaceId: input.workspaceId,
+    mode: input.paymentMode,
+    direction: 'sortie',
+    amount: total,
+    date: input.paidAt || new Date(),
+    designation,
+    purpose: 'travail',
+    remark: period,
+    createdBy: req?.user?.email || null,
+  });
+  return movement;
 }
 
 export async function syncStaffSalaryMovement(

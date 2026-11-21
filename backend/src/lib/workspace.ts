@@ -94,6 +94,8 @@ function sanitizeWriteData(data: unknown): unknown {
 
 function normalizeDateField(key: string, raw: unknown): Date | null | undefined {
   const optionalStamp = key === 'createdAt' || key === 'updatedAt';
+  // Absent : ne pas écrire null, sinon un champ obligatoire avec défaut (ex. début d'affectation) est rejeté.
+  if (raw === undefined) return undefined;
   if (raw == null || raw === '') return optionalStamp ? undefined : null;
   const parsed = raw instanceof Date ? raw : new Date(String(raw));
   if (Number.isNaN(parsed.getTime())) return optionalStamp ? undefined : null;

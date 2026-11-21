@@ -8,6 +8,7 @@ import {
   PAYMENT_MODES,
   chantierTrancheLabel,
   downloadRowsCsv,
+  enginChoiceLabel,
   enginLabel,
   errorMessage,
   formatMad2,
@@ -104,7 +105,7 @@ function LogToolbar({
               value={enginId}
               onChange={setEnginId}
               className="w-48 shrink-0"
-              options={[{ value: '', label: t('fleet.filters.allEngins') }, ...engins.filter((e) => !fixed.kind || e.kind === fixed.kind).map((e) => ({ value: e.id, label: [e.code, e.designation || e.brand].filter(Boolean).join(' — ') }))]}
+              options={[{ value: '', label: t('fleet.filters.allEngins') }, ...engins.filter((e) => !fixed.kind || e.kind === fixed.kind).map((e) => ({ value: e.id, label: enginChoiceLabel(e) }))]}
             />
           )}
           {!fixed.chantierId && (

@@ -110,7 +110,7 @@ export function formatSignedQty(delta: number, fallbackAbs?: number) {
   return formatQty(fallbackAbs ?? 0);
 }
 export const RETURN_CONDITIONS = ['bon', 'usure', 'a_reparer', 'hors_service'] as const;
-export const PAYMENT_MODES = ['especes', 'virement', 'cheque', 'carte'] as const;
+export const PAYMENT_MODES = ['especes', 'virement', 'cheque', 'carte', 'versement'] as const;
 
 export type CostCategory = (typeof COST_CATEGORIES)[number];
 
@@ -194,6 +194,11 @@ export type CostLine = {
   label: string;
 };
 
+export function enginChoiceLabel(e?: Partial<EnginRef> | null) {
+  if (!e) return '—';
+  return e.designation || [e.genre, e.brand].filter(Boolean).join(' ') || e.matricule || e.code || '—';
+}
+
 export function enginLabel(e?: Partial<EnginRef> | null) {
   if (!e) return '—';
   const name = e.designation || [e.genre, e.brand].filter(Boolean).join(' ') || e.matricule || '—';
@@ -276,7 +281,7 @@ export function kindLabel(kind: string | null | undefined, t: TranslateFn) {
 }
 
 export function ownershipLabel(ownership: string | null | undefined, t: TranslateFn) {
-  return t(ownership === 'loue' ? 'fleet.ownership.loue' : 'fleet.ownership.personnel');
+  return t(ownership === 'loue' ? 'fleet.ownership.loue' : ownership === 'achete' ? 'fleet.ownership.achete' : 'fleet.ownership.personnel');
 }
 
 export function chantierTrancheLabel(chantierName?: string | null, tranche?: string | null) {

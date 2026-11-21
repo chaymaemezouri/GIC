@@ -2,7 +2,11 @@ import { useI18n } from '../i18n/I18nContext';
 import { FormPhotoField, emptyPhotoFields, photoFieldsFrom } from './FormPhotoField';
 import { Input, Select, Textarea } from './ui';
 import { SALARY_PERIOD_LABELS, SALARY_PERIODS, salaryPeriodUnitLabel } from '../lib/staffSalaryPeriod';
-import { MAROC_BANKS } from '../lib/marocBanks';
+import { BankField } from './BankField';
+import { CinField } from './CinField';
+import { PhoneField } from './PhoneField';
+import { CnssField } from './CnssField';
+import { RibField } from './RibField';
 import { clampRib } from '../lib/rib';
 
 
@@ -312,10 +316,10 @@ export function InternalStaffFormFields({
       </Select>
 
       <p className="sm:col-span-2 text-[11px] font-semibold text-gic-violet uppercase tracking-wide">{t('fields.sectionContact')}</p>
-      <Input label={`${t('fields.cin')} *`} required value={form.cin} onChange={(e) => setForm({ ...form, cin: e.target.value })} />
+      <CinField label={`${t('fields.cin')} *`} value={form.cin} onChange={(cin) => setForm({ ...form, cin })} />
       <Input label={t('fields.birthDate')} type="date" value={form.birthDate} onChange={(e) => setForm({ ...form, birthDate: e.target.value })} />
-      <Input label={`${t('fields.phone1')} *`} required value={form.phone1} onChange={(e) => setForm({ ...form, phone1: e.target.value })} />
-      <Input label={t('fields.phone2')} value={form.phone2} onChange={(e) => setForm({ ...form, phone2: e.target.value })} />
+      <PhoneField label={`${t('fields.phone1')} *`} required value={form.phone1} onChange={(phone1) => setForm({ ...form, phone1 })} />
+      <PhoneField label={t('fields.phone2')} value={form.phone2} onChange={(phone2) => setForm({ ...form, phone2 })} />
       <Input label={t('fields.emergencyContact')} value={form.emergencyContact} onChange={(e) => setForm({ ...form, emergencyContact: e.target.value })} className="sm:col-span-2" />
       <Textarea label={t('fields.address')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} rows={2} className="sm:col-span-2" />
 
@@ -336,6 +340,7 @@ export function InternalStaffFormFields({
         <option value="CDI">CDI</option>
         <option value="CDD">CDD</option>
         <option value="Stage">Stage</option>
+        <option value="Préembauche">Préembauche</option>
         <option value="Freelance">Freelance</option>
       </Select>
 
@@ -358,18 +363,10 @@ export function InternalStaffFormFields({
         <option value="false">{t('fields.notDeclared')}</option>
         <option value="true">{t('fields.declared')}</option>
       </Select>
-      <Input label={t('fields.cnss')} value={form.cnssNumber} onChange={(e) => setForm({ ...form, cnssNumber: e.target.value })} />
+      <CnssField label={t('fields.cnss')} value={form.cnssNumber} onChange={(cnssNumber) => setForm({ ...form, cnssNumber })} />
       <p className="sm:col-span-2 text-[11px] font-semibold text-gic-violet uppercase tracking-wide pt-1">{t('fields.sectionBankDetails')}</p>
-      <Select label={`${t('fields.bankName')} *`} value={form.bankName} onChange={(e) => setForm({ ...form, bankName: e.target.value })} required>
-        <option value="">{t('fields.chooseBank')}</option>
-        {MAROC_BANKS.map((b) => (
-          <option key={b} value={b}>{b}</option>
-        ))}
-        {form.bankName && !(MAROC_BANKS as readonly string[]).includes(form.bankName) && (
-          <option value={form.bankName}>{form.bankName}</option>
-        )}
-      </Select>
-      <Input label={`${t('fields.rib')} *`} required value={form.rib} inputMode="numeric" onChange={(e) => setForm({ ...form, rib: clampRib(e.target.value) })} placeholder={t('fields.ribDigitsPlaceholder')} />
+      <BankField label={`${t('fields.bankName')} *`} value={form.bankName} onChange={(bankName) => setForm({ ...form, bankName })} required />
+      <RibField label={`${t('fields.rib')} *`} required value={form.rib} onChange={(rib) => setForm({ ...form, rib })} />
       <Textarea label={t('fields.hrRemark')} value={form.remark} onChange={(e) => setForm({ ...form, remark: e.target.value })} rows={2} className="sm:col-span-2" />
     </div>
   );
