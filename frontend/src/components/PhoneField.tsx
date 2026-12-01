@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useI18n } from '../i18n/I18nContext';
+import { MacSelect } from './ui';
 import {
   DIAL_CODES,
   DEFAULT_DIAL,
@@ -7,6 +8,7 @@ import {
   isListedDial,
   joinPhone,
   normalizeDial,
+  PHONE_LOCAL_MAX,
   phoneDigits,
   splitPhone,
 } from '../lib/phone';
@@ -90,26 +92,27 @@ export function PhoneField({
       onChange(next.trim());
       return;
     }
-    publish(activeDial, phoneDigits(next));
+    publish(activeDial, phoneDigits(next).slice(0, PHONE_LOCAL_MAX));
   }
 
   return (
     <label className="block">
       <span className="block text-[11px] font-medium text-gic-muted mb-1">{label}</span>
       <span className="flex flex-wrap gap-1.5">
-        <select
-          aria-label={t('fields.dialCode')}
+        <MacSelect
+          className="w-[7.6rem] shrink-0 mac-select-field"
+          ariaLabel={t('fields.dialCode')}
           value={other ? OTHER : (isListedDial(dial) ? dial : DEFAULT_DIAL)}
-          onChange={(e) => onDial(e.target.value)}
-          className="w-[7.6rem] shrink-0 rounded-md border border-black/[0.1] bg-black/[0.02] px-1.5 py-1.5 text-[12px] outline-none focus:border-gic-violet focus:bg-white focus:ring-[3px] focus:ring-gic-violet/12"
-        >
-          {DIAL_CODES.map((item) => (
-            <option key={item.code} value={item.code}>
-              {item[lang]} {item.code}
-            </option>
-          ))}
-          <option value={OTHER}>{t('common.other')}</option>
-        </select>
+          onChange={onDial}
+          options={[
+            ...DIAL_CODES.map((item) => ({
+              value: item.code,
+              label: `${item[lang]} ${item.code}`,
+              keywords: `${item.fr} ${item.en} ${item.ar} ${item.code}`,
+            })),
+            { value: OTHER, label: t('common.other') },
+          ]}
+        />
         {other && (
           <input
             aria-label={t('fields.dialCode')}
@@ -123,6 +126,7 @@ export function PhoneField({
         )}
         <input
           required={required}
+          maxLength={parsed.raw ? undefined : PHONE_LOCAL_MAX}
           inputMode={parsed.raw ? 'text' : 'tel'}
           autoComplete="tel-national"
           placeholder={t('fields.phonePlaceholder')}

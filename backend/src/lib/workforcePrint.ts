@@ -67,7 +67,6 @@ ${period ? `<p>${period}</p>` : ''}
 </table>
 <div class="totals">
 <p><strong>Journées équivalentes :</strong> ${(data.totalDays ?? 0).toFixed(2)}</p>
-<p><strong>Brut :</strong> ${(data.brut ?? 0).toLocaleString('fr-MA')} MAD</p>
 <p><strong>Heures sup :</strong> +${(data.bonuses ?? 0).toLocaleString('fr-MA')} MAD</p>
 <p><strong>Avances :</strong> −${(data.advances ?? 0).toLocaleString('fr-MA')} MAD</p>
 <p><strong>Net à payer :</strong> ${(data.net ?? 0).toLocaleString('fr-MA')} MAD</p>

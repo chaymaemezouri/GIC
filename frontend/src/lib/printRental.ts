@@ -96,6 +96,11 @@ export async function printRentalReceipt(rental: Record<string, unknown>, _opts?
   requestPrintChoice({
     title: 'Dossier location',
     subtitle: `Réf. ${String(rental.reference || '—')}`,
+    projectId: String(property.projectId || project.id || '') || undefined,
+    targets: [
+      ...(rental.id ? [{ entity: 'Rental', id: String(rental.id) }] : []),
+      ...(property.id ? [{ entity: 'Property', id: String(property.id) }] : []),
+    ],
     sections: sectionsFromHeadings(bodyHtml),
   });
 }

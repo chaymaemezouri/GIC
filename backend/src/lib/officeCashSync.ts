@@ -1,10 +1,4 @@
-import { randomUUID } from 'crypto';
 import { prisma } from './prisma.js';
-import { getWorkspaceId } from './workspace.js';
-
-export function isCashMode(mode: string | null | undefined) {
-  return String(mode || '').trim().toLowerCase() === 'especes';
-}
 
 let ready: Promise<void> | null = null;
 
@@ -66,60 +60,7 @@ export async function clearOfficeCashParent(sourceParent: string) {
   );
 }
 
-/** Crée ou retire le mouvement de caisse selon le mode. Seules les espèces restent. */
-export async function syncOfficeCash(input: OfficeCashInput) {
+/** La caisse est saisie à la main. Les autres modules ne créent plus de lignes. */
+export async function syncOfficeCash(_input: OfficeCashInput) {
   await ensureOfficeCashColumns();
-  if (!isCashMode(input.mode) || !(input.amount > 0)) {
-    await removeOfficeCash(input.sourceType, input.sourceId);
-    return;
-  }
-
-  const rows = await prisma.$queryRawUnsafe<{ id: string }[]>(
-    `SELECT id FROM OfficeCashMovement WHERE sourceType = ? AND sourceId = ? LIMIT 1`,
-    input.sourceType,
-    input.sourceId,
-  );
-  const date = input.date.toISOString();
-  const chantierId = input.chantierId || null;
-  const remark = input.remark || null;
-  const parent = input.sourceParent || null;
-
-  if (rows[0]) {
-    await prisma.$executeRawUnsafe(
-      `UPDATE OfficeCashMovement
-       SET date = ?, direction = ?, amount = ?, purpose = ?, designation = ?, chantierId = ?, remark = ?, sourceParent = ?
-       WHERE id = ?`,
-      date,
-      input.direction,
-      input.amount,
-      input.purpose,
-      input.designation,
-      chantierId,
-      remark,
-      parent,
-      rows[0].id,
-    );
-    return;
-  }
-
-  const id = randomUUID().replace(/-/g, '').slice(0, 25);
-  await prisma.$executeRawUnsafe(
-    `INSERT INTO OfficeCashMovement
-      (id, workspaceId, date, direction, amount, purpose, designation, chantierId, remark, createdBy, createdAt, sourceType, sourceId, sourceParent)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id,
-    input.workspaceId || getWorkspaceId(),
-    date,
-    input.direction,
-    input.amount,
-    input.purpose,
-    input.designation,
-    chantierId,
-    remark,
-    input.createdBy || null,
-    new Date().toISOString(),
-    input.sourceType,
-    input.sourceId,
-    parent,
-  );
 }

@@ -11,7 +11,7 @@ import {
   syncFuelMovement,
 } from '../src/lib/cashSync.js';
 import { baseSalaryForPeriod, currentWeekOfMonth } from '../src/lib/staffSalaryPeriod.js';
-import { roundSalaryAmount } from '../src/lib/salaryAmount.js';
+import { roundMoneyAmount, roundSalaryAmount } from '../src/lib/salaryAmount.js';
 import {
   ensureDemoDocumentFiles,
   PURCHASE_CATALOG,
@@ -610,9 +610,9 @@ async function main() {
         status: string,
         daysAgoPaid: number,
       ) {
-        const base = roundSalaryAmount(week > 0 ? baseForPeriod : s.monthlySalary);
-        const bonusRound = roundSalaryAmount(bonus);
-        const advanceRound = roundSalaryAmount(advance);
+        const base = roundMoneyAmount(week > 0 ? baseForPeriod : s.monthlySalary);
+        const bonusRound = roundMoneyAmount(bonus);
+        const advanceRound = roundMoneyAmount(advance);
         const net = Math.max(0, base + bonusRound - advanceRound);
         await prisma.internalStaffSalaryRecord.upsert({
           where: {

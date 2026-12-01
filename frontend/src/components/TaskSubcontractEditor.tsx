@@ -3,6 +3,7 @@ import { Pencil, Trash2, X } from 'lucide-react';
 import { api, formatDate, formatMad } from '../lib/api';
 import { appAlert, appConfirm } from '../lib/dialog';
 import { useI18n } from '../i18n/I18nContext';
+import { BankAccountField } from './BankAccountField';
 import { Btn, Input, MacActionBtn, Select } from './ui';
 import { PhoneField } from './PhoneField';
 
@@ -297,6 +298,7 @@ function CompanyPicker({
   return (
     <div className="grid gap-2 sm:grid-cols-2 sm:col-span-2">
       <Select
+        searchable
         label={t('detail.stPickCompany')}
         value={choice}
         onChange={(e) => {
@@ -379,6 +381,7 @@ export function PaymentBox({
   const [amount, setAmount] = useState('');
   const [kind, setKind] = useState('avance');
   const [mode, setMode] = useState('virement');
+  const [accountId, setAccountId] = useState('');
   const paidAll = Number(contract.paidAmount || 0);
   const cap = Number(contract.amount || 0);
   const left = Math.round(Math.max(0, cap - paidAll) * 100) / 100;
@@ -418,7 +421,7 @@ export function PaymentBox({
   async function savePay() {
     if (!contract.chantierId) return;
     const payloadAmount = !editId && kind === 'solde' ? left : Number(amount);
-    if (!(payloadAmount > 0)) return;
+    if (!(payloadAmount > 0) || !accountId) return;
     try {
       const updated = await api<TaskSubcontract>(
         editId
@@ -430,6 +433,7 @@ export function PaymentBox({
             amount: payloadAmount,
             kind,
             paymentMode: mode,
+            cashAccountId: accountId,
             phaseLabel: phaseLabel || undefined,
           }),
         },
@@ -517,6 +521,7 @@ export function PaymentBox({
             onChange={(e) => setAmount(e.target.value)}
             readOnly={!editId && kind === 'solde'}
           />
+          <BankAccountField value={accountId} onChange={setAccountId} />
           <Select label={t('fields.mode')} value={mode} onChange={(e) => setMode(e.target.value)}>
             <option value="especes">{t('fields.modeCash')}</option>
             <option value="virement">{t('fields.modeTransfer')}</option>

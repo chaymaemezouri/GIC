@@ -35,7 +35,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       }
     }
     req.user = { ...payload, workspaceId };
-    runWithWorkspace(workspaceId, payload.role, () => next());
+    runWithWorkspace(workspaceId, payload.role, () => next(), payload.email || '');
   } catch {
     return res.status(401).json({ message: 'Session expirée ou invalide' });
   }

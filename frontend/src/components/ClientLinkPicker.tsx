@@ -13,6 +13,7 @@ export type ClientPickerOption = {
   lastName: string;
   email?: string;
   phone1?: string;
+  phone2?: string;
   identityNumber?: string;
   isProspect?: boolean;
   isBuyer?: boolean;

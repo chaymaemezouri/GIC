@@ -97,6 +97,48 @@ async function saveNotation(id: string, value: unknown) {
   return notation;
 }
 
+async function entrepriseHrefForPayment(paymentId: string) {
+  const pays = await prisma.$queryRawUnsafe<Array<{ companyName: string | null }>>(
+    `SELECT s.companyName AS companyName
+     FROM SubcontractorPayment p
+     JOIN ChantierSubcontractor s ON s.id = p.subcontractorId
+     WHERE p.id = ? LIMIT 1`,
+    paymentId,
+  );
+  const name = String(pays[0]?.companyName || '').trim().toLowerCase();
+  if (!name) return null;
+  const firms = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+    `SELECT id FROM Entreprise WHERE lower(companyName) = ? LIMIT 1`,
+    name,
+  );
+  return firms[0]?.id ? `/entreprises/${firms[0].id}` : null;
+}
+
+async function attachEntrepriseLinks<T extends { sourceType?: string | null; sourceId?: string | null }>(rows: T[]) {
+  const ids = rows.filter((row) => row.sourceType === 'sous_traitance' && row.sourceId).map((row) => row.sourceId!);
+  if (!ids.length) return rows.map((row) => ({ ...row, sourceHref: null as string | null }));
+  const pays = await prisma.$queryRawUnsafe<Array<{ id: string; companyName: string | null }>>(
+    `SELECT p.id AS id, s.companyName AS companyName
+     FROM SubcontractorPayment p
+     JOIN ChantierSubcontractor s ON s.id = p.subcontractorId
+     WHERE p.id IN (${ids.map(() => '?').join(',')})`,
+    ...ids,
+  );
+  const names = [...new Set(pays.map((row) => String(row.companyName || '').trim().toLowerCase()).filter(Boolean))];
+  const firms = names.length
+    ? await prisma.$queryRawUnsafe<Array<{ id: string; companyName: string }>>(
+      `SELECT id, companyName FROM Entreprise WHERE lower(companyName) IN (${names.map(() => '?').join(',')})`,
+      ...names,
+    )
+    : [];
+  const byName = new Map(firms.map((firm) => [firm.companyName.trim().toLowerCase(), firm.id]));
+  const byPay = new Map(pays.map((row) => [row.id, byName.get(String(row.companyName || '').trim().toLowerCase()) || null]));
+  return rows.map((row) => {
+    const entrepriseId = row.sourceType === 'sous_traitance' && row.sourceId ? byPay.get(row.sourceId) : null;
+    return { ...row, sourceHref: entrepriseId ? `/entreprises/${entrepriseId}` : null };
+  });
+}
+
 function firstUploaded(files: Express.Multer.File[] | undefined) {
   const f = files?.[0];
   return f ? `/uploads/${f.filename}` : undefined;
@@ -318,8 +360,9 @@ router.get('/movements', async (req, res) => {
   const credit = agg._sum.credit || 0;
   const withProof = await attachSourceProofs(items);
   const withNotes = await attachNotations(withProof);
+  const withLinks = await attachEntrepriseLinks(withNotes);
   res.json({
-    items: withNotes,
+    items: withLinks,
     total,
     page,
     limit,
@@ -340,6 +383,7 @@ router.post('/movements', movementUpload, async (req, res) => {
   }
   const account = await prisma.cashAccount.findUnique({ where: { id: accountId } });
   if (!account) return res.status(404).json({ message: 'Compte introuvable' });
+  if (account.type !== 'banque') return res.status(400).json({ message: 'Choisissez un compte bancaire' });
   const files = movementFiles(req);
   const movement = await prisma.cashMovement.create({
     data: {
@@ -421,6 +465,8 @@ router.get('/movements/:id', async (req, res) => {
       select: { enginId: true },
     });
     if (log) sourceHref = `/engins/${log.enginId}`;
+  } else if (movement.sourceType === 'sous_traitance' && movement.sourceId) {
+    sourceHref = await entrepriseHrefForPayment(movement.sourceId);
   }
 
   const [withNotes] = await attachNotations([withProof]);
@@ -452,7 +498,13 @@ router.put('/movements/:id', movementUpload, async (req, res) => {
   }
   const data: Record<string, unknown> = {};
   if (req.body.designation != null) data.designation = req.body.designation;
-  if (req.body.accountId != null) data.accountId = req.body.accountId;
+  if (req.body.accountId != null) {
+    const account = await prisma.cashAccount.findUnique({ where: { id: String(req.body.accountId) } });
+    if (!account || account.type !== 'banque') {
+      return res.status(400).json({ message: 'Choisissez un compte bancaire' });
+    }
+    data.accountId = account.id;
+  }
   if (req.body.mode !== undefined) data.mode = req.body.mode || null;
   if (req.body.remark !== undefined) data.remark = req.body.remark || null;
   if (req.body.date) data.date = new Date(req.body.date);

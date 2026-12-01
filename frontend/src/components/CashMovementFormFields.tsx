@@ -129,9 +129,9 @@ export function CashMovementFormFields({
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <Input className="sm:col-span-2" label={`${t('fields.designation')} *`} required value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })} />
-      <Select label={`${t('fields.account')} *`} required value={form.accountId} onChange={(e) => setForm({ ...form, accountId: e.target.value })}>
-        <option value="">—</option>
-        {accounts.map((a) => (
+      <Select label={`${t('fields.bankAccount')} *`} required value={form.accountId} onChange={(e) => setForm({ ...form, accountId: e.target.value })}>
+        <option value="">{t('fields.selectBankAccount')}</option>
+        {accounts.filter((a) => a.type === 'banque').map((a) => (
           <option key={a.id} value={a.id}>{accountLabel(a)}</option>
         ))}
       </Select>

@@ -1,8 +1,9 @@
 import { printPaymentReceipt as printReceipt, printPaymentsReceipt } from '../lib/printPayment';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { appAlert } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Pencil, Ban, Printer, Wallet, ExternalLink, KeyRound, Home, User, FileText, Info, Calendar, History } from 'lucide-react';
+import { Pencil, Ban, Printer, Trash2, Wallet, ExternalLink, KeyRound, Home, User, FileText, Info, Calendar, History } from 'lucide-react';
 import { api, fetchDropdownOptions, fetchPropertyList, formatDate, formatDateTime, formatMad, uploadForm } from '../lib/api';
 import { fileUrl } from '../lib/photoUrl';
 import {
@@ -48,6 +49,9 @@ export default function LocationDetailPage() {
   const [error, setError] = useState('');
   const [editOpen, setEditOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
+  const [editPayId, setEditPayId] = useState<string | null>(null);
+  const [deletePayId, setDeletePayId] = useState<string | null>(null);
+  const [deletePayMotif, setDeletePayMotif] = useState('');
   const [terminateOpen, setTerminateOpen] = useState(false);
   const [terminateMotif, setTerminateMotif] = useState('');
   const [form, setForm] = useState<RentalFormData>({
@@ -59,7 +63,8 @@ export default function LocationDetailPage() {
   });
   const [payForm, setPayForm] = useState({
     amount: '',
-    operationType: 'especes',
+    date: '',
+    operationType: 'especes', cashAccountId: '',
     payerName: '',
     bank: '',
     nature: '',
@@ -72,7 +77,10 @@ export default function LocationDetailPage() {
   function load() {
     if (!id) return;
     setError('');
-    api(`/transactions/rentals/${id}`).then(setRental).catch((err) => setError(err instanceof Error ? err.message : t('common.error')));
+    api<{ id: string }>(`/transactions/rentals/${id}`).then((row) => {
+      setRental(row);
+      if (row?.id && row.id !== id) navigate(`/locations/${row.id}`, { replace: true });
+    }).catch((err) => setError(err instanceof Error ? err.message : t('common.error')));
   }
 
   function loadDocuments() {
@@ -117,22 +125,114 @@ export default function LocationDetailPage() {
     }
   }
 
+  function emptyPayForm() {
+    return { amount: '', date: '', operationType: 'especes', cashAccountId: '', payerName: '', bank: '', nature: '', operationNo: '', internalRef: '', proof: null as File | null };
+  }
+
+  function openNewPayment() {
+    setEditPayId(null);
+    setPayForm(emptyPayForm());
+    setPayOpen(true);
+  }
+
+  function openEditPayment(p: {
+    id: string;
+    amount: number;
+    date?: string | null;
+    operationType?: string | null;
+    payerName?: string | null;
+    bank?: string | null;
+    nature?: string | null;
+    operationNo?: string | null;
+    internalRef?: string | null;
+    cashAccountId?: string | null;
+  }) {
+    setEditPayId(p.id);
+    setPayForm({
+      amount: String(p.amount ?? ''),
+      date: p.date ? String(p.date).slice(0, 10) : '',
+      operationType: p.operationType || 'especes',
+      cashAccountId: p.cashAccountId || '',
+      payerName: p.payerName || '',
+      bank: p.bank || '',
+      nature: p.nature || '',
+      operationNo: p.operationNo || '',
+      internalRef: p.internalRef || '',
+      proof: null,
+    });
+    setPayOpen(true);
+  }
+
   async function addPayment(e: React.FormEvent) {
     e.preventDefault();
+    if (!payForm.date) {
+      await appAlert('La date du paiement est obligatoire');
+      return;
+    }
     try {
-      const fd = new FormData();
-      fd.append('rentalId', id || '');
-      fd.append('amount', payForm.amount);
-      fd.append('operationType', payForm.operationType);
-      if (payForm.nature) fd.append('nature', payForm.nature);
-      if (payForm.payerName) fd.append('payerName', payForm.payerName);
-      if (payForm.bank) fd.append('bank', payForm.bank);
-      if (payForm.operationNo) fd.append('operationNo', payForm.operationNo);
-      if (payForm.internalRef) fd.append('internalRef', payForm.internalRef);
-      if (payForm.proof) fd.append('proof', payForm.proof);
-      await uploadForm('/transactions/payments', fd);
+      if (editPayId) {
+        if (payForm.proof) {
+          const fd = new FormData();
+          fd.append('amount', payForm.amount);
+          fd.append('date', payForm.date);
+          fd.append('operationType', payForm.operationType);
+          if (payForm.cashAccountId) fd.append('cashAccountId', payForm.cashAccountId);
+          if (payForm.nature) fd.append('nature', payForm.nature);
+          if (payForm.payerName) fd.append('payerName', payForm.payerName);
+          if (payForm.bank) fd.append('bank', payForm.bank);
+          fd.append('operationNo', payForm.operationNo);
+          fd.append('internalRef', payForm.internalRef);
+          fd.append('proof', payForm.proof);
+          await uploadForm(`/transactions/payments/${editPayId}`, fd, 'PUT');
+        } else {
+          await api(`/transactions/payments/${editPayId}`, {
+            method: 'PUT',
+            body: JSON.stringify({
+              amount: Number(payForm.amount),
+              date: payForm.date,
+              operationType: payForm.operationType,
+              ...(payForm.cashAccountId ? { cashAccountId: payForm.cashAccountId } : {}),
+              nature: payForm.nature || null,
+              payerName: payForm.payerName || null,
+              bank: payForm.bank || null,
+              operationNo: payForm.operationNo || null,
+              internalRef: payForm.internalRef || null,
+            }),
+          });
+        }
+      } else {
+        const fd = new FormData();
+        fd.append('rentalId', id || '');
+        fd.append('amount', payForm.amount);
+        fd.append('date', payForm.date);
+        fd.append('operationType', payForm.operationType);
+        if (payForm.cashAccountId) fd.append('cashAccountId', payForm.cashAccountId);
+        if (payForm.nature) fd.append('nature', payForm.nature);
+        if (payForm.payerName) fd.append('payerName', payForm.payerName);
+        if (payForm.bank) fd.append('bank', payForm.bank);
+        if (payForm.operationNo) fd.append('operationNo', payForm.operationNo);
+        if (payForm.internalRef) fd.append('internalRef', payForm.internalRef);
+        if (payForm.proof) fd.append('proof', payForm.proof);
+        await uploadForm('/transactions/payments', fd);
+      }
       setPayOpen(false);
-      setPayForm({ amount: '', operationType: 'especes', payerName: '', bank: '', nature: '', operationNo: '', internalRef: '', proof: null });
+      setEditPayId(null);
+      setPayForm(emptyPayForm());
+      load();
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    }
+  }
+
+  async function confirmDeletePayment() {
+    if (!deletePayId || !deletePayMotif.trim()) return;
+    try {
+      await api(`/transactions/payments/${deletePayId}`, {
+        method: 'DELETE',
+        body: JSON.stringify({ motif: deletePayMotif }),
+      });
+      setDeletePayId(null);
+      setDeletePayMotif('');
       load();
     } catch (err) {
       await appAlert(err instanceof Error ? err.message : t('common.error'));
@@ -166,8 +266,10 @@ export default function LocationDetailPage() {
       ...p,
       payerName: displayPayerName(p.payerName) === '—' ? '' : displayPayerName(p.payerName),
       rental: {
+        id: rental.id,
         reference: rental.reference,
         client: rental.client,
+        property: rental.property,
       },
     });
   }
@@ -236,7 +338,7 @@ export default function LocationDetailPage() {
         </div>
         <div className="mac-page-actions">
           {canPay && (
-            <Btn icon={Wallet} onClick={() => setPayOpen(true)}>{t('actions.newPayment')}</Btn>
+            <Btn icon={Wallet} onClick={openNewPayment}>{t('actions.newPayment')}</Btn>
           )}
           <div className="mac-action-group ml-0.5">
             <MacActionBtn icon={Printer} tone="gray" title={t('common.print')} onClick={() => printRentalReceipt(rental)} />
@@ -413,6 +515,7 @@ export default function LocationDetailPage() {
                 reference: rental.reference,
                 firstName: rental.client?.firstName,
                 lastName: rental.client?.lastName,
+                property: rental.property,
               }}
             />
           </div>
@@ -429,21 +532,35 @@ export default function LocationDetailPage() {
                   onClick={() => printPaymentsReceipt({
                     clientName: `${rental.client?.firstName || ''} ${rental.client?.lastName || ''}`.trim(),
                     reference: rental.reference,
-                    propertyName: rental.property?.name,
+                    targets: [
+                      ...(id ? [{ entity: 'Rental', id }] : []),
+                      ...(rental.property?.id ? [{ entity: 'Property', id: rental.property.id }] : []),
+                      ...(rental.client?.id ? [{ entity: 'Client', id: rental.client.id }] : []),
+                    ],
+                    projectId: rental.property?.projectId || rental.property?.project?.id || rental.property?.floor?.lot?.bloc?.tranche?.project?.id,
+                    propertyName: [rental.property?.reference, rental.property?.name].filter(Boolean).join(' — '),
+                    projectName: rental.property?.project?.name || rental.property?.floor?.lot?.bloc?.tranche?.project?.name,
                     lines: (rental.payments || []).map((p: {
                       receiptNo?: string;
                       date?: string;
                       amount?: number;
                       operationType?: string;
                       nature?: string | null;
+                      operationNo?: string | null;
+                      internalRef?: string | null;
+                      payerName?: string | null;
                     }) => ({
                       receiptNo: p.receiptNo,
                       date: p.date,
                       amount: p.amount,
                       operationType: p.operationType,
+                      operationNo: p.operationNo,
+                      internalRef: p.internalRef,
+                      payerName: p.payerName,
                       nature: p.nature,
                       ref: rental.reference,
-                      propertyName: rental.property?.name,
+                      propertyName: [rental.property?.reference, rental.property?.name].filter(Boolean).join(' — '),
+                      projectName: rental.property?.project?.name || rental.property?.floor?.lot?.bloc?.tranche?.project?.name,
                       type: 'location',
                     })),
                   })}
@@ -507,6 +624,12 @@ export default function LocationDetailPage() {
                       <Td mac className="mac-td-actions">
                         <div className="mac-actions">
                           <MacActionBtn icon={Printer} tone="gray" title={t('actions.printReceipt')} onClick={() => printPaymentReceipt(p)} />
+                          {isActive && (
+                            <>
+                              <MacActionBtn icon={Pencil} tone="orange" title={t('actions.editPayment')} onClick={() => openEditPayment(p)} />
+                              <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => { setDeletePayId(p.id); setDeletePayMotif(''); }} />
+                            </>
+                          )}
                         </div>
                       </Td>
                     </tr>
@@ -532,11 +655,13 @@ export default function LocationDetailPage() {
         )}
 
         {tab === 'historique' && (
-          history.length === 0 ? (
+          <>
+            <PrintHistory rows={history} entity="Rental" entityId={id} onRefresh={loadHistory} />
+          {history.filter((h) => !isPrintLog(h)).length === 0 ? (
             <p className="py-6 text-[12px] text-gic-muted text-center">{t('msg.emptyHistory')}</p>
           ) : (
             <div className="mac-section-card !p-0 overflow-hidden mt-1">
-              {history.map((h) => (
+              {history.filter((h) => !isPrintLog(h)).map((h) => (
                 <div key={h.id} className="mac-row">
                   <div className="min-w-0">
                     <p className="mac-row-title capitalize">{h.action}</p>
@@ -551,7 +676,8 @@ export default function LocationDetailPage() {
                 </div>
               ))}
             </div>
-          )
+          )}
+          </>
         )}
       </DetailShell>
 
@@ -574,17 +700,18 @@ export default function LocationDetailPage() {
 
       <Modal
         open={payOpen}
-        title={t('actions.savePayment')}
-        onClose={() => setPayOpen(false)}
+        title={editPayId ? t('actions.editPayment') : t('actions.savePayment')}
+        onClose={() => { setPayOpen(false); setEditPayId(null); }}
         footer={
           <>
-            <Btn variant="secondary" onClick={() => setPayOpen(false)}>{t('common.cancel')}</Btn>
-            <Btn form="pay-loc-form" type="submit">{t('common.validate')}</Btn>
+            <Btn variant="secondary" onClick={() => { setPayOpen(false); setEditPayId(null); }}>{t('common.cancel')}</Btn>
+            <Btn form="pay-loc-form" type="submit">{editPayId ? t('common.save') : t('common.validate')}</Btn>
           </>
         }
       >
         <form id="pay-loc-form" onSubmit={addPayment} className="grid gap-3">
           <Input label={t('fields.amountMadRequired')} required type="number" min="0" step="0.01" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} />
+          <Input label={`${t('fields.paymentDate')} *`} required type="date" value={payForm.date} onChange={(e) => setPayForm({ ...payForm, date: e.target.value })} />
           <PaymentModeFields
             values={payForm}
             onChange={(patch) => setPayForm({ ...payForm, ...patch })}
@@ -610,6 +737,26 @@ export default function LocationDetailPage() {
             />
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={!!deletePayId}
+        title={t('actions.deletePayment')}
+        onClose={() => { setDeletePayId(null); setDeletePayMotif(''); }}
+        footer={
+          <>
+            <Btn variant="secondary" onClick={() => { setDeletePayId(null); setDeletePayMotif(''); }}>{t('common.cancel')}</Btn>
+            <Btn variant="danger" onClick={confirmDeletePayment} disabled={!deletePayMotif.trim()}>{t('common.delete')}</Btn>
+          </>
+        }
+      >
+        <p className="text-[12px] text-gic-muted mb-3">{t('msg.deletePaymentHint')}</p>
+        <textarea
+          className="w-full h-24 rounded-xl border border-gic-border p-3 text-[12px]"
+          placeholder={t('msg.motifDeletePlaceholder')}
+          value={deletePayMotif}
+          onChange={(e) => setDeletePayMotif(e.target.value)}
+        />
       </Modal>
 
       <Modal

@@ -1,10 +1,10 @@
 import { appAlert, appConfirm } from '../lib/dialog';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Calendar, Check, Circle, Plus, Printer, Trash2, Wand2 } from 'lucide-react';
+import { Calendar, Check, Circle, Pencil, Plus, Printer, Trash2, Wand2 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { api, formatDate, formatMad, uploadForm } from '../lib/api';
 import { fileUrl } from '../lib/photoUrl';
-import { displayPayerName, paymentModeLabel } from '../lib/paymentMode';
+import { displayPayerName, paymentModeLabel, requiresOperationNo } from '../lib/paymentMode';
 import { printPaymentReceipt } from '../lib/printPayment';
 import { DocumentFileActions } from './DocumentScanner';
 import { PaymentModeFields } from './PaymentModeFields';
@@ -43,6 +43,12 @@ type Props = {
   canEdit?: boolean;
   title?: string;
   reference?: string;
+  property?: {
+    name?: string | null;
+    reference?: string | null;
+    project?: { name?: string | null } | null;
+    floor?: { lot?: { bloc?: { tranche?: { project?: { name?: string | null } | null } | null } | null } | null } | null;
+  } | null;
 };
 
 function roundMad(n: number) {
@@ -68,19 +74,24 @@ function isOverdue(s: Schedule) {
     || (due < now && s.status !== 'paid');
 }
 
-export default function PaymentSchedulePanel({ entityType, entityId, schedules, onReload, canEdit = true, title, reference }: Props) {
+export default function PaymentSchedulePanel({ entityType, entityId, schedules, onReload, canEdit = true, title, reference, property }: Props) {
   const { t, lang } = useI18n();
   const [addOpen, setAddOpen] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [editPayId, setEditPayId] = useState<string | null>(null);
+  const [editPay, setEditPay] = useState({ amount: '', date: '', operationNo: '', internalRef: '' });
   const [genOpen, setGenOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<Schedule | null>(null);
   const [advanceAmount, setAdvanceAmount] = useState('');
   const [payMode, setPayMode] = useState('especes');
+  const [payAccount, setPayAccount] = useState('');
   const [payBank, setPayBank] = useState('');
   const [payOperationNo, setPayOperationNo] = useState('');
   const [payInternalRef, setPayInternalRef] = useState('');
   const [payPayerName, setPayPayerName] = useState('');
+  const [payDate, setPayDate] = useState('');
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [form, setForm] = useState({ dueDate: '', amount: '', label: '', remark: '', kind: 'versement' });
   const [genForm, setGenForm] = useState({ count: '12', startDate: new Date().toISOString().slice(0, 10), kind: 'mensuel' });
@@ -99,9 +110,12 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
   const selectedReste = selectedLive ? resteOf(selectedLive) : 0;
 
   useEffect(() => {
-    if (!selectedLive) return;
-    setAdvanceAmount(selectedReste > 0 ? String(selectedReste) : '');
-  }, [selectedLive?.id, selectedReste]);
+    if (!selected?.id) return;
+    const row = schedules.find((item) => item.id === selected.id);
+    if (!row) return;
+    const reste = resteOf(row);
+    setAdvanceAmount(reste > 0 ? String(reste) : '');
+  }, [selected?.id]);
 
   const paidCount = sorted.filter((s) => s.status === 'paid' || resteOf(s) <= 0).length;
   const pendingCount = sorted.length - paidCount;
@@ -146,15 +160,84 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
     return !laterOpen(s);
   }
 
+  function openCreate() {
+    setEditId(null);
+    setForm({ dueDate: '', amount: '', label: '', remark: '', kind: 'versement' });
+    setAddOpen(true);
+  }
+
+  function openEdit(s: Schedule, event: { stopPropagation: () => void; preventDefault: () => void }) {
+    event.stopPropagation();
+    event.preventDefault();
+    setEditId(s.id);
+    setForm({
+      dueDate: String(s.dueDate || '').slice(0, 10),
+      amount: String(s.amount ?? ''),
+      label: s.label || '',
+      remark: s.remark || '',
+      kind: s.kind || 'versement',
+    });
+    setAddOpen(true);
+  }
+
   async function addSchedule(e: FormEvent) {
     e.preventDefault();
     try {
-      await api(base, { method: 'POST', body: JSON.stringify(form) });
+      if (editId) {
+        await api(`/transactions/schedules/${editId}`, { method: 'PUT', body: JSON.stringify(form) });
+      } else {
+        await api(base, { method: 'POST', body: JSON.stringify(form) });
+      }
       setAddOpen(false);
+      setEditId(null);
       setForm({ dueDate: '', amount: '', label: '', remark: '', kind: 'versement' });
       onReload();
     } catch (err) {
       await appAlert(err instanceof Error ? err.message : t('common.error'));
+    }
+  }
+
+  function startEditPayment(pay: SchedulePayment) {
+    setEditPayId(pay.id);
+    setEditPay({
+      amount: String(pay.amount ?? ''),
+      date: String(pay.date || '').slice(0, 10),
+      operationNo: pay.operationNo || '',
+      internalRef: pay.internalRef || '',
+    });
+    setError('');
+  }
+
+  async function saveEditPayment(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedLive || !editPayId || busyId) return;
+    const amount = roundMad(Number(String(editPay.amount).replace(/\s/g, '').replace(',', '.')));
+    if (!(amount > 0)) {
+      setError('Montant invalide');
+      return;
+    }
+    if (!editPay.date) {
+      setError('La date du paiement est obligatoire');
+      return;
+    }
+    setBusyId(selectedLive.id);
+    setError('');
+    try {
+      await api(`/transactions/payments/${editPayId}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          amount,
+          date: editPay.date,
+          operationNo: editPay.operationNo,
+          internalRef: editPay.internalRef,
+        }),
+      });
+      setEditPayId(null);
+      onReload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('common.error'));
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -192,21 +275,30 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
     setError('');
     setSelected(s);
     setPayMode('especes');
+    setPayAccount('');
     setPayBank('');
     setPayOperationNo('');
     setPayInternalRef('');
     setPayPayerName('');
+    setPayDate('');
     setProofFile(null);
     setAdvanceAmount(resteOf(s) > 0 ? String(resteOf(s)) : '');
   }
 
   async function postSchedulePayment(scheduleId: string, amount: number) {
+    if (requiresOperationNo(payMode) && !payOperationNo.trim()) {
+      throw new Error(t('fields.operationNoRequired'));
+    }
+    if (!payAccount) throw new Error(t('fields.selectBankAccount'));
+    if (!payDate) throw new Error('La date du paiement est obligatoire');
     const extras = {
       operationType: payMode,
+      cashAccountId: payAccount,
       payerName: payPayerName || undefined,
       bank: payBank || undefined,
       operationNo: payOperationNo || undefined,
       internalRef: payInternalRef || undefined,
+      date: payDate,
     };
     if (proofFile) {
       const fd = new FormData();
@@ -223,16 +315,31 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
     });
   }
 
+  function readAdvanceAmount() {
+    const amount = roundMad(Number(String(advanceAmount).replace(/\s/g, '').replace(',', '.')));
+    if (!(amount > 0)) {
+      setError('Montant invalide');
+      return null;
+    }
+    if (amount > selectedReste + 0.01) {
+      setError(`Le montant dépasse le reste à payer (${selectedReste.toLocaleString('fr-MA')} MAD)`);
+      return null;
+    }
+    return amount;
+  }
+
   async function addAdvance(e: FormEvent) {
     e.preventDefault();
     if (!selectedLive || busyId) return;
     if (!canPaySchedule(selectedLive)) return;
-    const amount = roundMad(Number(advanceAmount));
-    if (!(amount > 0)) return;
+    const amount = readAdvanceAmount();
+    if (amount == null) return;
     setBusyId(selectedLive.id);
     setError('');
     try {
       await postSchedulePayment(selectedLive.id, amount);
+      const next = roundMad(selectedReste - amount);
+      setAdvanceAmount(next > 0 ? String(next) : '');
       onReload();
     } catch (err) {
       setError(err instanceof Error ? err.message : t('common.error'));
@@ -244,10 +351,12 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
   async function payRemaining() {
     if (!selectedLive || busyId || selectedReste <= 0) return;
     if (!canPaySchedule(selectedLive)) return;
+    const amount = readAdvanceAmount();
+    if (amount == null) return;
     setBusyId(selectedLive.id);
     setError('');
     try {
-      await postSchedulePayment(selectedLive.id, selectedReste);
+      await postSchedulePayment(selectedLive.id, amount);
       onReload();
       setSelected(null);
     } catch (err) {
@@ -307,7 +416,7 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
 
   const setupModals = (
     <>
-      <Modal open={addOpen} title={t('fields.newInstallment')} onClose={() => setAddOpen(false)}
+      <Modal open={addOpen} title={editId ? t('fields.editInstallment') : t('fields.newInstallment')} onClose={() => { setAddOpen(false); setEditId(null); }}
         footer={<Btn form="sched-add" type="submit">{t('common.save')}</Btn>}
       >
         <form id="sched-add" onSubmit={addSchedule} className="grid gap-3">
@@ -345,7 +454,7 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
               <option value="versement">{t('fields.scheduleKindInstallment')}</option>
             </Select>
           )}
-          <Input label={t('fields.installmentCount')} type="number" min="1" max="60" value={genForm.count} onChange={(e) => setGenForm({ ...genForm, count: e.target.value })} />
+          <Input label={t('fields.installmentCount')} type="number" min="1" max={entityType === 'sales' ? undefined : 60} value={genForm.count} onChange={(e) => setGenForm({ ...genForm, count: e.target.value })} />
           <Input label={t('fields.startDate')} type="date" value={genForm.startDate} onChange={(e) => setGenForm({ ...genForm, startDate: e.target.value })} />
         </form>
       </Modal>
@@ -365,7 +474,7 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
           {canEdit && (
             <div className="flex flex-wrap gap-1.5">
               <Btn variant="secondary" icon={Wand2} onClick={() => setGenOpen(true)}>{t('actions.generate')}</Btn>
-              <Btn icon={Plus} onClick={() => setAddOpen(true)}>{t('common.add')}</Btn>
+              <Btn icon={Plus} onClick={openCreate}>{t('common.add')}</Btn>
             </div>
           )}
         </div>
@@ -399,7 +508,7 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
             {canEdit && (
               <div className="flex flex-wrap justify-center gap-2">
                 <Btn icon={Wand2} onClick={() => setGenOpen(true)}>{t('actions.generate')}</Btn>
-                <Btn variant="secondary" icon={Plus} onClick={() => setAddOpen(true)}>{t('common.add')}</Btn>
+                <Btn variant="secondary" icon={Plus} onClick={openCreate}>{t('common.add')}</Btn>
               </div>
             )}
           </div>
@@ -420,7 +529,7 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
                 <button
                   key={s.id}
                   type="button"
-                  disabled={!canEdit || busy || locked}
+                  disabled={!canEdit || busy}
                   onClick={() => openSchedule(s)}
                   className={[
                     'relative text-left rounded-xl border px-3 py-3 transition-all',
@@ -456,15 +565,27 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
                       <span className="text-[9px] font-semibold uppercase tracking-wide text-[#007aff]">{t('rental.advanceShort')}</span>
                     )}
                     {canEdit && (
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        className="text-gic-muted hover:text-gic-coral"
-                        title={t('common.delete')}
-                        onClick={(e) => { e.stopPropagation(); remove(s.id); }}
-                        onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); remove(s.id); } }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
+                      <span className="flex items-center gap-1">
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          className="text-gic-muted hover:text-[#007aff]"
+                          title={t('fields.editInstallment')}
+                          onClick={(e) => openEdit(s, e)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') openEdit(s, e); }}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </span>
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          className="text-gic-muted hover:text-gic-coral"
+                          title={t('common.delete')}
+                          onClick={(e) => { e.stopPropagation(); remove(s.id); }}
+                          onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); remove(s.id); } }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </span>
                       </span>
                     )}
                   </div>
@@ -507,6 +628,7 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
         >
           {selectedLive && (
             <div className="space-y-4">
+              {error && <p className="text-[12px] text-gic-coral">{error}</p>}
               <div className="grid grid-cols-2 gap-2">
                 <div className="rounded-lg border border-gic-border px-3 py-2">
                   <p className="text-[10px] uppercase text-gic-muted">{t('fields.dueDate')}</p>
@@ -541,37 +663,58 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
                 ) : (
                   <ul className="space-y-1.5 text-[12px]">
                     {(selectedLive.payments || []).map((pay) => (
-                      <li key={pay.id} className="flex items-center justify-between gap-2 border-b border-black/[0.04] pb-1.5 last:border-0">
-                        <span className="text-gic-muted">
-                          {formatDate(pay.date)}
-                          {pay.operationType ? ` · ${paymentModeLabel(pay.operationType)}` : ''}
-                          {pay.bank ? ` · ${pay.bank}` : ''}
-                          {pay.operationNo ? ` · ${pay.operationNo}` : ''}
-                          {pay.internalRef ? ` · ${pay.internalRef}` : ''}
-                          {pay.payerName ? ` · ${displayPayerName(pay.payerName)}` : ''}
-                          {pay.receiptNo ? ` · ${pay.receiptNo}` : ''}
-                          {pay.proofFile ? (
-                            <>
-                              {' · '}
-                              <a href={fileUrl(pay.proofFile)} className="text-[#007aff] hover:opacity-70">{t('common.view')}</a>
-                            </>
-                          ) : null}
-                        </span>
-                        <span className="flex items-center gap-1">
-                          <span className="font-medium">{formatMad(pay.amount)}</span>
-                          <MacActionBtn
-                            icon={Printer}
-                            tone="gray"
-                            title={t('actions.printInstallment')}
-                            onClick={() => printPaymentReceipt({
-                              ...pay,
-                              scheduleLabel: monthTitle(selectedLive.dueDate, selectedLive.label),
-                            })}
-                          />
-                          {canEdit && canCancelSchedule(selectedLive) && (
-                            <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => removePayment(pay.id)} />
-                          )}
-                        </span>
+                      <li key={pay.id} className="border-b border-black/[0.04] pb-1.5 last:border-0">
+                        {editPayId === pay.id ? (
+                          <form onSubmit={saveEditPayment} className="grid gap-2 sm:grid-cols-2">
+                            <Input label={t('fields.amountMad')} type="number" min="0.01" step="0.01" required value={editPay.amount} onChange={(e) => setEditPay({ ...editPay, amount: e.target.value })} />
+                            <Input label={`${t('fields.paymentDate')} *`} type="date" required value={editPay.date} onChange={(e) => setEditPay({ ...editPay, date: e.target.value })} />
+                            <Input label={t('fields.operationNo')} value={editPay.operationNo} onChange={(e) => setEditPay({ ...editPay, operationNo: e.target.value })} />
+                            <Input label={t('fields.internalRef')} value={editPay.internalRef} onChange={(e) => setEditPay({ ...editPay, internalRef: e.target.value })} />
+                            <div className="sm:col-span-2 flex gap-2">
+                              <Btn type="submit" disabled={!!busyId}>{t('common.save')}</Btn>
+                              <Btn type="button" variant="secondary" onClick={() => setEditPayId(null)}>{t('common.cancel')}</Btn>
+                            </div>
+                          </form>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-gic-muted">
+                              {formatDate(pay.date)}
+                              {pay.operationType ? ` · ${paymentModeLabel(pay.operationType)}` : ''}
+                              {pay.bank ? ` · ${pay.bank}` : ''}
+                              {pay.operationNo ? ` · ${pay.operationNo}` : ''}
+                              {pay.internalRef ? ` · ${pay.internalRef}` : ''}
+                              {pay.payerName ? ` · ${displayPayerName(pay.payerName)}` : ''}
+                              {pay.receiptNo ? ` · ${pay.receiptNo}` : ''}
+                              {pay.proofFile ? (
+                                <>
+                                  {' · '}
+                                  <a href={fileUrl(pay.proofFile)} className="text-[#007aff] hover:opacity-70">{t('common.view')}</a>
+                                </>
+                              ) : null}
+                            </span>
+                            <span className="flex items-center gap-1">
+                              <span className="font-medium">{formatMad(pay.amount)}</span>
+                              <MacActionBtn
+                                icon={Printer}
+                                tone="gray"
+                                title={t('actions.printInstallment')}
+                                onClick={() => printPaymentReceipt({
+                                  ...pay,
+                                  scheduleLabel: monthTitle(selectedLive.dueDate, selectedLive.label),
+                                  ...(entityType === 'sales'
+                                    ? { sale: { id: entityId, reference, property } }
+                                    : { rental: { id: entityId, reference, property } }),
+                                })}
+                              />
+                              {canEdit && (
+                                <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => startEditPayment(pay)} />
+                              )}
+                              {canEdit && canCancelSchedule(selectedLive) && (
+                                <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => removePayment(pay.id)} />
+                              )}
+                            </span>
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -579,7 +722,7 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
               </div>
 
               {canEdit && selectedReste > 0 && canPaySchedule(selectedLive) && (
-                <form onSubmit={addAdvance} className="grid gap-2 sm:grid-cols-3">
+                <form onSubmit={addAdvance} className="grid gap-2">
                   <Input
                     label={t('rental.advanceAmount')}
                     type="number"
@@ -590,10 +733,18 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
                     onChange={(e) => setAdvanceAmount(e.target.value)}
                     required
                   />
-                  <div className="sm:col-span-3 grid gap-2 sm:grid-cols-2">
+                  <Input
+                    label={`${t('fields.paymentDate')} *`}
+                    type="date"
+                    required
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                  />
+                  <div className="grid gap-2 sm:grid-cols-2">
                     <PaymentModeFields
                       values={{
                         operationType: payMode,
+                        cashAccountId: payAccount,
                         bank: payBank,
                         operationNo: payOperationNo,
                         internalRef: payInternalRef,
@@ -601,6 +752,7 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
                       }}
                       onChange={(patch) => {
                         if (patch.operationType != null) setPayMode(patch.operationType);
+                        if (patch.cashAccountId != null) setPayAccount(patch.cashAccountId);
                         if (patch.bank != null) setPayBank(patch.bank);
                         if (patch.operationNo != null) setPayOperationNo(patch.operationNo);
                         if (patch.internalRef != null) setPayInternalRef(patch.internalRef);
@@ -608,7 +760,7 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
                       }}
                     />
                   </div>
-                  <div className="sm:col-span-3">
+                  <div>
                     <p className="mb-1 text-[11px] font-medium text-gic-muted">{t('fields.proofDocument')}</p>
                     <DocumentFileActions
                       accept=".pdf,.jpg,.jpeg,.png,.webp"
@@ -643,7 +795,7 @@ export default function PaymentSchedulePanel({ entityType, entityId, schedules, 
         {canEdit && (
           <div className="flex gap-2">
             <Btn variant="secondary" icon={Wand2} onClick={() => setGenOpen(true)}>{t('actions.generate')}</Btn>
-            <Btn icon={Plus} onClick={() => setAddOpen(true)}>{t('common.add')}</Btn>
+            <Btn icon={Plus} onClick={openCreate}>{t('common.add')}</Btn>
           </div>
         )}
       </div>

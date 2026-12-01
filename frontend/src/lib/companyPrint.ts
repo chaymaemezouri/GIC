@@ -1,5 +1,7 @@
 import { api } from './api';
 import { fileUrl } from './photoUrl';
+import { printStampHtml } from './printAccount';
+import { recordPrint, type PrintTarget } from './printLog';
 
 export type CompanyPrintSettings = {
   companyName?: string | null;
@@ -143,7 +145,7 @@ export function buildPrintDocumentHtml({
   td{padding:6px;border-bottom:1px solid #e8e8ec;vertical-align:top}tbody tr:nth-child(even){background:#fcfcfd}
   .mono{font-family:Consolas,monospace}.muted{color:var(--muted)}.intro{white-space:pre-wrap;margin-bottom:16px}
   .print-footer{margin-top:20px;padding-top:9px;border-top:1px solid var(--line);display:flex;gap:12px;justify-content:space-between;color:var(--muted);font-size:9px}
-  .footer-copy{max-width:72%}.legal{margin-top:3px}.printed-at{white-space:nowrap;text-align:right}
+  .footer-copy{max-width:62%}.legal{margin-top:3px}.printed-at{text-align:right;line-height:1.45}
   .sign{margin:26px 0 8px;text-align:right}.sign-box{display:inline-block;width:210px;text-align:center;color:var(--muted)}.sign-line{margin-top:45px;border-top:1px solid var(--ink);padding-top:5px}
   .sign-slots{display:flex;justify-content:space-between;gap:16px;margin-top:28px}.sign-slot{flex:1;max-width:200px;text-align:center;color:var(--muted);font-size:10px}
   .toolbar{display:flex;gap:8px;margin:0 0 12px}.toolbar button{border:1px solid var(--line);background:white;border-radius:7px;padding:7px 12px;cursor:pointer}
@@ -157,7 +159,7 @@ export function buildPrintDocumentHtml({
   </header>
   <section class="document-heading"><h1>${escHtml(title)}</h1>${effectiveSubtitle ? `<p class="document-subtitle">${escHtml(effectiveSubtitle)}</p>` : ''}</section>
   <section class="document-body">${bodyHtml}</section>
-  <footer class="print-footer"><div class="footer-copy">${settings.printFooterText ? `<div>${lineBreaks(settings.printFooterText)}</div>` : ''}${settings.printLegalMentions ? `<div class="legal">${lineBreaks(settings.printLegalMentions)}</div>` : ''}</div><div class="printed-at">Imprimé le ${escHtml(formatPrintDate())}</div></footer>
+  <footer class="print-footer"><div class="footer-copy">${settings.printFooterText ? `<div>${lineBreaks(settings.printFooterText)}</div>` : ''}${settings.printLegalMentions ? `<div class="legal">${lineBreaks(settings.printLegalMentions)}</div>` : ''}</div><div class="printed-at">${printStampHtml(escHtml, formatPrintDate())}</div></footer>
 </main></body></html>`;
 }
 
@@ -183,6 +185,8 @@ export async function printWithCompany(
     title: string | ((settings: CompanyPrintSettings) => string);
     /** A loader lets the popup open synchronously while rows are fetched. */
     bodyHtml: string | (() => Promise<string>);
+    projectId?: string;
+    targets?: PrintTarget[];
   },
 ) {
   // Open synchronously from the click handler so browsers do not block the popup
@@ -197,6 +201,10 @@ export async function printWithCompany(
     ]);
     const title = typeof opts.title === 'function' ? opts.title(settings) : opts.title;
     writePrintWindow(printWindow, buildPrintDocumentHtml({ ...opts, bodyHtml, title, settings }));
+    recordPrint(title, [
+      ...(opts.targets || []),
+      ...(opts.projectId ? [{ entity: 'Project', id: opts.projectId }] : []),
+    ]);
     return printWindow;
   } catch (error) {
     printWindow.close();

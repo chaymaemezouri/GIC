@@ -1,4 +1,5 @@
 import { appAlert, appConfirm } from '../lib/dialog';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -506,7 +507,8 @@ export default function DocumentDetailPage() {
 
         {tab === 'historique' && (
           <div className="mt-1">
-            {history.length === 0 ? (
+            <PrintHistory rows={history} entity="Document" entityId={id} onRefresh={loadHistory} />
+            {history.filter((h) => !isPrintLog(h)).length === 0 ? (
               <p className="py-6 text-[12px] text-gic-muted text-center">{t('msg.emptyHistory')}</p>
             ) : (
               <TableWrap mac>
@@ -519,7 +521,7 @@ export default function DocumentDetailPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {history.map((h) => (
+                  {history.filter((h) => !isPrintLog(h)).map((h) => (
                     <tr key={h.id}>
                       <Td mac className="mac-table-muted">{formatDateTime(h.createdAt)}</Td>
                       <Td mac className="capitalize">{h.action}</Td>

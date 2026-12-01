@@ -13,6 +13,7 @@ import {
 } from '../components/ui';
 import { SupplierFormFields, emptySupplierForm, supplierToForm, type SupplierFormData } from '../components/SupplierFormFields';
 import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection';
+import { PhonePair } from '../components/PhonePair';
 import { useCreateQuery } from '../hooks/useCreateQuery';
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useI18n } from '../i18n/I18nContext';
@@ -248,7 +249,8 @@ export default function FournisseursPage() {
         { label: t('columns.contact'), value: (s) => s.contactName },
         { label: t('fields.if'), value: (s) => s.cin },
         { label: t('columns.source'), value: (s) => s.source },
-        { label: t('columns.phoneFull'), value: (s) => [s.phone1, s.phone2].filter(Boolean).join(' / ') },
+        { label: t('fields.phone1'), value: (s) => s.phone1, optional: true },
+        { label: t('fields.phone2'), value: (s) => s.phone2, optional: true },
         { label: t('columns.email'), value: (s) => s.email },
         { label: t('columns.purchases'), value: (s) => s._count?.purchases ?? 0, align: 'center' },
         { label: t('columns.portal'), value: (s) => (s.passwordHash ? t('status.activated') : s.email ? t('common.withoutAccess') : '') },
@@ -491,8 +493,7 @@ export default function FournisseursPage() {
                   <Td mac className="text-[11px] mac-table-muted">{s.cin || '—'}</Td>
                   <Td mac className="text-[11px] mac-table-muted">{s.source || '—'}</Td>
                   <Td mac className="text-[11px]">
-                    {s.phone1 || '—'}
-                    {s.phone2 ? ` / ${s.phone2}` : ''}
+                    <PhonePair phone1={s.phone1} phone2={s.phone2} />
                   </Td>
                   <Td mac className="text-[11px] mac-table-muted">{s.email || '—'}</Td>
                   <Td mac>

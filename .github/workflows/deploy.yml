@@ -29,4 +29,4 @@ jobs:
             touch tmp/restart.txt backend/tmp/restart.txt
             test -f frontend/dist/index.html || exit 1
             echo "DEPLOY_OK $(git rev-parse --short HEAD)"
-            npm run seed || echo "Seed ignoré (données déjà présentes)"'
+            echo "Seed non relancé : les données déjà en production sont conservées"'

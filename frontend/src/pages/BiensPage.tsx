@@ -12,12 +12,13 @@ import {
   Modal, PageHeader, Pagination, StatusPill, TableWrap, Td, Th,
 } from '../components/ui';
 import {
-  BienFormFields, emptyBienForm, flattenProjectFloors,
+  BienFormFields, bienFormIssueKey, emptyBienForm, flattenProjectFloors,
   type BienFormData, type FloorOption,
 } from '../components/BienFormFields';
 import { omitPhotoFields, uploadEntityPhoto } from '../components/FormPhotoField';
 import MacAvatar from '../components/MacAvatar';
-import { occupancyStatusOf, propertyDealOf } from '../lib/propertyDeal';
+import { occupancyStatusOf, propertyDealLocked, propertyDealOf } from '../lib/propertyDeal';
+import { propertyHierarchyPath } from '../lib/propertyHierarchy';
 import { partyLabel } from '../components/PartyNames';
 import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection';
 import { useRowSelection } from '../hooks/useRowSelection';
@@ -34,6 +35,13 @@ type Property = {
   price?: number;
   photo?: string | null;
   project?: { name: string; id: string };
+  floor?: {
+    name?: string | null;
+    lot?: {
+      name?: string | null;
+      bloc?: { name?: string | null; tranche?: { name?: string | null } | null } | null;
+    } | null;
+  } | null;
   sales?: Array<{
     id: string;
     reference: string;
@@ -226,6 +234,11 @@ export default function BiensPage() {
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    const issue = bienFormIssueKey(form);
+    if (issue) {
+      setError(t(issue));
+      return;
+    }
     setError('');
     try {
       const fields = omitPhotoFields(form);
@@ -271,6 +284,7 @@ export default function BiensPage() {
         { label: t('columns.ref'), value: (p) => p.reference },
         { label: t('columns.property'), value: (p) => p.name },
         { label: t('columns.project'), value: (p) => p.project?.name },
+        { label: t('fields.hierarchy'), value: (p) => propertyHierarchyPath(p.floor) },
         { label: t('columns.surface'), value: (p) => (p.surface ? `${p.surface} m²` : ''), align: 'right' },
         {
           label: t('columns.price'),
@@ -355,6 +369,7 @@ export default function BiensPage() {
               placeholder={t('msg.searchRefNameCity')}
             />
             <MacSelect
+              searchable={false}
               value={projectFilter}
               onChange={(v) => {
                 setProjectFilter(v);
@@ -474,6 +489,7 @@ export default function BiensPage() {
                 <Th mac>{t('columns.ref')}</Th>
                 <Th mac>{t('columns.property')}</Th>
                 <Th mac>{t('columns.project')}</Th>
+                <Th mac>{t('fields.hierarchy')}</Th>
                 <Th mac>{t('columns.surface')}</Th>
                 <Th mac>{t('columns.price')}</Th>
                 <Th mac>{t('columns.type')}</Th>
@@ -502,8 +518,14 @@ export default function BiensPage() {
                   <Td mac>
                     <Link to={`/biens/${p.id}`} className="mac-table-ref" onClick={(e) => e.stopPropagation()}>{p.reference}</Link>
                   </Td>
-                  <Td mac className="font-medium">{p.name}</Td>
+                  <Td mac className="font-medium">
+                    {p.name}
+                    {propertyHierarchyPath(p.floor) ? (
+                      <span className="mt-0.5 block truncate text-[11px] font-normal text-gic-muted">{propertyHierarchyPath(p.floor)}</span>
+                    ) : null}
+                  </Td>
                   <Td mac className="mac-table-muted">{p.project?.name || '—'}</Td>
+                  <Td mac className="mac-table-muted">{propertyHierarchyPath(p.floor) || '—'}</Td>
                   <Td mac className="mac-table-muted">{p.surface ? `${p.surface} m²` : '—'}</Td>
                   <Td mac>{p.price ? formatMad(p.price) : '—'}</Td>
                   <Td mac>
@@ -525,7 +547,9 @@ export default function BiensPage() {
                   <Td mac className="mac-td-actions">
                     <div className="mac-actions" onClick={(e) => e.stopPropagation()}>
                       <MacActionBtn icon={Eye} tone="blue" title={t('actions.fiche360')} onClick={() => navigate(`/biens/${p.id}`)} />
-                      <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => navigate(`/biens/${p.id}`, { state: { edit: true } })} />
+                      {!propertyDealLocked(p) && (
+                        <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => navigate(`/biens/${p.id}`, { state: { edit: true } })} />
+                      )}
                       <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => { setDeleteId(p.id); setDeleteMotif(''); }} />
                     </div>
                   </Td>

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Building2, ChevronLeft, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
 import { api, formatDate, formatMad } from '../lib/api';
+import { BankAccountField } from './BankAccountField';
 import { Btn, Input, MacActionBtn, Modal, Select, TableWrap, Td, Th } from './ui';
 import { PhoneField } from './PhoneField';
 import { useI18n } from '../i18n/I18nContext';
@@ -10,7 +11,7 @@ import { paymentPhaseOf } from './TaskSubcontractEditor';
 import ProgressSteps from './ProgressSteps';
 
 export type StFollow = { id: string; label: string; percent: number; validated: boolean };
-export type StPay = { id: string; amount: number; kind: string; paymentMode?: string | null; date: string; remark?: string | null };
+export type StPay = { id: string; amount: number; kind: string; paymentMode?: string | null; reference?: string | null; date: string; remark?: string | null };
 type Task = { id: string; taskName: string; tranche?: string | null; phases?: { label?: string; percent?: number }[] | null };
 
 export type Subcontractor = {
@@ -63,7 +64,7 @@ export function SubcontractContractView({
 }: {
   item: Subcontractor;
   onSetProgress: (follow: StFollow, percent: number) => void;
-  onAddPayment: (payload: { amount: number; kind: string; paymentMode: string; phaseLabel: string | null }) => void;
+  onAddPayment: (payload: { amount: number; kind: string; paymentMode: string; reference: string; cashAccountId: string; phaseLabel: string | null }) => void;
 }) {
   const { t } = useI18n();
   const phaseRows: StFollow[] = (item.follows || []).length
@@ -78,7 +79,9 @@ export function SubcontractContractView({
   const [phaseKey, setPhaseKey] = useState<string>(() => phaseRows[0]?.label || '');
   const [payAmount, setPayAmount] = useState('');
   const [payMode, setPayMode] = useState('especes');
+  const [payAccount, setPayAccount] = useState('');
   const [payKind, setPayKind] = useState('avance');
+  const [payRef, setPayRef] = useState('');
   const reste = Math.round(Math.max(0, Number(item.amount || 0) - Number(item.paidAmount || 0)) * 100) / 100;
 
   useEffect(() => {
@@ -89,6 +92,7 @@ export function SubcontractContractView({
     setPhaseKey(first);
     setPayKind('avance');
     setPayAmount('');
+    setPayRef('');
   }, [item.id]);
 
   useEffect(() => {
@@ -119,15 +123,18 @@ export function SubcontractContractView({
   async function submitPay(e: React.FormEvent) {
     e.preventDefault();
     const amount = payKind === 'solde' ? reste : Number(payAmount);
-    if (!(amount > 0)) return;
+    if (!(amount > 0) || !payAccount) return;
     onAddPayment({
       amount,
       kind: payKind,
       paymentMode: payMode,
+      cashAccountId: payAccount,
+      reference: payRef.trim(),
       phaseLabel: phaseKey || null,
     });
     setPayKind('avance');
     setPayAmount('');
+    setPayRef('');
   }
 
   return (
@@ -181,6 +188,9 @@ export function SubcontractContractView({
           </div>
           <div className="mac-section-card space-y-2">
             <p className="text-[12px] font-semibold text-gic-ink">{t('detail.stAddPayment')}</p>
+            {(phaseKey || item.phaseLabel) && (
+              <p className="text-[11px] text-gic-muted">{t('detail.stPhaseOn')} · {phaseKey || item.phaseLabel}</p>
+            )}
             <form onSubmit={submitPay} className="grid gap-2 pt-1">
               <Input
                 label={t('fields.amountMad')}
@@ -193,12 +203,19 @@ export function SubcontractContractView({
                 readOnly={payKind === 'solde'}
                 required
               />
+              <BankAccountField value={payAccount} onChange={setPayAccount} />
               <Select label={t('fields.mode')} value={payMode} onChange={(e) => setPayMode(e.target.value)}>
                 <option value="especes">{t('fields.modeCash')}</option>
                 <option value="virement">{t('fields.modeTransfer')}</option>
                 <option value="cheque">{t('fields.modeCheck')}</option>
                 <option value="versement">{t('fields.modeVersement')}</option>
               </Select>
+              <Input
+                label={t('fields.reference')}
+                value={payRef}
+                onChange={(e) => setPayRef(e.target.value)}
+                placeholder={t('purchase.payments.reference')}
+              />
               <Select label={t('detail.stPayKind')} value={payKind} onChange={(e) => changePayKind(e.target.value)}>
                 <option value="avance">{t('columns.advance')}</option>
                 <option value="solde">{t('detail.stKindTotal')}</option>
@@ -218,6 +235,7 @@ export function SubcontractContractView({
                   {' · '}
                   {payKindLabel(pay.kind, t)}
                   {pay.paymentMode ? ` · ${pay.paymentMode}` : ''}
+                  {pay.reference ? ` · ${pay.reference}` : ''}
                 </span>
                 <span className="font-medium">{formatMad(pay.amount)}</span>
               </li>
@@ -278,7 +296,7 @@ export function ChantierSubcontractorsPanel({ chantierId }: { chantierId: string
     }
   }
 
-  async function addPayment(payload: { amount: number; kind: string; paymentMode: string; phaseLabel: string | null }) {
+  async function addPayment(payload: { amount: number; kind: string; paymentMode: string; reference: string; cashAccountId: string; phaseLabel: string | null }) {
     if (!detail) return;
     try {
       const updated = await api<Subcontractor>(`/chantiers/${chantierId}/subcontractors/${detail.id}/payments`, {
@@ -542,7 +560,7 @@ export function ChantierSubcontractorsPanel({ chantierId }: { chantierId: string
       >
         <form id="sub-form" onSubmit={save} className="grid gap-3">
           <p className="text-[12px] text-gic-muted">{t('detail.subcontractHint')}</p>
-          <Select required label={t('detail.subcontractTask')} value={form.workProgressId} onChange={(e) => setForm({ ...form, workProgressId: e.target.value, phaseLabel: '' })}>
+          <Select searchable required label={t('detail.subcontractTask')} value={form.workProgressId} onChange={(e) => setForm({ ...form, workProgressId: e.target.value, phaseLabel: '' })}>
             <option value="">{t('common.choose')}</option>
             {tasks.map((task) => (
               <option key={task.id} value={task.id}>{task.tranche || t('msg.wholeSite')} · {task.taskName}</option>

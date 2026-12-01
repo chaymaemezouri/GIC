@@ -10,6 +10,8 @@ export type PrintColumn<T> = {
   align?: 'right' | 'center';
   /** Valeur affichée en pied de colonne (ex. somme formatée). */
   total?: (rows: T[]) => string;
+  /** Case proposée dans l’impression, décochée par défaut (ex. téléphones). */
+  optional?: boolean;
 };
 
 export type PrintFilter = [label: string, value: unknown];
@@ -49,13 +51,14 @@ function alignClass(align?: 'right' | 'center') {
 }
 
 export function buildRowsTableHtml<T>(columns: PrintColumn<T>[], rows: T[]) {
-  const hasTotals = columns.some((c) => c.total);
-  const head = columns.map((c) => `<th${alignClass(c.align)}>${escHtml(c.label)}</th>`).join('');
+  const visible = columns.filter((c) => !c.optional);
+  const hasTotals = visible.some((c) => c.total);
+  const head = visible.map((c) => `<th${alignClass(c.align)}>${escHtml(c.label)}</th>`).join('');
   const body = rows
-    .map((row) => `<tr>${columns.map((c) => `<td${alignClass(c.align)}>${escHtml(cell(c.value(row)))}</td>`).join('')}</tr>`)
+    .map((row) => `<tr>${visible.map((c) => `<td${alignClass(c.align)}>${escHtml(cell(c.value(row)))}</td>`).join('')}</tr>`)
     .join('');
   const foot = hasTotals
-    ? `<tfoot><tr>${columns.map((c, i) => `<td${alignClass(c.align)}>${escHtml(c.total ? c.total(rows) : i === 0 ? tStatic('listPrint.total') : '')}</td>`).join('')}</tr></tfoot>`
+    ? `<tfoot><tr>${visible.map((c, i) => `<td${alignClass(c.align)}>${escHtml(c.total ? c.total(rows) : i === 0 ? tStatic('listPrint.total') : '')}</td>`).join('')}</tr></tfoot>`
     : '';
   return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody>${foot}</table>`;
 }
@@ -81,6 +84,8 @@ export async function printRows<T>({
   selectedCount = 0,
   landscape,
   extraHtml,
+  projectId,
+  targets,
 }: {
   title: string;
   subtitle?: string;
@@ -89,6 +94,8 @@ export async function printRows<T>({
   rows: T[] | (() => Promise<T[]>);
   selectedCount?: number;
   landscape?: boolean;
+  projectId?: string;
+  targets?: import('./printLog').PrintTarget[];
   /** HTML ajouté avant le tableau (synthèse, totaux…), calculé sur les lignes imprimées. */
   extraHtml?: (rows: T[]) => string;
 }) {
@@ -102,11 +109,13 @@ export async function printRows<T>({
   if (filtersHtml) sections.push({ id: 'filters', label: tStatic('listPrint.filters'), html: filtersHtml });
   if (extra) sections.push({ id: 'extra', label: tStatic('msg.printSummary'), html: extra });
   columns.forEach((column, index) => {
-    sections.push({ id: `col-${index}`, label: column.label, html: '' });
+    sections.push({ id: `col-${index}`, label: column.label, html: '', defaultOff: column.optional });
   });
   requestPrintChoice({
     title,
     subtitle,
+    projectId,
+    targets,
     landscape: landscape ?? columns.length > 7,
     sections,
     compose: (chosen) => {
@@ -130,10 +139,14 @@ export function printChosenColumns(opts: {
   subtitle?: string;
   columns: string[];
   rows: unknown[][];
+  projectId?: string;
+  targets?: import('./printLog').PrintTarget[];
 }) {
   requestPrintChoice({
     title: opts.title,
     subtitle: opts.subtitle,
+    projectId: opts.projectId,
+    targets: opts.targets,
     landscape: opts.columns.length > 7,
     sections: opts.columns.map((label, index) => ({ id: `col-${index}`, label, html: '' })),
     compose: (chosen) => {

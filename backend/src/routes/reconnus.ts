@@ -6,8 +6,10 @@ import { requirePermission } from '../middleware/permissions.js';
 import { audit } from '../lib/audit.js';
 import { requiredCinPhoneError } from '../lib/requiredContact.js';
 import { applyBankField, applyRibField } from '../lib/rib.js';
+import { assertUniqueCin, normalizeCin, replyIfCinDuplicate } from '../lib/uniqueness.js';
+import { getWorkspaceId } from '../lib/workspace.js';
 
-function buildWhere(q: string, active = '') {
+function buildWhere(q: string, active = '', cinIds: string[] = []) {
   const activeFilter =
     active === 'true'
       ? { isActive: true }
@@ -30,12 +32,70 @@ function buildWhere(q: string, active = '') {
               { bankName: { contains: q } },
               { rib: { contains: q } },
               { remark: { contains: q } },
+              ...(cinIds.length ? [{ id: { in: cinIds } }] : []),
             ],
           }
         : {},
       activeFilter,
     ],
   };
+}
+
+let cinColumnReady = false;
+
+async function ensureReconnuCinColumn() {
+  if (cinColumnReady) return;
+  try {
+    await prisma.$executeRawUnsafe('ALTER TABLE "Reconnu" ADD COLUMN identityNumber TEXT');
+  } catch {
+    /* colonne déjà présente */
+  }
+  cinColumnReady = true;
+}
+
+/** Le client Prisma en cours ne connaît pas encore la colonne : écriture et lecture en SQL. */
+function takeCin(data: Record<string, unknown>) {
+  const raw = 'identityNumber' in data ? data.identityNumber : data.cin;
+  delete data.identityNumber;
+  delete data.cin;
+  const value = normalizeCin(raw);
+  return value || null;
+}
+
+async function saveReconnuCin(id: string, cin: string | null) {
+  await ensureReconnuCinColumn();
+  await prisma.$executeRawUnsafe('UPDATE "Reconnu" SET identityNumber = ? WHERE id = ?', cin, id);
+}
+
+async function attachReconnuCins<T extends { id: string }>(rows: T[]) {
+  if (!rows.length) return rows;
+  await ensureReconnuCinColumn();
+  const placeholders = rows.map(() => '?').join(', ');
+  const found = await prisma.$queryRawUnsafe<Array<{ id: string; identityNumber: string | null }>>(
+    `SELECT id, identityNumber FROM "Reconnu" WHERE id IN (${placeholders})`,
+    ...rows.map((row) => row.id),
+  );
+  const byId = new Map(found.map((row) => [row.id, row.identityNumber || null]));
+  return rows.map((row) => ({ ...row, identityNumber: byId.get(row.id) ?? null }));
+}
+
+async function reconnuIdsByCin(q: string) {
+  const needle = normalizeCin(q);
+  if (!needle) return [] as string[];
+  try {
+    await ensureReconnuCinColumn();
+    const rows = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+      `SELECT id FROM "Reconnu"
+       WHERE identityNumber IS NOT NULL AND TRIM(identityNumber) != ''
+         AND REPLACE(UPPER(TRIM(identityNumber)), ' ', '') LIKE '%' || ? || '%'
+         AND IFNULL(workspaceId, 'demo') = ?`,
+      needle,
+      getWorkspaceId(),
+    );
+    return rows.map((row) => row.id);
+  } catch {
+    return [];
+  }
 }
 
 async function backfillReferences() {
@@ -89,7 +149,8 @@ router.get('/', async (req, res) => {
         ? { reference: order as 'asc' | 'desc' }
         : [{ lastName: order as 'asc' | 'desc' }, { firstName: order as 'asc' | 'desc' }];
 
-  const where = buildWhere(q, active);
+  const cinIds = q ? await reconnuIdsByCin(q) : [];
+  const where = buildWhere(q, active, cinIds);
   const [items, total] = await Promise.all([
     prisma.reconnu.findMany({
       where,
@@ -100,7 +161,7 @@ router.get('/', async (req, res) => {
     }),
     prisma.reconnu.count({ where }),
   ]);
-  res.json({ items, total, page, limit, pages: Math.ceil(total / limit) || 1 });
+  res.json({ items: await attachReconnuCins(items), total, page, limit, pages: Math.ceil(total / limit) || 1 });
 });
 
 router.post('/', async (req, res) => {
@@ -108,11 +169,19 @@ router.post('/', async (req, res) => {
   if (!firstName || !lastName) {
     return res.status(400).json({ message: 'Prénom et nom obligatoires' });
   }
+  const data = { ...req.body };
+  const cin = takeCin(data);
   const contactError = requiredCinPhoneError({
+    cin: { value: cin, required: false },
     phone1: { value: req.body.phone1, required: true },
   });
   if (contactError) return res.status(400).json({ message: contactError });
-  const data = { ...req.body };
+  try {
+    await assertUniqueCin('reconnu', cin);
+  } catch (err) {
+    if (replyIfCinDuplicate(res, err)) return;
+    throw err;
+  }
   delete data.id;
   delete data.reference;
   delete data._count;
@@ -124,8 +193,10 @@ router.post('/', async (req, res) => {
   if (data.isActive === undefined) data.isActive = true;
 
   const reconnu = await prisma.reconnu.create({ data });
+  await saveReconnuCin(reconnu.id, cin);
   await audit(req, 'création', 'Reconnu', reconnu.id, `${reconnu.reference} ${reconnu.firstName} ${reconnu.lastName}`);
-  res.status(201).json(reconnu);
+  const [saved] = await attachReconnuCins([reconnu]);
+  res.status(201).json(saved);
 });
 
 router.get('/:id', async (req, res) => {
@@ -143,6 +214,7 @@ router.get('/:id', async (req, res) => {
     },
   });
   if (!reconnu) return res.status(404).json({ message: 'Reconnu introuvable' });
+  const [withCin] = await attachReconnuCins([reconnu]);
 
   const [entrees, sorties] = await Promise.all([
     prisma.officeCashMovement.aggregate({
@@ -156,7 +228,7 @@ router.get('/:id', async (req, res) => {
   ]);
 
   res.json({
-    ...reconnu,
+    ...withCin,
     stats: {
       totalEntrees: entrees._sum.amount || 0,
       totalSorties: sorties._sum.amount || 0,
@@ -167,6 +239,8 @@ router.get('/:id', async (req, res) => {
 router.put('/:id', async (req, res) => {
   const id = String(req.params.id);
   const data = { ...req.body };
+  const cinProvided = 'identityNumber' in data || 'cin' in data;
+  const cin = cinProvided ? takeCin(data) : undefined;
   delete data.id;
   delete data.reference;
   delete data._count;
@@ -176,13 +250,24 @@ router.put('/:id', async (req, res) => {
   const ribError = applyRibField(data);
   if (ribError) return res.status(400).json({ message: ribError });
   const contactError = requiredCinPhoneError({
+    cin: cinProvided ? { value: cin, required: false } : undefined,
     phone1: { value: data.phone1, required: 'phone1' in data },
   });
   if (contactError) return res.status(400).json({ message: contactError });
+  if (cinProvided) {
+    try {
+      await assertUniqueCin('reconnu', cin, id);
+    } catch (err) {
+      if (replyIfCinDuplicate(res, err)) return;
+      throw err;
+    }
+  }
 
   const reconnu = await prisma.reconnu.update({ where: { id }, data });
+  if (cinProvided) await saveReconnuCin(reconnu.id, cin ?? null);
   await audit(req, 'modification', 'Reconnu', reconnu.id, `${reconnu.reference || ''} ${reconnu.firstName} ${reconnu.lastName}`);
-  res.json(reconnu);
+  const [saved] = await attachReconnuCins([reconnu]);
+  res.json(saved);
 });
 
 router.delete('/:id', async (req, res) => {

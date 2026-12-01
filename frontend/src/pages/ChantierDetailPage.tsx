@@ -1,5 +1,6 @@
 import { printFieldGrid, printTable } from '../lib/printBlocks';
 import { requestPrintChoice } from '../components/PrintChoiceModal';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { appAlert, appConfirm } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -7,10 +8,10 @@ import {
   Pencil, Trash2, Printer, Plus, Users, ShoppingCart,
   HardHat, FileText, ExternalLink, Upload, Camera, Video,
   Layers, Building2, Image,
-  MapPin, Images, TrendingUp, Truck, Wallet,
+  Images, TrendingUp, Truck, Wallet,
 } from 'lucide-react';
 import { api, fetchSupplierList, formatDate, formatDateTime, formatMad, uploadDocument, uploadForm, type PaginatedResponse } from '../lib/api';
-import { googleMapsSearchUrl } from '../lib/googleMaps';
+import { PlaceMapLinks } from '../components/PlaceMapFields';
 import {
   Btn, Card, Input, KpiCard, MacActionBtn, Modal, PageBackLink, Select, StatusPill, TableWrap, Td, Th,
 } from '../components/ui';
@@ -304,6 +305,8 @@ export default function ChantierDetailPage() {
         body: JSON.stringify({
           name: form.name,
           address: form.address || null,
+          coordX: form.coordX || null,
+          coordY: form.coordY || null,
           startDate: form.startDate || null,
           endDate: form.endDate || null,
           managerName: form.managerName || null,
@@ -441,6 +444,8 @@ export default function ChantierDetailPage() {
     const documents = chantier.documents || [];
     requestPrintChoice({
       title: `Chantier ${chantier.name}`,
+      projectId: chantier.projectId || chantier.project?.id,
+      targets: id ? [{ entity: 'Chantier', id }] : undefined,
       sections: [
         {
           id: 'infos',
@@ -449,6 +454,8 @@ export default function ChantierDetailPage() {
           html: printFieldGrid([
             [t('columns.name'), chantier.name],
             [t('fields.address'), chantier.address],
+            [t('fields.coordX'), chantier.coordX],
+            [t('fields.coordY'), chantier.coordY],
             [t('fields.siteManagerAccount'), chefDisplayName(chantier)],
             [t('nav.progress'), `${Math.round(chantier.progressPct || 0)} %`],
             [t('fields.status'), chantier.status],
@@ -552,7 +559,6 @@ export default function ChantierDetailPage() {
   const budgetGlobal = Number(chantier.budgetAchats || 0);
   const missions = chantier.missions || [];
   const images = chantier.images || [];
-  const mapsUrl = chantier.address ? googleMapsSearchUrl(chantier.address) : '';
   const docsFeesTotal = documents.reduce((s: number, d: any) => s + Number(d.feeAmount || 0), 0);
   const budgetSpent = purchaseSettledTotal + docsFeesTotal;
   const budgetRemaining = Math.max(0, budgetGlobal - budgetSpent);
@@ -702,8 +708,8 @@ export default function ChantierDetailPage() {
               )}
             </div>
             <div>
-              <p className="text-[10px] text-gic-muted uppercase">{t('kpi.declaredStaff')}</p>
-              <p className="font-medium">{t('msg.workerCountDeclared', { count: chantier.workerCount })}</p>
+              <p className="text-[10px] text-gic-muted uppercase">{t('tabs.personnel')}</p>
+              <p className="font-medium">{siteAssignments.length}</p>
             </div>
             <div>
               <p className="text-[10px] text-gic-muted uppercase">{t('fields.budgetGlobal')}</p>
@@ -728,11 +734,7 @@ export default function ChantierDetailPage() {
             <div className="sm:col-span-2">
               <p className="text-[10px] text-gic-muted uppercase">{t('fields.address')}</p>
               <p className="font-medium">{chantier.address || '—'}</p>
-              {mapsUrl && (
-                <a href={mapsUrl} target="_blank" rel="noreferrer" className="text-[11px] text-[#007aff] hover:underline inline-flex items-center gap-1 mt-1">
-                  <MapPin size={12} /> {t('fields.openInMaps')} <ExternalLink size={10} />
-                </a>
-              )}
+              <PlaceMapLinks coordX={chantier.coordX} coordY={chantier.coordY} address={chantier.address} name={chantier.name} />
             </div>
             <div className="sm:col-span-2">
               <p className="text-[10px] text-gic-muted uppercase">{t('fields.remark')}</p>
@@ -1058,11 +1060,13 @@ export default function ChantierDetailPage() {
         )}
 
         {tab === 'historique' && (
-          history.length === 0 ? (
+          <div>
+            <PrintHistory rows={history} entity="Chantier" entityId={id} onRefresh={loadHistory} />
+          {history.filter((h) => !isPrintLog(h)).length === 0 ? (
             <p className="py-6 text-[12px] text-gic-muted text-center">{t('msg.emptyHistory')}</p>
           ) : (
             <div className="mac-section-card !p-0 overflow-hidden mt-2">
-              {history.map((h) => (
+              {history.filter((h) => !isPrintLog(h)).map((h) => (
                 <div key={h.id} className="mac-row">
                   <div className="min-w-0">
                     <p className="mac-row-title capitalize">{h.action}</p>
@@ -1077,7 +1081,8 @@ export default function ChantierDetailPage() {
                 </div>
               ))}
             </div>
-          )
+          )}
+          </div>
         )}
           </div>
         </div>
@@ -1249,6 +1254,7 @@ export default function ChantierDetailPage() {
             tranches={tranches.map((t) => ({ id: t.id, name: t.name }))}
             lockChantier={id}
             lockedChantierName={chantier?.name}
+            hideAdvance
           />
         </form>
       </Modal>

@@ -225,7 +225,13 @@ export function EntityPickerPanel({
                   <div className="mac-client-picker-row-end">
                     {item.badges?.length ? (
                       <div className="flex flex-wrap justify-end gap-1">
-                        {item.badges.map((b) => <StatusPill key={b} status={b} quiet />)}
+                        {item.badges.map((b) => {
+                          const classKey = b === 'acheteur' ? 'fields.buyer' : b === 'prospect' ? 'fields.prospect' : b === 'locataire' ? 'fields.tenant' : '';
+                          const tone = b === 'acheteur' ? 'mac-chip mac-chip-green' : b === 'prospect' ? 'mac-chip mac-chip-orange' : b === 'locataire' ? 'mac-chip mac-chip-blue' : '';
+                          return classKey
+                            ? <span key={b} className={tone}>{t(classKey)}</span>
+                            : <StatusPill key={b} status={b} quiet />;
+                        })}
                       </div>
                     ) : item.badge ? (
                       <StatusPill status={item.badge} quiet />
@@ -277,12 +283,14 @@ export function workforceToPickerItem(w: {
   cin?: string | null;
   category?: string | null;
   phone1?: string | null;
+  phone2?: string | null;
   photo?: string | null;
   assignments?: Array<{ chantier?: { id?: string; name?: string } | null }>;
 }): EntityPickerItem {
   const ref = w.reference?.trim() || '';
   const avatarLabel = shortRefLabel(ref, `${w.firstName[0] || ''}${w.lastName[0] || ''}`);
-  const subtitleParts = [ref || w.cin, w.category || w.phone1].filter(Boolean);
+  const phones = [w.phone1, w.phone2].map((phone) => String(phone || '').trim()).filter(Boolean).join(' / ');
+  const subtitleParts = [ref || w.cin, w.category || phones].filter(Boolean);
   const assigned = (w.assignments?.length ?? 0) > 0;
   return {
     id: w.id,
@@ -326,19 +334,20 @@ export function clientToPickerItem(c: {
   lastName: string;
   email?: string | null;
   phone1?: string | null;
+  phone2?: string | null;
   identityNumber?: string | null;
   isProspect?: boolean;
   isBuyer?: boolean;
   isTenant?: boolean;
 }): EntityPickerItem {
   const badges: string[] = [];
-  if (c.isProspect) badges.push('brouillon');
-  if (c.isBuyer) badges.push('actif');
-  if (c.isTenant) badges.push('loué');
+  if (c.isBuyer) badges.push('acheteur');
+  if (c.isProspect) badges.push('prospect');
+  if (c.isTenant) badges.push('locataire');
   return {
     id: c.id,
     title: `${c.firstName} ${c.lastName}`,
-    subtitle: [c.reference, c.email || c.phone1].filter(Boolean).join(' · '),
+    subtitle: [c.reference, c.email || [c.phone1, c.phone2].map((phone) => String(phone || '').trim()).filter(Boolean).join(' / ')].filter(Boolean).join(' · '),
     avatarLabel: shortRefLabel(c.reference, `${c.firstName[0] || ''}${c.lastName[0] || ''}`),
     photo: c.photo,
     badges,
@@ -353,12 +362,13 @@ export function mandantToPickerItem(m: {
   lastName: string;
   email?: string | null;
   phone1?: string | null;
+  phone2?: string | null;
   identityNumber?: string | null;
   identityType?: string | null;
 }): EntityPickerItem {
   const subtitleParts = [
     m.reference,
-    m.email || m.phone1,
+    m.email || [m.phone1, m.phone2].map((phone) => String(phone || '').trim()).filter(Boolean).join(' / '),
     m.identityType,
     m.identityNumber,
   ].filter(Boolean);

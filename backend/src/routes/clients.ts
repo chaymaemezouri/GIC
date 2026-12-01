@@ -11,7 +11,7 @@ import { sendExcel } from '../lib/exportExcel.js';
 import { recordClientAgentChange } from '../lib/clientAgentHistory.js';
 import { sendEmail } from '../lib/email.js';
 import { sendSms, sendWhatsApp } from '../lib/messaging.js';
-import { extraDealsForClient, idsWherePartyContains } from '../lib/dealParties.js';
+import { extraDealsForClient, idsWherePartyContains, propertyReceiptInclude } from '../lib/dealParties.js';
 import { assertUniqueCin, replyIfCinDuplicate } from '../lib/uniqueness.js';
 import { isCinIdentityType, requiredCinPhoneError } from '../lib/requiredContact.js';
 import { applyBankField, applyRibField, parseRib } from '../lib/rib.js';
@@ -261,8 +261,8 @@ router.get('/:id', async (req, res) => {
     include: {
       agent: true,
       mandants: { include: { mandant: true } },
-      sales: { include: { property: true, payments: true } },
-      rentals: { include: { property: true, payments: true } },
+      sales: { include: { property: propertyReceiptInclude, payments: true } },
+      rentals: { include: { property: propertyReceiptInclude, payments: true } },
       documents: true,
     },
   });
@@ -284,6 +284,8 @@ router.get('/:id', async (req, res) => {
         saleId: s.id,
         propertyId: s.propertyId,
         propertyName: s.property?.name || null,
+        propertyReference: s.property?.reference || null,
+        projectName: s.property?.project?.name || s.property?.floor?.lot?.bloc?.tranche?.project?.name || null,
         mode: p.operationType,
         reference: p.receiptNo,
       }))
@@ -296,6 +298,8 @@ router.get('/:id', async (req, res) => {
         rentalId: r.id,
         propertyId: r.propertyId,
         propertyName: r.property?.name || null,
+        propertyReference: r.property?.reference || null,
+        projectName: r.property?.project?.name || r.property?.floor?.lot?.bloc?.tranche?.project?.name || null,
         mode: p.operationType,
         reference: p.receiptNo,
       }))

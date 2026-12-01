@@ -1,4 +1,5 @@
 import { appAlert } from '../lib/dialog';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Printer, ExternalLink, CreditCard, Wallet, FileText, User, Home, Pencil, Trash2, Info, History } from 'lucide-react';
@@ -38,7 +39,7 @@ export default function PaiementDetailPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteMotif, setDeleteMotif] = useState('');
   const [form, setForm] = useState<PaymentFormData>({
-    txType: 'vente', saleId: '', rentalId: '', amount: '', date: '', operationType: 'especes',
+    txType: 'vente', saleId: '', rentalId: '', amount: '', date: '', operationType: 'especes', cashAccountId: '',
     payerName: '', bank: '', nature: '', internalRef: '', operationNo: '', proofFile: '', proofFileObj: null,
   });
   const [formError, setFormError] = useState('');
@@ -307,11 +308,13 @@ export default function PaiementDetailPage() {
         )}
 
         {tab === 'historique' && (
-          history.length === 0 ? (
+          <>
+            <PrintHistory rows={history} entity="Payment" entityId={id} onRefresh={loadHistory} />
+          {history.filter((h) => !isPrintLog(h)).length === 0 ? (
             <p className="py-6 text-[12px] text-gic-muted text-center">{t('msg.emptyHistory')}</p>
           ) : (
             <div className="mac-section-card !p-0 overflow-hidden mt-1">
-              {history.map((h) => (
+              {history.filter((h) => !isPrintLog(h)).map((h) => (
                 <div key={h.id} className="mac-row">
                   <div className="min-w-0">
                     <p className="mac-row-title capitalize">{h.action}</p>
@@ -326,7 +329,8 @@ export default function PaiementDetailPage() {
                 </div>
               ))}
             </div>
-          )
+          )}
+          </>
         )}
             </DetailShell>
 

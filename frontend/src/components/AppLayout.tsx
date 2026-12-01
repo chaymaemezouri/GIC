@@ -12,7 +12,7 @@ import PageErrorBoundary from './PageErrorBoundary';
 import BackendStatusBanner from './BackendStatusBanner';
 import NotificationsDropdown from './NotificationsDropdown';
 import {
-  navbarGroups, navbarDirectLinks, settingsNavItem, splitNavbarGroups, type NavGroup, type NavItem,
+  navbarGroups, navbarDirectLinks, archiveNavItem, settingsNavItem, splitNavbarGroups, type NavGroup, type NavItem,
 } from '../lib/navConfig';
 import { resolveRail } from '../lib/sidebarPrefs';
 import { filterCreateGroups } from '../lib/createItems';
@@ -87,7 +87,10 @@ function NavMenu({ group }: { group: NavGroup }) {
 
   function isItemActive(item: NavItem, navActive: boolean) {
     const [path, query] = item.to.split('?');
-    if (!query) return navActive;
+    if (!query) {
+      if (path === '/documents' && new URLSearchParams(location.search).get('tab') === 'bureau') return false;
+      return navActive;
+    }
     if (location.pathname !== path) return false;
     const current = new URLSearchParams(location.search);
     return [...new URLSearchParams(query)].every(([k, v]) => current.get(k) === v);
@@ -273,6 +276,7 @@ export default function AppLayout() {
   );
 
   const showSettings = user ? canAccessRoute(user.role, '/parametres', user.accessModules) : true;
+  const showArchive = user ? canAccessRoute(user.role, '/archives', user.accessModules) : true;
 
   const homeLink: NavItem = { to: '/', label: 'nav.home', icon: LayoutDashboard, end: true };
   const showHome = user ? canAccessRoute(user.role, '/', user.accessModules) : true;
@@ -353,6 +357,7 @@ export default function AppLayout() {
                 {otherNavGroups.map((g) => (
                   <NavMenu key={g.id} group={g} />
                 ))}
+                {showArchive && <NavDirectLink item={archiveNavItem} />}
               </nav>
             </div>
 
@@ -387,6 +392,7 @@ export default function AppLayout() {
           groups={otherNavGroups}
           createGroups={createGroups}
           showSettings={showSettings}
+          showArchive={showArchive}
           settingsNavItem={settingsNavItem}
           user={user}
           photoBust={photoBust}

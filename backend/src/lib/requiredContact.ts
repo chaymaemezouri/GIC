@@ -1,3 +1,5 @@
+import { phoneFormatError } from './phone.js';
+
 function filled(value: unknown) {
   return String(value ?? '').trim();
 }
@@ -31,6 +33,10 @@ export function requiredCinPhoneError(input: {
   if (missingPhone) return 'Le téléphone 1 est obligatoire';
   if (input.cin && input.cin.format !== false && filled(input.cin.value)) {
     const formatError = cinFormatError(input.cin.value);
+    if (formatError) return formatError;
+  }
+  if (input.phone1 && filled(input.phone1.value)) {
+    const formatError = phoneFormatError(input.phone1.value);
     if (formatError) return formatError;
   }
   return null;

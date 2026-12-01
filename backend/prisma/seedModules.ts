@@ -184,7 +184,7 @@ const PURCHASE_PLAN = [
   'paye', 'elabore', 'soumis', 'livre', 'paye', 'facture',
 ] as const;
 
-const PURCHASE_FLOW = ['elabore', 'soumis', 'livre', 'valide', 'facture', 'paye', 'archive'];
+const PURCHASE_FLOW = ['elabore', 'soumis', 'livre', 'valide', 'paye', 'facture', 'archive'];
 
 const STATUS_AGE: Record<string, [number, number]> = {
   elabore: [0, 4],
@@ -392,11 +392,7 @@ export async function seedPurchases(ctx: SeedContext) {
     const advance = round2(total * 0.3);
     if (status === 'soumis' && i % 2 === 0) payments.push({ kind: 'avance', amount: advance, date: minDate(addDays(date, 1), today()) });
     if ((status === 'livre' || status === 'valide') && i % 3 !== 0) payments.push({ kind: 'avance', amount: advance, date: minDate(addDays(date, 1), today()) });
-    if (status === 'facture') {
-      payments.push({ kind: 'avance', amount: advance, date: minDate(addDays(date, 1), today()) });
-      if (i % 2 === 0) payments.push({ kind: 'complement', amount: round2(total * 0.4), date: invoiceDate });
-    }
-    if (status === 'paye' || status === 'archive') {
+    if (status === 'paye' || status === 'facture' || status === 'archive') {
       if (i % 2 === 0) {
         payments.push({ kind: 'avance', amount: advance, date: minDate(addDays(date, 1), today()) });
         payments.push({ kind: 'solde', amount: round2(total - advance), date: minDate(addDays(invoiceDate, 3), today()) });

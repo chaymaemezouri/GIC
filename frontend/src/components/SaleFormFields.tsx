@@ -2,7 +2,7 @@ import { useI18n } from '../i18n/I18nContext';
 import { occupancyForDeal, propertyDealOf } from '../lib/propertyDeal';
 import { uploadDocument, uploadForm } from '../lib/api';
 import { DocumentFileActions } from './DocumentScanner';
-import { Input, Select, Textarea } from './ui';
+import { Input, MacSelect, Select, Textarea } from './ui';
 import { ClientFormPicker } from './ClientFormPicker';
 
 export type SaleFormData = {
@@ -210,15 +210,24 @@ export function SaleFormFields({
               <p className="rounded-xl border border-gic-border bg-gray-50/80 px-3 py-2 text-[12px] font-medium">{lockedPropertyLabel || '—'}</p>
             </div>
           ) : (
-            <Select className="sm:col-span-2" label={`${t('fields.property')} *`} required value={form.propertyId} onChange={(e) => applyPropertyDefaults(e.target.value)}>
-              <option value="">{t('fields.selectProperty')}</option>
-              {properties.filter((p) => {
+            <MacSelect
+              className="sm:col-span-2 mac-select-field"
+              label={`${t('fields.property')} *`}
+              required
+              searchable
+              menuZIndex={280}
+              placeholder={t('fields.selectProperty')}
+              value={form.propertyId}
+              onChange={applyPropertyDefaults}
+              options={properties.filter((p) => {
                 if (!(p.status === 'disponible' || p.status === 'réservé' || p.id === form.propertyId)) return false;
                 return propertyDealOf(p) === 'vente';
-              }).map((p) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </Select>
+              }).map((p) => ({
+                value: p.id,
+                label: p.name,
+                keywords: p.reference,
+              }))}
+            />
           )}
         </>
       )}

@@ -3,9 +3,10 @@ import { appAlert, appConfirm } from '../lib/dialog';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  Download, Printer, Eye, Wallet, Users, TrendingUp, Banknote, Shield,
+  Download, Printer, Eye, Wallet, Users, Banknote, Shield,
   SlidersHorizontal, Check, ArrowUp, ArrowDown, Save, CheckCircle,
 } from 'lucide-react';
+import { BankAccountField } from '../components/BankAccountField';
 import { api, downloadCsv, formatMad, type PaginatedResponse } from '../lib/api';
 import {
   Btn, Card, EmptyState, KpiCard, MacActionBtn, MacSearch, MacSelect,
@@ -25,6 +26,8 @@ type StaffSalaryRow = {
   reference?: string | null;
   firstName: string;
   lastName: string;
+  phone1?: string | null;
+  phone2?: string | null;
   jobTitle?: string | null;
   department?: string | null;
   monthlySalary: number;
@@ -152,6 +155,7 @@ export default function SalairesEquipeInternePage({ embedded = false }: { embedd
   const [validating, setValidating] = useState(false);
   const [payOpen, setPayOpen] = useState<StaffSalaryRow | null>(null);
   const [payMode, setPayMode] = useState('virement');
+  const [payAccount, setPayAccount] = useState('');
   const [payLoading, setPayLoading] = useState(false);
   const selection = useRowSelection<StaffSalaryRow>();
 
@@ -252,6 +256,7 @@ export default function SalairesEquipeInternePage({ embedded = false }: { embedd
     e?.stopPropagation();
     setPayOpen(row);
     setPayMode('virement');
+    setPayAccount('');
   }
 
   async function saveRows(staffIds: string[]) {
@@ -354,6 +359,7 @@ export default function SalairesEquipeInternePage({ embedded = false }: { embedd
   async function confirmPay(e: React.FormEvent) {
     e.preventDefault();
     if (!payOpen) return;
+    if (!payAccount) return;
     setPayLoading(true);
     try {
       await api(`/equipe-interne/salaires/${payOpen.id}/pay`, {
@@ -363,6 +369,7 @@ export default function SalairesEquipeInternePage({ embedded = false }: { embedd
           periodMonth: Number(periodMonth),
           periodWeek: Number(periodWeek),
           paymentMode: payMode,
+          cashAccountId: payAccount,
         }),
       });
       setPayOpen(null);
@@ -394,6 +401,8 @@ export default function SalairesEquipeInternePage({ embedded = false }: { embedd
     const columns: PrintColumn<StaffSalaryRow>[] = pageTab === 'saisie'
       ? [
         { label: t('columns.collaborator'), value: (r) => `${r.firstName} ${r.lastName} — ${r.jobTitle || '—'} · ${r.salaryPeriodLabel}` },
+        { label: t('fields.phone1'), value: (r) => r.phone1, optional: true },
+        { label: t('fields.phone2'), value: (r) => r.phone2, optional: true },
         { label: t('columns.service'), value: (r) => r.department },
         money(t('columns.base'), (r) => draftValue(r, 'baseSalary')),
         money(t('columns.bonuses'), (r) => draftValue(r, 'bonus')),
@@ -404,6 +413,8 @@ export default function SalairesEquipeInternePage({ embedded = false }: { embedd
       ]
       : [
         { label: t('columns.collaborator'), value: (r) => `${r.firstName} ${r.lastName}${r.jobTitle ? ` — ${r.jobTitle}` : ''}` },
+        { label: t('fields.phone1'), value: (r) => r.phone1, optional: true },
+        { label: t('fields.phone2'), value: (r) => r.phone2, optional: true },
         { label: t('columns.service'), value: (r) => r.department },
         { label: t('columns.period'), value: (r) => r.salary.periodLabel },
         money(t('columns.base'), (r) => r.salary.baseSalary),
@@ -521,7 +532,6 @@ export default function SalairesEquipeInternePage({ embedded = false }: { embedd
 
       <div className="mac-kpi-grid mac-kpi-grid-4">
         <KpiCard title={t('kpi.collaborators')} value={stats.totalStaff} icon={Users} tone="violet" delta={t('msg.withBulletin', { count: stats.withRecord })} deltaTone="muted" />
-        <KpiCard title={t('kpi.grossPayroll')} value={formatMadCompact(stats.totalBrut)} icon={TrendingUp} tone="emerald" compact delta={t('msg.bonusesDelta', { amount: formatMadCompact(stats.totalBonuses) })} deltaTone="muted" />
         <KpiCard title={t('kpi.netPayroll')} value={formatMadCompact(stats.totalNet)} icon={Wallet} tone="coral" compact delta={t('msg.advancesDelta', { amount: formatMadCompact(stats.totalAdvances) })} deltaTone="muted" />
         <KpiCard title={t('columns.paid')} value={formatMadCompact(stats.totalPaid)} icon={Banknote} tone="emerald" compact delta={t('msg.remainingDelta', { amount: formatMadCompact(stats.totalRemaining) })} deltaTone="muted" />
       </div>
@@ -788,6 +798,7 @@ export default function SalairesEquipeInternePage({ embedded = false }: { embedd
               <p>{t('msg.payBreakdown', { base: formatMad(payOpen.salary.baseSalary), bonus: formatMad(payOpen.salary.bonus), deduction: formatMad(payOpen.salary.deduction), advance: formatMad(payOpen.salary.advance) })}</p>
               <p className="font-semibold text-gic-violet">{t('msg.netToPayLabel')} {formatMad(payOpen.salary.netDue)}</p>
             </div>
+            <BankAccountField value={payAccount} onChange={setPayAccount} />
             <Select label={t('fields.settlementMode')} value={payMode} onChange={(e) => setPayMode(e.target.value)}>
               <option value="virement">{t('fields.modeTransfer')}</option>
               <option value="especes">{t('fields.modeCash')}</option>

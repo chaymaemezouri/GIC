@@ -275,6 +275,7 @@ router.get('/:id', async (req, res) => {
               lastName: true,
               email: true,
               phone1: true,
+              phone2: true,
               isBuyer: true,
               isTenant: true,
               isProspect: true,

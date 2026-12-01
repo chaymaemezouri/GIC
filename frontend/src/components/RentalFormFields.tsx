@@ -151,11 +151,12 @@ export function RentalFormFields({
               <p className="rounded-xl border border-gic-border bg-gray-50/80 px-3 py-2 text-[12px] font-medium">{lockedPropertyLabel || '—'}</p>
             </div>
           ) : (
-            <Select className="sm:col-span-2" label={`${t('fields.property')} *`} required value={form.propertyId} onChange={(e) => setForm({ ...form, propertyId: e.target.value })}>
+            <Select searchable className="sm:col-span-2" label={`${t('fields.property')} *`} required value={form.propertyId} onChange={(e) => setForm({ ...form, propertyId: e.target.value })}>
               <option value="">{t('fields.selectProperty')}</option>
               {properties.filter((p) => {
-                if (!(p.status === 'disponible' || p.status === 'réservé' || p.id === form.propertyId)) return false;
-                return propertyDealOf(p) === 'location';
+                if (p.status === 'vendu') return false;
+                if (propertyDealOf(p) !== 'location') return false;
+                return p.status === 'disponible' || p.status === 'réservé' || p.id === form.propertyId;
               }).map((p) => (
                 <option key={p.id} value={p.id}>{p.name}</option>
               ))}

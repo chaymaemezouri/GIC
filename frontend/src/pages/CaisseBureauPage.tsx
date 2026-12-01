@@ -1,28 +1,38 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import {
   Eye, Printer, Plus, Pencil, Trash2,
   Wallet, TrendingDown, TrendingUp, SlidersHorizontal, Check,
 } from 'lucide-react';
 import { api, formatDate, formatMad, uploadForm, type PaginatedResponse } from '../lib/api';
 import {
-  Btn, Card, EmptyState, KpiCard, MacActionBtn, MacDateInput, MacSearch, MacSelect,
+  Btn, Card, EmptyState, Input, KpiCard, MacActionBtn, MacDateInput, MacSearch, MacSelect,
   Modal, PageHeader, Pagination, TableWrap, Td, Th,
 } from '../components/ui';
 import {
-  OfficeCashFormFields, emptyOfficeCashForm, officeCashToForm,
-  officePurposeLabel, type OfficeCashFormData,
+  OfficeCashFormFields, emptyOfficeCashForm, officeCashModeLabel, officeCashToForm,
+  type OfficeCashFormData,
 } from '../components/OfficeCashFormFields';
 import { printOfficeCashReceipt } from '../lib/printOfficeCash';
 import { escHtml } from '../lib/companyPrint';
 import { fetchAllRows, printRows } from '../lib/listPrint';
-import { appAlert } from '../lib/dialog';
+import { appAlert, appConfirm } from '../lib/dialog';
 import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection';
 import { useCreateQuery } from '../hooks/useCreateQuery';
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useI18n } from '../i18n/I18nContext';
 import { FileInlinePreview } from '../components/PdfPreview';
 import { FilePieceLinks, fileUrl } from '../lib/documentDisplay';
+
+type CashAccount = {
+  id: string;
+  name: string;
+  isActive: boolean;
+  remark?: string | null;
+  entrees: number;
+  sorties: number;
+  solde: number;
+};
 
 type Movement = {
   id: string;
@@ -31,14 +41,11 @@ type Movement = {
   amount: number;
   purpose: string;
   designation: string;
-  workLabel?: string;
+  mode?: string | null;
+  accountId?: string | null;
   remark?: string;
   proofFile?: string;
-  reconnuId?: string;
-  reconnuName?: string | null;
-  chantierId?: string;
-  reconnu?: { id: string; reference?: string; firstName: string; lastName: string } | null;
-  chantier?: { id: string; name: string } | null;
+  account?: { id: string; name: string } | null;
 };
 
 type Stats = { count: number; totalEntrees: number; totalSorties: number; solde: number };
@@ -61,8 +68,8 @@ function formatMadCompact(n: number | null | undefined) {
 
 type FilterOverrides = Partial<{
   q: string;
-  reconnuId: string;
-  purpose: string;
+  accountId: string;
+  mode: string;
   direction: string;
   remark: string;
   createdBy: string;
@@ -79,11 +86,13 @@ export default function CaisseBureauPage() {
   const [pages, setPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [stats, setStats] = useState<Stats>({ count: 0, totalEntrees: 0, totalSorties: 0, solde: 0 });
-  const [reconnus, setReconnus] = useState<{ id: string; reference?: string; firstName: string; lastName: string }[]>([]);
-  const [chantiers, setChantiers] = useState<{ id: string; name: string }[]>([]);
+  const [accounts, setAccounts] = useState<CashAccount[]>([]);
+  const [accountsOpen, setAccountsOpen] = useState(false);
+  const [accountName, setAccountName] = useState('');
+  const [accountError, setAccountError] = useState('');
   const [q, setQ] = useState(searchParams.get('q') || '');
-  const [reconnuFilter, setReconnuFilter] = useState(searchParams.get('reconnuId') || '');
-  const [purposeFilter, setPurposeFilter] = useState(searchParams.get('purpose') || '');
+  const [accountFilter, setAccountFilter] = useState(searchParams.get('accountId') || '');
+  const [modeFilter, setModeFilter] = useState(searchParams.get('mode') || '');
   const [directionFilter, setDirectionFilter] = useState(searchParams.get('direction') || '');
   const [remarkFilter, setRemarkFilter] = useState(searchParams.get('remark') || '');
   const [createdByFilter, setCreatedByFilter] = useState(searchParams.get('createdBy') || '');
@@ -107,16 +116,16 @@ export default function CaisseBureauPage() {
   function buildFilterQs(overrides?: FilterOverrides) {
     const qs = new URLSearchParams();
     const qVal = overrides?.q !== undefined ? overrides.q : q;
-    const reconnuId = overrides?.reconnuId !== undefined ? overrides.reconnuId : reconnuFilter;
-    const purpose = overrides?.purpose !== undefined ? overrides.purpose : purposeFilter;
+    const accountId = overrides?.accountId !== undefined ? overrides.accountId : accountFilter;
+    const mode = overrides?.mode !== undefined ? overrides.mode : modeFilter;
     const direction = overrides?.direction !== undefined ? overrides.direction : directionFilter;
     const remark = overrides?.remark !== undefined ? overrides.remark : remarkFilter;
     const createdBy = overrides?.createdBy !== undefined ? overrides.createdBy : createdByFilter;
     const from = overrides?.dateFrom !== undefined ? overrides.dateFrom : dateFrom;
     const to = overrides?.dateTo !== undefined ? overrides.dateTo : dateTo;
     if (qVal) qs.set('q', qVal);
-    if (reconnuId) qs.set('reconnuId', reconnuId);
-    if (purpose) qs.set('purpose', purpose);
+    if (accountId) qs.set('accountId', accountId);
+    if (mode) qs.set('mode', mode);
     if (direction) qs.set('direction', direction);
     if (remark) qs.set('remark', remark);
     if (createdBy) qs.set('createdBy', createdBy);
@@ -159,14 +168,15 @@ export default function CaisseBureauPage() {
       .finally(() => setLoading(false));
   }
 
+  function loadAccounts() {
+    api<{ items: CashAccount[] }>('/caisse-bureau/accounts')
+      .then((r) => setAccounts(r.items || []))
+      .catch(() => setAccounts([]));
+  }
+
   useEffect(() => {
     load(page);
-    api<PaginatedResponse<{ id: string; reference?: string; firstName: string; lastName: string }>>(
-      '/reconnus?active=true&limit=100&sort=lastName'
-    ).then((r) => setReconnus(r.items)).catch(() => {});
-    api<PaginatedResponse<{ id: string; name: string }>>(
-      '/chantiers?limit=100'
-    ).then((r) => setChantiers(r.items)).catch(() => {});
+    loadAccounts();
     api<PaginatedResponse<{ id: string; firstName: string; lastName: string; email: string }>>(
       '/auth/users?limit=100&sort=lastName&order=asc&active=true'
     ).then((r) => setUsers(r.items)).catch(() => setUsers([]));
@@ -188,7 +198,7 @@ export default function CaisseBureauPage() {
     };
   }, [showFilters]);
 
-  const hasActiveFilters = !!purposeFilter || !!directionFilter || !!reconnuFilter || !!dateFrom || !!dateTo || !!q || !!remarkFilter || !!createdByFilter;
+  const hasActiveFilters = !!modeFilter || !!directionFilter || !!accountFilter || !!dateFrom || !!dateTo || !!q || !!remarkFilter || !!createdByFilter;
 
   function openCreate() {
     setEditId(null);
@@ -220,14 +230,20 @@ export default function CaisseBureauPage() {
     }
     try {
       const fd = new FormData();
+      if (!form.accountId) {
+        setFormError(t('fields.selectCashAccount'));
+        return;
+      }
+      if (!form.balanceAccountId) {
+        setFormError(t('fields.selectBankAccount'));
+        return;
+      }
       fd.append('direction', form.direction);
+      fd.append('mode', form.direction === 'sortie' ? 'especes' : form.mode);
+      fd.append('accountId', form.accountId);
+      fd.append('balanceAccountId', form.balanceAccountId);
       fd.append('amount', form.amount);
-      fd.append('purpose', form.purpose);
       fd.append('designation', form.designation.trim());
-      fd.append('workLabel', form.workLabel.trim());
-      fd.append('reconnuId', form.reconnuId);
-      fd.append('reconnuName', form.reconnuName.trim());
-      fd.append('chantierId', form.chantierId);
       fd.append('remark', form.remark.trim());
       fd.append('date', form.date);
       if (form.proof) fd.append('proof', form.proof);
@@ -239,6 +255,7 @@ export default function CaisseBureauPage() {
       }
       setFormOpen(false);
       load(page);
+      loadAccounts();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : t('common.error'));
     }
@@ -254,6 +271,7 @@ export default function CaisseBureauPage() {
       setDeleteId(null);
       setDeleteMotif('');
       load(page);
+      loadAccounts();
     } catch (err) {
       await appAlert(err instanceof Error ? err.message : t('common.error'));
     }
@@ -265,16 +283,42 @@ export default function CaisseBureauPage() {
     { id: 'entree', label: t('common.entriesCredit') },
   ];
 
-  const purposeOptions = [
-    { id: '', label: t('common.allMotifs') },
-    { id: 'chantier', label: t('fields.purposeChantier') },
-    { id: 'travail', label: t('fields.purposeTravail') },
-    { id: 'aleatoire', label: t('fields.purposeAleatoire') },
-    { id: 'alimentation', label: t('fields.purposeAlimentation') },
+  const modeOptions = [
+    { id: '', label: t('common.allModes') },
+    { id: 'especes', label: t('fields.modeCash') },
+    { id: 'cheque', label: t('fields.modeCheck') },
   ];
 
-  function reconnuLabel(m: Movement) {
-    return m.reconnu ? `${m.reconnu.firstName} ${m.reconnu.lastName}` : m.reconnuName || '';
+  function accountLabel(m: Movement) {
+    return m.account?.name || '';
+  }
+
+  async function addAccount(e: React.FormEvent) {
+    e.preventDefault();
+    const name = accountName.trim();
+    if (!name) return;
+    setAccountError('');
+    try {
+      await api('/caisse-bureau/accounts', { method: 'POST', body: JSON.stringify({ name }) });
+      setAccountName('');
+      loadAccounts();
+    } catch (err) {
+      setAccountError(err instanceof Error ? err.message : t('common.error'));
+    }
+  }
+
+  async function removeAccount(account: CashAccount) {
+    if (!await appConfirm(t('common.delete') + ' — ' + account.name)) return;
+    try {
+      await api(`/caisse-bureau/accounts/${account.id}`, { method: 'DELETE' });
+      if (accountFilter === account.id) {
+        setAccountFilter('');
+        load(1, { accountId: '' });
+      }
+      loadAccounts();
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    }
   }
 
   function sumDirection(rows: Movement[], direction: string) {
@@ -282,25 +326,25 @@ export default function CaisseBureauPage() {
   }
 
   function printList() {
-    const reconnu = reconnus.find((r) => r.id === reconnuFilter);
+    const account = accounts.find((a) => a.id === accountFilter);
     const creator = users.find((u) => u.email === createdByFilter);
     printRows<Movement>({
       title: t('pages.cash'),
       filters: [
         [t('listPrint.search'), q],
-        [t('fields.recognized'), reconnuFilter && (reconnu ? `${reconnu.firstName} ${reconnu.lastName}` : reconnuFilter)],
+        [t('fields.account'), accountFilter && (account ? account.name : accountFilter)],
         [t('fields.createdBy'), createdByFilter && (creator ? `${creator.firstName} ${creator.lastName}` : createdByFilter)],
         [t('listPrint.period'), (dateFrom || dateTo) && `${dateFrom ? formatDate(dateFrom) : '…'} → ${dateTo ? formatDate(dateTo) : '…'}`],
         [t('fields.direction'), directionFilter && directionOptions.find((f) => f.id === directionFilter)?.label],
-        [t('fields.motif'), purposeFilter && purposeOptions.find((f) => f.id === purposeFilter)?.label],
+        [t('fields.mode'), modeFilter && modeOptions.find((f) => f.id === modeFilter)?.label],
         [t('fields.remark'), remarkFilter],
       ],
       columns: [
         { label: t('columns.date'), value: (m) => formatDate(m.date) },
-        { label: t('columns.designation'), value: (m) => [m.designation, m.workLabel, m.chantier?.name].filter(Boolean).join(' — ') },
+        { label: t('fields.account'), value: accountLabel },
+        { label: t('columns.designation'), value: (m) => m.designation },
+        { label: t('fields.mode'), value: (m) => officeCashModeLabel(m.direction === 'sortie' ? 'especes' : m.mode, t) },
         { label: t('columns.piece'), value: (m) => !!m.proofFile, align: 'center' },
-        { label: t('columns.recognized'), value: reconnuLabel },
-        { label: t('columns.motif'), value: (m) => officePurposeLabel(m.purpose, t) },
         {
           label: t('columns.debit'),
           value: (m) => (m.direction === 'sortie' ? formatMad(m.amount) : ''),
@@ -333,6 +377,7 @@ export default function CaisseBureauPage() {
         subtitle={t('pages.cashOfficeSubtitle')}
         actions={
           <>
+            <Btn icon={Plus} variant="secondary" onClick={() => { setAccountError(''); setAccountsOpen(true); }}>{t('msg.cashAccounts')}</Btn>
             <Btn icon={Plus} onClick={openCreate}>{t('common.add')}</Btn>
             <div className="mac-action-group">
               <MacActionBtn
@@ -368,6 +413,30 @@ export default function CaisseBureauPage() {
         </div>
       </div>
 
+      {accounts.length > 0 && (
+        <div className="flex gap-2 overflow-x-auto pb-3">
+          <button
+            type="button"
+            className={`shrink-0 rounded-xl border px-3 py-2 text-left ${accountFilter === '' ? 'border-[#007aff] bg-[#007aff]/10' : 'border-black/10 bg-white'}`}
+            onClick={() => { setAccountFilter(''); setPage(1); load(1, { accountId: '' }); }}
+          >
+            <span className="block text-[11px] text-gic-muted">{t('common.allAccounts')}</span>
+            <span className="block text-[13px] font-semibold tabular-nums">{formatMadCompact(accounts.reduce((sum, a) => sum + Number(a.solde || 0), 0))}</span>
+          </button>
+          {accounts.filter((a) => a.isActive || a.id === accountFilter).map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              className={`shrink-0 rounded-xl border px-3 py-2 text-left ${accountFilter === a.id ? 'border-[#007aff] bg-[#007aff]/10' : 'border-black/10 bg-white'}`}
+              onClick={() => { setAccountFilter(a.id); setPage(1); load(1, { accountId: a.id }); }}
+            >
+              <span className="block text-[12px] font-medium">{a.name}</span>
+              <span className="block text-[11px] text-gic-muted tabular-nums">{formatMadCompact(a.solde)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className={`mac-filters-panel${showFilters ? ' mac-filters-panel-open' : ''}`}>
         <div className="mac-filters-row">
           <div className="mac-filters-toolbar">
@@ -378,18 +447,15 @@ export default function CaisseBureauPage() {
               placeholder={t('msg.searchDesignationRemarkCash')}
             />
             <MacSelect
-              value={reconnuFilter}
+              value={accountFilter}
               onChange={(v) => {
-                setReconnuFilter(v);
+                setAccountFilter(v);
                 setPage(1);
-                load(1, { reconnuId: v });
+                load(1, { accountId: v });
               }}
               options={[
-                { value: '', label: t('common.allRecognized') },
-                ...reconnus.map((r) => ({
-                  value: r.id,
-                  label: `${r.firstName} ${r.lastName}`.trim(),
-                })),
+                { value: '', label: t('common.allAccounts') },
+                ...accounts.map((a) => ({ value: a.id, label: a.name })),
               ]}
               className="w-44 shrink-0"
             />
@@ -464,21 +530,21 @@ export default function CaisseBureauPage() {
                     </button>
                   ))}
                   <div className="mac-filter-menu-sep" />
-                  <p className="mac-filter-menu-section">{t('fields.purpose')}</p>
-                  {purposeOptions.map((f) => (
+                  <p className="mac-filter-menu-section">{t('fields.mode')}</p>
+                  {modeOptions.map((f) => (
                     <button
-                      key={f.id || 'all-purpose'}
+                      key={f.id || 'all-mode'}
                       type="button"
                       role="menuitem"
-                      className={`mac-filter-menu-item${purposeFilter === f.id ? ' mac-filter-menu-item-active' : ''}`}
+                      className={`mac-filter-menu-item${modeFilter === f.id ? ' mac-filter-menu-item-active' : ''}`}
                       onClick={() => {
-                        setPurposeFilter(f.id);
+                        setModeFilter(f.id);
                         setPage(1);
-                        load(1, { purpose: f.id });
+                        load(1, { mode: f.id });
                       }}
                     >
                       <span>{f.label}</span>
-                      {purposeFilter === f.id && <Check size={13} strokeWidth={2.5} className="mac-filter-menu-check" />}
+                      {modeFilter === f.id && <Check size={13} strokeWidth={2.5} className="mac-filter-menu-check" />}
                     </button>
                   ))}
                   <div className="mac-filter-menu-sep" />
@@ -503,9 +569,9 @@ export default function CaisseBureauPage() {
                         type="button"
                         className="mac-filter-menu-item mac-filter-menu-reset"
                         onClick={() => {
-                          setPurposeFilter('');
+                          setModeFilter('');
                           setDirectionFilter('');
-                          setReconnuFilter('');
+                          setAccountFilter('');
                           setRemarkFilter('');
                           setCreatedByFilter('');
                           setDateFrom('');
@@ -513,9 +579,9 @@ export default function CaisseBureauPage() {
                           setQ('');
                           setPage(1);
                           load(1, {
-                            purpose: '',
+                            mode: '',
                             direction: '',
-                            reconnuId: '',
+                            accountId: '',
                             remark: '',
                             createdBy: '',
                             dateFrom: '',
@@ -525,7 +591,7 @@ export default function CaisseBureauPage() {
                           setShowFilters(false);
                         }}
                       >
-                        Réinitialiser
+                        {t('common.reset')}
                       </button>
                     </>
                   )}
@@ -559,10 +625,10 @@ export default function CaisseBureauPage() {
               <tr>
                 <SelectAllTh selection={selection} rows={items} />
                 <Th mac>{t('columns.date')}</Th>
+                <Th mac>{t('fields.account')}</Th>
                 <Th mac>{t('columns.designation')}</Th>
+                <Th mac>{t('fields.mode')}</Th>
                 <Th mac>{t('columns.piece')}</Th>
-                <Th mac>{t('columns.recognized')}</Th>
-                <Th mac>{t('columns.motif')}</Th>
                 <Th mac>{t('columns.debit')}</Th>
                 <Th mac>{t('columns.credit')}</Th>
                 <Th mac>{t('columns.remark')}</Th>
@@ -575,11 +641,15 @@ export default function CaisseBureauPage() {
                   <SelectTd selection={selection} row={m} />
                   <Td mac className="mac-table-muted">{formatDate(m.date)}</Td>
                   <Td mac>
+                    <span className="font-medium">{m.account?.name || '—'}</span>
+                  </Td>
+                  <Td mac>
                     <span className="mac-table-ref">{m.designation}</span>
-                    {m.workLabel && <span className="block text-[10px] text-gic-muted">{m.workLabel}</span>}
-                    {m.chantier && (
-                      <span className="block text-[10px] text-gic-muted">{m.chantier.name}</span>
-                    )}
+                  </Td>
+                  <Td mac>
+                    <span className={`mac-chip ${m.direction === 'entree' && m.mode === 'cheque' ? 'mac-chip-blue' : 'mac-chip-green'}`}>
+                      {officeCashModeLabel(m.direction === 'sortie' ? 'especes' : m.mode, t)}
+                    </span>
                   </Td>
                   <Td mac onClick={(e) => e.stopPropagation()}>
                     {m.proofFile ? (
@@ -587,24 +657,6 @@ export default function CaisseBureauPage() {
                     ) : (
                       <span className="mac-table-muted">—</span>
                     )}
-                  </Td>
-                  <Td mac>
-                    {m.reconnu ? (
-                      <Link
-                        to={`/reconnus/${m.reconnu.id}`}
-                        className="mac-table-ref"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {m.reconnu.firstName} {m.reconnu.lastName}
-                      </Link>
-                    ) : m.reconnuName ? (
-                      <span>{m.reconnuName}</span>
-                    ) : (
-                      <span className="mac-table-muted">—</span>
-                    )}
-                  </Td>
-                  <Td mac>
-                    <span className="mac-chip mac-chip-blue">{officePurposeLabel(m.purpose, t)}</span>
                   </Td>
                   <Td mac className="text-gic-coral font-medium tabular-nums">
                     {m.direction === 'sortie' ? formatMad(m.amount) : '—'}
@@ -647,7 +699,11 @@ export default function CaisseBureauPage() {
         }
       >
         <form id="office-cash-form" onSubmit={saveMovement}>
-          <OfficeCashFormFields form={form} setForm={setForm} reconnus={reconnus} chantiers={chantiers} />
+          <OfficeCashFormFields
+            form={form}
+            setForm={setForm}
+            accounts={accounts.filter((a) => a.isActive || a.id === form.accountId)}
+          />
           {formError && <p className="mt-3 text-[11px] text-gic-coral">{formError}</p>}
         </form>
       </Modal>
@@ -669,21 +725,10 @@ export default function CaisseBureauPage() {
           <div className="space-y-2 text-[12px]">
             <p><span className="text-gic-muted">{t('msg.colonDate')}</span> {formatDate(viewItem.date)}</p>
             <p><span className="text-gic-muted">{t('msg.colonDesignation')}</span> {viewItem.designation}</p>
+            <p><span className="text-gic-muted">{t('fields.account')} :</span> {viewItem.account?.name || '—'}</p>
             <p><span className="text-gic-muted">{t('msg.colonDirection')}</span> {viewItem.direction === 'sortie' ? t('common.exit') : t('common.entry')}</p>
+            <p><span className="text-gic-muted">{t('fields.mode')} :</span> {officeCashModeLabel(viewItem.direction === 'sortie' ? 'especes' : viewItem.mode, t)}</p>
             <p><span className="text-gic-muted">{t('msg.colonAmount')}</span> {formatMad(viewItem.amount)}</p>
-            <p><span className="text-gic-muted">{t('msg.colonMotif')}</span> {officePurposeLabel(viewItem.purpose, t)}</p>
-            <p>
-              <span className="text-gic-muted">{t('msg.colonRecognized')}</span>{' '}
-              {viewItem.reconnu
-                ? `${viewItem.reconnu.firstName} ${viewItem.reconnu.lastName}`
-                : viewItem.reconnuName || '—'}
-            </p>
-            {viewItem.chantier && (
-              <p><span className="text-gic-muted">{t('msg.colonChantier')}</span> {viewItem.chantier.name}</p>
-            )}
-            {viewItem.workLabel && (
-              <p><span className="text-gic-muted">{t('msg.colonWork')}</span> {viewItem.workLabel}</p>
-            )}
             <p><span className="text-gic-muted">{t('msg.colonRemark')}</span> {viewItem.remark || '—'}</p>
             <div className="space-y-2">
               <p className="text-gic-muted">{t('fields.proofDocument')}</p>
@@ -697,6 +742,43 @@ export default function CaisseBureauPage() {
               )}
             </div>
           </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={accountsOpen}
+        title={t('msg.cashAccounts')}
+        onClose={() => setAccountsOpen(false)}
+        footer={<Btn variant="secondary" onClick={() => setAccountsOpen(false)}>{t('common.close')}</Btn>}
+      >
+        <form onSubmit={addAccount} className="mb-4 flex gap-2 items-end">
+          <div className="flex-1">
+            <Input
+              label={t('msg.newCashAccountName')}
+              value={accountName}
+              onChange={(e) => setAccountName(e.target.value)}
+              required
+            />
+          </div>
+          <Btn type="submit" icon={Plus}>{t('common.add')}</Btn>
+        </form>
+        {accountError && <p className="mb-3 text-[11px] text-gic-coral">{accountError}</p>}
+        {accounts.length === 0 ? (
+          <p className="text-[12px] text-gic-muted">{t('fields.selectCashAccount')}</p>
+        ) : (
+          <ul className="space-y-2">
+            {accounts.map((a) => (
+              <li key={a.id} className="flex items-center justify-between gap-3 rounded-xl border border-black/10 px-3 py-2">
+                <div>
+                  <p className="text-[13px] font-medium">{a.name}</p>
+                  <p className="text-[11px] text-gic-muted">
+                    {t('kpi.entries')} {formatMad(a.entrees)} · {t('columns.debit')} {formatMad(a.sorties)} · {formatMad(a.solde)}
+                  </p>
+                </div>
+                <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => removeAccount(a)} />
+              </li>
+            ))}
+          </ul>
         )}
       </Modal>
 

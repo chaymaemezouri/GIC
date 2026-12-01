@@ -1,4 +1,5 @@
 import type { CompanyPrintSettings } from './companySettings.js';
+import { getPrintAccount } from './workspace.js';
 
 function esc(value: unknown): string {
   return String(value ?? '')
@@ -16,6 +17,12 @@ function lineBreaks(value?: string | null) {
 function safeColor(value?: string | null) {
   const color = (value || '').trim();
   return /^(#[0-9a-f]{3,8}|rgb\([\d\s,.%]+\)|hsl\([\d\s,.%]+\))$/i.test(color) ? color : '#007aff';
+}
+
+function printStampHtml() {
+  const account = getPrintAccount().trim();
+  const when = `Imprimé le ${esc(formatPrintDate())}`;
+  return account ? `${when}<br/>Compte : ${esc(account)}` : when;
 }
 
 function formatPrintDate(value: Date = new Date()): string {
@@ -74,7 +81,7 @@ export function wrapCompanyPrintHtml(opts: {
   .mono{font-family:Consolas,monospace}.muted{color:var(--muted)}.totals{margin-top:14px}.totals p{margin:4px 0}
   .total{font-weight:700;text-align:right;margin-top:12px}
   .print-footer{margin-top:20px;padding-top:9px;border-top:1px solid var(--line);display:flex;gap:12px;justify-content:space-between;color:var(--muted);font-size:9px}
-  .footer-copy{max-width:72%}.legal{margin-top:3px}.printed-at{white-space:nowrap;text-align:right}
+  .footer-copy{max-width:62%}.legal{margin-top:3px}.printed-at{text-align:right;line-height:1.45}
   .sign{margin:26px 0 8px;text-align:right}.sign-box{display:inline-block;width:210px;text-align:center;color:var(--muted)}.sign-line{margin-top:45px;border-top:1px solid var(--ink);padding-top:5px}
   .sign-slots{display:flex;justify-content:space-between;gap:16px;margin-top:28px}.sign-slot{flex:1;max-width:200px;text-align:center;color:var(--muted);font-size:10px}
   .toolbar{display:flex;gap:8px;margin:0 0 12px}.toolbar button{border:1px solid var(--line);background:white;border-radius:7px;padding:7px 12px;cursor:pointer}
@@ -87,6 +94,6 @@ export function wrapCompanyPrintHtml(opts: {
   </header>
   <section class="document-heading"><h1>${esc(title)}</h1>${effectiveSubtitle ? `<p class="document-subtitle">${esc(effectiveSubtitle)}</p>` : ''}</section>
   <section class="document-body">${bodyHtml}</section>
-  <footer class="print-footer"><div class="footer-copy">${settings.printFooterText ? `<div>${lineBreaks(settings.printFooterText)}</div>` : ''}${settings.printLegalMentions ? `<div class="legal">${lineBreaks(settings.printLegalMentions)}</div>` : ''}</div><div class="printed-at">Imprimé le ${esc(formatPrintDate())}</div></footer>
+  <footer class="print-footer"><div class="footer-copy">${settings.printFooterText ? `<div>${lineBreaks(settings.printFooterText)}</div>` : ''}${settings.printLegalMentions ? `<div class="legal">${lineBreaks(settings.printLegalMentions)}</div>` : ''}</div><div class="printed-at">${printStampHtml()}</div></footer>
 </main></body></html>`;
 }

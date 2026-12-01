@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { LogOut, SlidersHorizontal, User, X } from 'lucide-react';
 import type { NavGroup, NavItem } from '../lib/navConfig';
+import { archiveNavItem } from '../lib/navConfig';
 import type { CreateNavGroup } from '../lib/createItems';
 import UserAvatar from './UserAvatar';
 import { useI18n } from '../i18n/I18nContext';
@@ -16,6 +17,7 @@ type MobileNavDrawerProps = {
   groups: NavGroup[];
   createGroups: CreateNavGroup[];
   showSettings: boolean;
+  showArchive: boolean;
   settingsNavItem: NavItem;
   user: {
     firstName: string;
@@ -70,6 +72,7 @@ export default function MobileNavDrawer({
   groups,
   createGroups,
   showSettings,
+  showArchive,
   settingsNavItem,
   user,
   photoBust,
@@ -137,6 +140,7 @@ export default function MobileNavDrawer({
                 ))}
               </div>
             ))}
+            {showArchive && <DrawerLink item={archiveNavItem} onNavigate={onClose} />}
             <Link
               to="/parametres?tab=navigation"
               className="shell-mobile-link shell-mobile-link-muted"

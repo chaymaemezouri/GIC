@@ -143,7 +143,6 @@ function printColumns(category: DecaissementCategory, t: TranslateFn): PrintColu
       return [
         { label: category === 'chauffeurs' ? t('columns.chauffeur') : t('columns.worker'), value: (d) => d.label },
         { label: t('columns.period'), value: (d) => d.period },
-        moneyColumn(t('columns.brut'), (d) => d.brut),
         moneyColumn(t('columns.bonuses'), (d) => d.bonuses),
         moneyColumn(t('columns.advances'), (d) => d.advances),
         moneyColumn(t('columns.netDue'), (d) => d.netDue),
@@ -320,7 +319,6 @@ function DecaissementTable({
             <SelectAllTh selection={selection} rows={items} />
             <Th mac>{personLabel}</Th>
             <Th mac>{t('columns.period')}</Th>
-            <Th mac>{t('columns.brut')}</Th>
             <Th mac>{t('columns.bonuses')}</Th>
             <Th mac>{t('columns.advances')}</Th>
             <Th mac>{t('columns.netDue')}</Th>
@@ -338,7 +336,6 @@ function DecaissementTable({
                 <SelectTd selection={selection} row={d} />
                 <Td mac className="font-medium">{d.label}</Td>
                 <Td mac className="mac-table-muted">{d.period || '—'}</Td>
-                <Td mac>{formatMad(d.brut || 0)}</Td>
                 <Td mac>{formatMad(d.bonuses || 0)}</Td>
                 <Td mac className="text-gic-coral">{formatMad(d.advances || 0)}</Td>
                 <Td mac className="font-semibold">{formatMad(d.netDue || 0)}</Td>

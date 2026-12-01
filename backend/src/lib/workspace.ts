@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { PrismaClient } from '@prisma/client';
+import { assertPhoneWrite, currentPhoneRow, phoneModelNames, plainRecord } from './phoneUnique.js';
+import { assertIceWrite, iceModelNames } from './iceUnique.js';
 
 export const DEMO_WORKSPACE = 'demo';
 export const OMAR_WORKSPACE = 'omar';
@@ -14,7 +16,7 @@ const SHARED_MODELS = new Set([
   'CompanySettings',
 ]);
 
-type WorkspaceStore = { workspaceId: string; role: string };
+type WorkspaceStore = { workspaceId: string; role: string; account: string };
 
 const storage = new AsyncLocalStorage<WorkspaceStore>();
 
@@ -26,13 +28,17 @@ export function getWorkspaceRole() {
   return storage.getStore()?.role || '';
 }
 
+export function getPrintAccount() {
+  return storage.getStore()?.account || '';
+}
+
 export function companySettingsId() {
   const ws = getWorkspaceId();
   return !ws || ws === DEMO_WORKSPACE ? 'default' : ws;
 }
 
-export function runWithWorkspace(workspaceId: string, role: string, next: () => void) {
-  storage.run({ workspaceId: workspaceId || DEMO_WORKSPACE, role }, next);
+export function runWithWorkspace(workspaceId: string, role: string, next: () => void, account = '') {
+  storage.run({ workspaceId: workspaceId || DEMO_WORKSPACE, role, account }, next);
 }
 
 function isTenanted(model: string) {
@@ -166,6 +172,41 @@ function whereForFindFirst(where: unknown, workspaceId: string): Record<string, 
 }
 
 export function extendWithWorkspace(client: PrismaClient): PrismaClient {
+  async function guardPhones(model: string, data: unknown, where?: unknown, taken?: Set<string>) {
+    if (!phoneModelNames().includes(model)) return;
+    const rows = Array.isArray(data) ? data : [data];
+    for (const row of rows) {
+      const record = plainRecord(row);
+      if (!record) continue;
+      const current = where ? await currentPhoneRow(client, model, where) : null;
+      await assertPhoneWrite(client, {
+        workspaceId: getWorkspaceId(),
+        settingsId: companySettingsId(),
+        model,
+        data: record,
+        where,
+        current,
+        taken,
+      });
+    }
+  }
+
+  async function guardIces(model: string, data: unknown, where?: unknown) {
+    if (!iceModelNames().includes(model)) return;
+    const rows = Array.isArray(data) ? data : [data];
+    for (const row of rows) {
+      const record = plainRecord(row);
+      if (!record) continue;
+      await assertIceWrite(client, {
+        workspaceId: getWorkspaceId(),
+        settingsId: companySettingsId(),
+        model,
+        data: record,
+        where,
+      });
+    }
+  }
+
   return client.$extends({
     query: {
       $allModels: {
@@ -209,6 +250,8 @@ export function extendWithWorkspace(client: PrismaClient): PrismaClient {
         },
         async create({ model, args, query }) {
           args.data = sanitizeWriteData(args.data) as typeof args.data;
+          await guardPhones(model, args.data);
+          await guardIces(model, args.data);
           if (model === 'User') {
             args.data = { ...(args.data as object), workspaceId: getWorkspaceId() } as typeof args.data;
             return query(args);
@@ -219,12 +262,16 @@ export function extendWithWorkspace(client: PrismaClient): PrismaClient {
         },
         async createMany({ model, args, query }) {
           args.data = sanitizeWriteData(args.data) as typeof args.data;
+          await guardPhones(model, args.data, undefined, new Set());
+          await guardIces(model, args.data);
           if (!isTenanted(model)) return query(args);
           args.data = stampCreateData(args.data, getWorkspaceId()) as typeof args.data;
           return query(args);
         },
         async update({ model, args, query }) {
           args.data = sanitizeWriteData(args.data) as typeof args.data;
+          await guardPhones(model, args.data, args.where);
+          await guardIces(model, args.data, args.where);
           if (!isTenanted(model)) return query(args);
           await assertWorkspaceRecord(client, model, args.where);
           return query(args);
@@ -248,6 +295,14 @@ export function extendWithWorkspace(client: PrismaClient): PrismaClient {
         async upsert({ model, args, query }) {
           args.create = sanitizeWriteData(args.create) as typeof args.create;
           args.update = sanitizeWriteData(args.update) as typeof args.update;
+          const existing = await currentPhoneRow(client, model, args.where);
+          if (existing) {
+            await guardPhones(model, args.update, args.where);
+            await guardIces(model, args.update, args.where);
+          } else {
+            await guardPhones(model, args.create);
+            await guardIces(model, args.create);
+          }
           if (!isTenanted(model)) return query(args);
           args.create = stampCreateData(args.create, getWorkspaceId()) as typeof args.create;
           return query(args);

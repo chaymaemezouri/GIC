@@ -6,6 +6,8 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Trash2, Printer, Clock, Wallet, Mail, Phone, Calendar, MapPin, Hash, FileText, User, BadgeCheck, Info as InfoIcon, History, MessageCircle, Truck } from 'lucide-react';
 import { api, formatDate, formatDateTime, formatMad, openPrintUrl, uploadForm } from '../lib/api';
+import { recordPrint } from '../lib/printLog';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { Btn, Card, KpiCard, MacActionBtn, MacDateInput, Modal, StatusPill, TableWrap, Td, Th, PageBackLink } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import { useI18n } from '../i18n/I18nContext';import { EntityDocChecklist } from '../components/EntityDocChecklist';
@@ -223,6 +225,7 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
       `${worker.firstName} ${worker.lastName} · ${worker.cin || worker.reference || ''}`,
       [t('fields.chantier'), t('fields.tranche'), t('fields.function')],
       rows,
+      id ? [{ entity: 'Workforce', id }] : undefined,
     );
   }
 
@@ -239,6 +242,7 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
       `${worker.firstName} ${worker.lastName}`,
       [t('siteOps.currentPlace'), t('fields.tranche'), t('siteOps.destination'), t('fields.date')],
       rows,
+      id ? [{ entity: 'Workforce', id }] : undefined,
     );
   }
 
@@ -262,6 +266,7 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
     if (!id) return;
     const qs = new URLSearchParams({ dateFrom: docPeriodFrom, dateTo: docPeriodTo });
     openPrintUrl(`/chantiers/workforce/${id}/print/fiche_paie?${qs}`);
+    recordPrint('Fiche de paie', [{ entity: 'Workforce', id }]);
     setTimeout(loadDocuments, 500);
   }
 
@@ -280,6 +285,7 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
       }
     }
     openPrintUrl(`/chantiers/workforce/${id}/print/${d.docType}${qs}`);
+    recordPrint(d.docType, [{ entity: 'Workforce', id }]);
   }
 
   return (
@@ -528,20 +534,9 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
               <>
                 <div className="mac-kpi-grid mac-kpi-grid-4 mb-4">
                   <KpiCard title={t('msg.equivalentDays')} value={salary.totalDays.toFixed(2)} icon={Clock} tone="violet" />
-                  {mode !== 'main_oeuvre' && <KpiCard title={t('columns.brut')} value={formatMad(salary.brut)} icon={Wallet} tone="emerald" />}
                   <KpiCard title={t('columns.bonuses')} value={formatMad(salary.bonuses)} icon={Wallet} tone="amber" />
                   <KpiCard title={t('columns.netDue')} value={formatMad(salary.net)} icon={Wallet} tone="coral" compact />
                 </div>
-                {mode !== 'main_oeuvre' && (
-                <p className="text-[12px] text-gic-muted">
-                  {t('msg.brutFormula', {
-                    days: salary.totalDays.toFixed(2),
-                    daily: formatMad(salary.dailySalary),
-                    brut: formatMad(salary.brut),
-                    advances: formatMad(salary.advances),
-                  })}
-                </p>
-                )}
               </>
             )}
             <Link to="/salaires" className="inline-block mt-3 text-[11px] text-gic-violet hover:underline">
@@ -552,7 +547,8 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
 
         {tab === 'historique' && (
           <div className="mt-1">
-            {history.length === 0 ? (
+            <PrintHistory rows={history} entity="Workforce" entityId={id} onRefresh={loadHistory} />
+            {history.filter((h) => !isPrintLog(h)).length === 0 ? (
               <p className="text-[12px] text-gic-muted py-4">{t('msg.emptyHistory')}</p>
             ) : (
               <TableWrap mac>
@@ -565,7 +561,7 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
                   </tr>
                 </thead>
                 <tbody>
-                  {history.map((h) => (
+                  {history.filter((h) => !isPrintLog(h)).map((h) => (
                     <tr key={h.id}>
                       <Td mac className="mac-table-muted">{formatDateTime(h.createdAt)}</Td>
                       <Td mac className="capitalize">{h.action}</Td>
@@ -596,7 +592,7 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wide text-gic-muted mb-2">{t('actions.generateDocument')}</p>
               <div className="flex flex-wrap items-end gap-2">
-                <Btn variant="secondary" size="sm" icon={Printer} onClick={() => { openPrintUrl(`/chantiers/workforce/${id}/print/attestation`); setTimeout(loadDocuments, 500); }}>
+                <Btn variant="secondary" size="sm" icon={Printer} onClick={() => { openPrintUrl(`/chantiers/workforce/${id}/print/attestation`); if (id) recordPrint('Attestation', [{ entity: 'Workforce', id }]); setTimeout(loadDocuments, 500); }}>
                   {t('msg.workAttestation')}
                 </Btn>
                 <MacDateInput label={t('fields.from')} value={docPeriodFrom} onChange={setDocPeriodFrom} />
@@ -658,6 +654,7 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
       <PrintChoiceModal
         open={printOpen}
         title={`${worker.firstName} ${worker.lastName}`}
+        targets={id ? [{ entity: 'Workforce', id }] : undefined}
         sections={workerPrintSections()}
         onClose={() => setPrintOpen(false)}
       />
@@ -742,7 +739,6 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
         html: printFieldGrid([
           [t('msg.equivalentDays'), salary?.totalDays ?? ''],
           [t('fields.dailySalary'), salary ? formatMad(salary.dailySalary) : ''],
-          ...(mode === 'main_oeuvre' ? [] : [[t('columns.brut'), salary ? formatMad(salary.brut) : ''] as [string, string]]),
           [t('columns.bonuses'), salary ? formatMad(salary.bonuses) : ''],
           [t('columns.advances'), salary ? formatMad(salary.advances) : ''],
           [t('columns.netDue'), salary ? formatMad(salary.net) : ''],

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type TdHTMLAttributes } from 'react';
+import { Children, isValidElement, useEffect, useRef, useState, type ReactNode, type TdHTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
@@ -338,21 +338,62 @@ export function Input({
   );
 }
 
+function optionText(node: ReactNode): string {
+  if (node == null || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(optionText).join('');
+  if (isValidElement(node)) return optionText((node.props as { children?: ReactNode }).children);
+  return '';
+}
+
+function collectOptions(children: ReactNode): { value: string; label: string; disabled?: boolean }[] {
+  const options: { value: string; label: string; disabled?: boolean }[] = [];
+  Children.forEach(children, (child) => {
+    if (!isValidElement(child)) return;
+    if (child.type === 'optgroup') {
+      options.push(...collectOptions((child.props as { children?: ReactNode }).children));
+      return;
+    }
+    if (child.type !== 'option') return;
+    const props = child.props as { value?: string | number; children?: ReactNode; disabled?: boolean };
+    const label = optionText(props.children);
+    options.push({
+      value: props.value == null ? label : String(props.value),
+      label,
+      disabled: props.disabled,
+    });
+  });
+  return options;
+}
+
 export function Select({
   label,
   children,
   className = '',
-  ...props
-}: React.SelectHTMLAttributes<HTMLSelectElement> & { label?: string }) {
+  value,
+  onChange,
+  required,
+  disabled,
+  searchable = false,
+  'aria-label': ariaLabel,
+}: React.SelectHTMLAttributes<HTMLSelectElement> & { label?: string; searchable?: boolean }) {
+  const options = collectOptions(children);
+  const current = value == null ? '' : String(value);
   return (
     <label className="block">
-      {label && <span className="block text-[11px] font-medium text-gic-muted mb-1">{label}</span>}
-      <select
-        className={`w-full rounded-md border border-black/[0.1] bg-black/[0.02] px-2.5 py-1.5 text-[12px] outline-none focus:border-gic-violet focus:bg-white focus:ring-[3px] focus:ring-gic-violet/12 ${className}`}
-        {...props}
-      >
-        {children}
-      </select>
+      <MacSelect
+        className={`mac-select-field ${className}`}
+        label={label}
+        value={current}
+        required={!!required}
+        disabled={!!disabled}
+        searchable={searchable}
+        ariaLabel={typeof ariaLabel === 'string' ? ariaLabel : undefined}
+        options={options}
+        onChange={(next) => {
+          onChange?.({ target: { value: next }, currentTarget: { value: next } } as React.ChangeEvent<HTMLSelectElement>);
+        }}
+      />
     </label>
   );
 }
@@ -374,6 +415,10 @@ export function Textarea({
 }
 
 /** Dropdown custom style macOS (menu verre + survol bleu) */
+function foldSearch(value: string) {
+  return value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
 export function MacSelect({
   label,
   value,
@@ -381,17 +426,29 @@ export function MacSelect({
   options,
   placeholder,
   className = '',
+  searchable = false,
+  required = false,
+  disabled = false,
+  menuZIndex = 280,
+  ariaLabel,
 }: {
   label?: string;
   value: string;
   onChange: (value: string) => void;
-  options: { value: string; label: string }[];
+  options: { value: string; label: string; keywords?: string; disabled?: boolean }[];
   placeholder?: string;
   className?: string;
+  searchable?: boolean;
+  required?: boolean;
+  disabled?: boolean;
+  menuZIndex?: number;
+  ariaLabel?: string;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const [menuPos, setMenuPos] = useState({ top: 0, left: 0, width: 0 });
+  const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [menuPos, setMenuPos] = useState({ top: 0, left: 0, width: 0, openUp: false });
   const ref = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -401,12 +458,28 @@ export function MacSelect({
   function updateMenuPos() {
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
+    const width = Math.max(rect.width, searchable ? 220 : rect.width);
+    let left = rect.left;
+    if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - width - 8);
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceBelow < 200 && rect.top > spaceBelow;
     setMenuPos({
-      top: rect.bottom + 4,
-      left: rect.left,
-      width: rect.width,
+      top: openUp ? rect.top - 4 : rect.bottom + 4,
+      left,
+      width,
+      openUp,
     });
   }
+
+  useEffect(() => {
+    if (!open) {
+      setQuery('');
+      return;
+    }
+    if (!searchable) return;
+    const id = window.setTimeout(() => searchRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [open, searchable]);
 
   useEffect(() => {
     if (!open) return;
@@ -439,6 +512,11 @@ export function MacSelect({
     };
   }, []);
 
+  const needle = foldSearch(query.trim());
+  const shown = searchable && needle
+    ? options.filter((o) => foldSearch(`${o.label} ${o.keywords || ''}`).includes(needle))
+    : options;
+
   const menu = open ? (
     <div
       ref={menuRef}
@@ -449,10 +527,33 @@ export function MacSelect({
         top: menuPos.top,
         left: menuPos.left,
         width: menuPos.width,
-        zIndex: 200,
+        zIndex: menuZIndex,
+        maxHeight: searchable ? 280 : undefined,
+        transform: menuPos.openUp ? 'translateY(-100%)' : undefined,
       }}
     >
-      {options.map((o) => {
+      {searchable && (
+        <div className="mac-select-search">
+          <Search size={13} strokeWidth={2.25} />
+          <input
+            ref={searchRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t('common.searchEllipsis')}
+            aria-label={t('common.search')}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.stopPropagation();
+              }
+            }}
+          />
+        </div>
+      )}
+      {shown.length === 0 && (
+        <p className="mac-select-empty">{t('common.noResult')}</p>
+      )}
+      {shown.map((o) => {
         const active = o.value === value;
         return (
           <button
@@ -460,8 +561,10 @@ export function MacSelect({
             type="button"
             role="option"
             aria-selected={active}
-            className={`mac-select-option${active ? ' mac-select-option-active' : ''}`}
+            disabled={o.disabled}
+            className={`mac-select-option${active ? ' mac-select-option-active' : ''}${o.disabled ? ' mac-select-option-disabled' : ''}`}
             onClick={() => {
+              if (o.disabled) return;
               onChange(o.value);
               setOpen(false);
             }}
@@ -480,14 +583,26 @@ export function MacSelect({
       <button
         ref={triggerRef}
         type="button"
-        className={`mac-select-trigger${open ? ' mac-select-trigger-open' : ''}`}
-        onClick={() => setOpen((o) => !o)}
+        className={`mac-select-trigger${open ? ' mac-select-trigger-open' : ''}${!selected ? ' mac-select-trigger-empty' : ''}`}
+        disabled={disabled}
+        onClick={() => { if (!disabled) setOpen((o) => !o); }}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-label={ariaLabel}
       >
         <span className="mac-select-value truncate">{display}</span>
         <ChevronDown size={12} strokeWidth={2.25} className={`mac-select-chevron${open ? ' rotate-180' : ''}`} />
       </button>
+      {required && (
+        <input
+          tabIndex={-1}
+          aria-hidden
+          className="mac-select-required"
+          value={value}
+          required
+          onChange={() => undefined}
+        />
+      )}
       {menu && createPortal(menu, document.body)}
     </div>
   );
@@ -923,7 +1038,7 @@ export function Th({
   if (mac) return <th className={className} {...rest}>{children}</th>;
   return (
     <th
-      className={`px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-gic-muted bg-gray-50/80 border-b border-gic-border ${className}`}
+      className={`px-1.5 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-gic-muted bg-gray-50/80 border-b border-gic-border ${className}`}
       {...rest}
     >
       {children}
@@ -938,7 +1053,7 @@ export function Td({ children, className = '', mac = false, ...rest }: TdProps) 
     return <td className={className} {...rest}>{children}</td>;
   }
   return (
-    <td className={`px-3 py-2.5 border-b border-gic-border/60 align-middle ${className}`} {...rest}>
+    <td className={`px-1.5 py-2.5 border-b border-gic-border/60 align-middle ${className}`} {...rest}>
       {children}
     </td>
   );

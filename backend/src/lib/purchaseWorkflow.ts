@@ -3,7 +3,7 @@ import { prisma } from './prisma.js';
 import { computePurchaseTax } from './purchaseTax.js';
 import { findMovementBySource, removeAutomaticMovement, syncPurchasePaymentMovement } from './cashSync.js';
 
-export const PURCHASE_STATUSES = ['elabore', 'soumis', 'livre', 'valide', 'facture', 'paye', 'archive'] as const;
+export const PURCHASE_STATUSES = ['elabore', 'soumis', 'livre', 'valide', 'paye', 'facture', 'archive'] as const;
 export type PurchaseStatus = (typeof PURCHASE_STATUSES)[number];
 
 export const PURCHASE_STATUS_LABELS: Record<string, string> = {
@@ -17,9 +17,9 @@ export const PURCHASE_STATUS_LABELS: Record<string, string> = {
 };
 
 /** Achats engagés auprès du fournisseur (bon de commande émis) */
-export const ENGAGED_STATUSES: PurchaseStatus[] = ['soumis', 'livre', 'valide', 'facture', 'paye', 'archive'];
-/** Achats en cours de traitement */
-export const OPEN_STATUSES: PurchaseStatus[] = ['elabore', 'soumis', 'livre', 'valide', 'facture'];
+export const ENGAGED_STATUSES: PurchaseStatus[] = ['soumis', 'livre', 'valide', 'paye', 'facture', 'archive'];
+/** Achats en cours : jusqu'au paiement, avant la facture */
+export const OPEN_STATUSES: PurchaseStatus[] = ['elabore', 'soumis', 'livre', 'valide', 'paye'];
 
 export const PURCHASE_DOC_TYPES = [
   'bon_commande',

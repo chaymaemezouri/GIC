@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Shield, Clock, Link2, Info, History, Printer
 } from 'lucide-react';
@@ -196,11 +197,13 @@ export default function UserDetailPage() {
         )}
 
         {tab === 'historique' && (
-          history.length === 0 ? (
+          <>
+            <PrintHistory rows={history} entity="User" entityId={id} onRefresh={loadHistory} />
+          {history.filter((h) => !isPrintLog(h)).length === 0 ? (
             <p className="text-[12px] text-gic-muted mt-1">{t('msg.emptyHistoryShort')}</p>
           ) : (
             <div className="space-y-2 mt-1">
-              {history.map((h) => (
+              {history.filter((h) => !isPrintLog(h)).map((h) => (
                 <div key={h.id} className="rounded-xl border border-gic-border px-3 py-2 text-[11px]">
                   <p className="font-medium capitalize">{h.action} — {h.entity}</p>
                   <p className="text-gic-muted">{h.details || '—'}</p>
@@ -208,7 +211,8 @@ export default function UserDetailPage() {
                 </div>
               ))}
             </div>
-          )
+          )}
+          </>
         )}
             </DetailShell>
 
@@ -236,6 +240,7 @@ export default function UserDetailPage() {
         open={printOpen}
         title={`${item!.firstName} ${item!.lastName}`}
         sections={userPrintSections()}
+        targets={id ? [{ entity: 'User', id }] : undefined}
         onClose={() => setPrintOpen(false)}
       />
     </div>

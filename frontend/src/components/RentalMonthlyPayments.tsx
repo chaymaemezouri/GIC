@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Check, Circle, Pencil, Printer, Trash2 } from 'lucide-react';
+import { Pencil, Printer, Trash2 } from 'lucide-react';
 import { api, formatDate, formatMad, uploadForm } from '../lib/api';
 import { fileUrl } from '../lib/photoUrl';
-import { displayPayerName, paymentModeLabel } from '../lib/paymentMode';
-import { printPaymentReceipt, printPaymentsReceipt } from '../lib/printPayment';
+import { displayPayerName, paymentModeLabel, requiresOperationNo } from '../lib/paymentMode';
+import { placeFromProperty, printPaymentReceipt, printPaymentsReceipt } from '../lib/printPayment';
 import { DocumentFileActions } from './DocumentScanner';
 import { PaymentModeFields } from './PaymentModeFields';
 import { Btn, Input, MacActionBtn, Modal } from './ui';
@@ -28,6 +28,7 @@ export type MonthSchedule = {
   amount: number;
   label?: string | null;
   status: string;
+  paidAmount?: number;
   paidAt?: string | null;
   payments?: MonthPayment[];
 };
@@ -40,7 +41,17 @@ type Props = {
   schedules: MonthSchedule[];
   onReload: () => void;
   canEdit?: boolean;
-  receipt?: { reference?: string; firstName?: string; lastName?: string };
+  receipt?: {
+    reference?: string;
+    firstName?: string;
+    lastName?: string;
+    property?: {
+      name?: string | null;
+      reference?: string | null;
+      project?: { name?: string | null } | null;
+      floor?: { lot?: { bloc?: { tranche?: { project?: { name?: string | null } | null } | null } | null } | null } | null;
+    } | null;
+  };
 };
 
 function roundMad(n: number) {
@@ -48,6 +59,7 @@ function roundMad(n: number) {
 }
 
 function paidOf(s: MonthSchedule) {
+  if (typeof s.paidAmount === 'number') return roundMad(s.paidAmount);
   if (s.payments?.length) return roundMad(s.payments.reduce((sum, p) => sum + Number(p.amount || 0), 0));
   return s.status === 'paid' ? roundMad(s.amount) : 0;
 }
@@ -65,6 +77,7 @@ function isOverdue(s: MonthSchedule) {
 }
 
 export default function RentalMonthlyPayments({
+  rentalId,
   monthlyRent,
   endDate,
   schedules,
@@ -77,14 +90,21 @@ export default function RentalMonthlyPayments({
   const [selected, setSelected] = useState<MonthSchedule | null>(null);
   const [advanceAmount, setAdvanceAmount] = useState('');
   const [payMode, setPayMode] = useState('especes');
+  const [payAccount, setPayAccount] = useState('');
   const [payBank, setPayBank] = useState('');
   const [payOperationNo, setPayOperationNo] = useState('');
   const [payInternalRef, setPayInternalRef] = useState('');
   const [payPayerName, setPayPayerName] = useState('');
+  const [payDate, setPayDate] = useState('');
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [editPayId, setEditPayId] = useState<string | null>(null);
   const [editAmount, setEditAmount] = useState('');
   const [editMode, setEditMode] = useState('especes');
+  const [editDate, setEditDate] = useState('');
+  const [editOperationNo, setEditOperationNo] = useState('');
+  const [editInternalRef, setEditInternalRef] = useState('');
+  const [editMonth, setEditMonth] = useState<MonthSchedule | null>(null);
+  const [monthForm, setMonthForm] = useState({ dueDate: '', amount: '' });
   const [error, setError] = useState('');
 
   const sorted = useMemo(
@@ -97,9 +117,12 @@ export default function RentalMonthlyPayments({
   const selectedReste = selectedLive ? resteOf(selectedLive) : 0;
 
   useEffect(() => {
-    if (!selectedLive) return;
-    setAdvanceAmount(selectedReste > 0 ? String(selectedReste) : '');
-  }, [selectedLive?.id, selectedReste]);
+    if (!selected?.id) return;
+    const row = schedules.find((item) => item.id === selected.id);
+    if (!row) return;
+    const reste = resteOf(row);
+    setAdvanceAmount(reste > 0 ? String(reste) : '');
+  }, [selected?.id]);
 
   const paidCount = sorted.filter((s) => s.status === 'paid' || resteOf(s) <= 0).length;
   const pendingCount = sorted.length - paidCount;
@@ -145,20 +168,29 @@ export default function RentalMonthlyPayments({
     setError('');
     setSelected(s);
     setPayMode('especes');
+    setPayAccount('');
     setPayBank('');
     setPayOperationNo('');
     setPayInternalRef('');
     setPayPayerName('');
+    setPayDate('');
     setAdvanceAmount(resteOf(s) > 0 ? String(resteOf(s)) : '');
   }
 
   async function postMonthPayment(scheduleId: string, amount: number) {
+    if (requiresOperationNo(payMode) && !payOperationNo.trim()) {
+      throw new Error(t('fields.operationNoRequired'));
+    }
+    if (!payAccount) throw new Error(t('fields.selectBankAccount'));
+    if (!payDate) throw new Error('La date du paiement est obligatoire');
     const extras = {
       operationType: payMode,
+      cashAccountId: payAccount,
       payerName: payPayerName || undefined,
       bank: payBank || undefined,
       operationNo: payOperationNo || undefined,
       internalRef: payInternalRef || undefined,
+      date: payDate,
     };
     if (proofFile) {
       const fd = new FormData();
@@ -175,18 +207,32 @@ export default function RentalMonthlyPayments({
     });
   }
 
+  function readAdvanceAmount() {
+    const amount = roundMad(Number(String(advanceAmount).replace(/\s/g, '').replace(',', '.')));
+    if (!(amount > 0)) {
+      setError('Montant invalide');
+      return null;
+    }
+    if (amount > selectedReste + 0.01) {
+      setError(`Le montant dépasse le reste à payer (${selectedReste.toLocaleString('fr-MA')} MAD)`);
+      return null;
+    }
+    return amount;
+  }
+
   async function addAdvance(e: FormEvent) {
     e.preventDefault();
     if (!selectedLive || busyId) return;
     if (!canPayMonth(selectedLive)) return;
-    const amount = roundMad(Number(advanceAmount));
-    if (!(amount > 0)) return;
+    const amount = readAdvanceAmount();
+    if (amount == null) return;
     setBusyId(selectedLive.id);
     setError('');
     try {
       await postMonthPayment(selectedLive.id, amount);
+      const next = roundMad(selectedReste - amount);
+      setAdvanceAmount(next > 0 ? String(next) : '');
       onReload();
-      setAdvanceAmount('');
     } catch (err) {
       setError(err instanceof Error ? err.message : t('common.error'));
     } finally {
@@ -197,10 +243,12 @@ export default function RentalMonthlyPayments({
   async function payRemaining() {
     if (!selectedLive || busyId || selectedReste <= 0) return;
     if (!canPayMonth(selectedLive)) return;
+    const amount = readAdvanceAmount();
+    if (amount == null) return;
     setBusyId(selectedLive.id);
     setError('');
     try {
-      await postMonthPayment(selectedLive.id, selectedReste);
+      await postMonthPayment(selectedLive.id, amount);
       onReload();
       setSelected(null);
     } catch (err) {
@@ -237,7 +285,28 @@ export default function RentalMonthlyPayments({
     setEditPayId(pay.id);
     setEditAmount(String(pay.amount));
     setEditMode(pay.operationType || 'especes');
+    setEditDate(String(pay.date || '').slice(0, 10));
+    setEditOperationNo(pay.operationNo || '');
+    setEditInternalRef(pay.internalRef || '');
     setError('');
+  }
+
+  function openEditMonth(month: MonthSchedule) {
+    setMonthForm({ dueDate: String(month.dueDate || '').slice(0, 10), amount: String(month.amount ?? '') });
+    setEditMonth(month);
+    setError('');
+  }
+
+  async function saveMonth(e: FormEvent) {
+    e.preventDefault();
+    if (!editMonth) return;
+    try {
+      await api(`/transactions/schedules/${editMonth.id}`, { method: 'PUT', body: JSON.stringify(monthForm) });
+      setEditMonth(null);
+      onReload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('common.error'));
+    }
   }
 
   async function saveEditPayment(e: FormEvent) {
@@ -256,12 +325,22 @@ export default function RentalMonthlyPayments({
       setError(`${t('rental.remaining')}: ${formatMad(max)}`);
       return;
     }
+    if (!editDate) {
+      setError('La date du paiement est obligatoire');
+      return;
+    }
     setBusyId(selectedLive.id);
     setError('');
     try {
       await api(`/transactions/payments/${editPayId}`, {
         method: 'PUT',
-        body: JSON.stringify({ amount, operationType: editMode }),
+        body: JSON.stringify({
+          amount,
+          operationType: editMode,
+          date: editDate,
+          operationNo: editOperationNo,
+          internalRef: editInternalRef,
+        }),
       });
       setEditPayId(null);
       onReload();
@@ -296,6 +375,7 @@ export default function RentalMonthlyPayments({
 
   function printMonthReceipt(month: MonthSchedule, pay: MonthPayment) {
     return printPaymentReceipt({
+      id: pay.id,
       receiptNo: pay.receiptNo,
       date: pay.date,
       amount: pay.amount,
@@ -306,27 +386,18 @@ export default function RentalMonthlyPayments({
       payerName: displayPayerName(pay.payerName) === '—' ? '' : displayPayerName(pay.payerName),
       nature: month.label || monthTitle(month.dueDate),
       scheduleLabel: month.label || monthTitle(month.dueDate),
+      ...placeFromProperty(receipt?.property),
       rental: {
+        id: rentalId,
         reference: receipt?.reference,
         client: { firstName: receipt?.firstName || '', lastName: receipt?.lastName || '' },
+        property: receipt?.property,
       },
     });
   }
 
-  async function validateMonth(s: MonthSchedule) {
-    if (!canEdit || busyId || resteOf(s) <= 0) return;
-    if (!canPayMonth(s)) return;
-    setBusyId(s.id);
-    setError('');
-    try {
-      await postMonthPayment(s.id, resteOf(s));
-      setSelected(null);
-      onReload();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('common.error'));
-    } finally {
-      setBusyId(null);
-    }
+  function payMonthAdvance(s: MonthSchedule) {
+    openMonth(s);
   }
 
   return (
@@ -364,52 +435,47 @@ export default function RentalMonthlyPayments({
         </div>
       </div>
 
-      {!current ? (
+      {!sorted.length ? (
         <div className="rounded-xl border border-dashed border-gic-border py-10 text-center">
-          <p className="text-[12px] text-gic-muted">
-            {sorted.length ? t('rental.monthsDone') : t('rental.noMonths')}
-          </p>
+          <p className="text-[12px] text-gic-muted">{t('rental.noMonths')}</p>
         </div>
       ) : (
-        <div className="rounded-xl border border-gic-border bg-white px-4 py-4 sm:max-w-md">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="text-[11px] uppercase tracking-wide text-gic-muted">{t('rental.currentMonth')}</p>
-              <p className="text-[18px] font-semibold text-gic-ink mt-0.5">{monthTitle(current.dueDate)}</p>
-              <p className="text-[13px] mt-1 tabular-nums text-gic-ink">{formatMad(current.amount)}</p>
-              <p className="text-[12px] mt-0.5 text-gic-muted">
-                {paidOf(current) > 0
-                  ? `${t('rental.paid')} ${formatMad(paidOf(current))} · ${t('rental.remaining')} ${formatMad(resteOf(current))}`
-                  : t('rental.unpaidLabel')}
-                {isOverdue(current) ? ` · ${t('rental.overdueShort')}` : ''}
-              </p>
-            </div>
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-gic-border text-gic-muted">
-              {paidOf(current) > 0 ? <Check className="h-4 w-4" /> : <Circle className="h-4 w-4" />}
-            </span>
-          </div>
-          {canEdit && (
-            <div className="mt-4 space-y-2">
-              <div>
-                <p className="mb-1 text-[11px] font-medium text-gic-muted">{t('fields.proofDocument')}</p>
-                <DocumentFileActions
-                  accept=".pdf,.jpg,.jpeg,.png,.webp"
-                  onChange={(e) => setProofFile(e.target.files?.[0] || null)}
-                />
-                {proofFile && <p className="mt-1 text-[11px] text-gic-ink">{proofFile.name}</p>}
-              </div>
-              <div className="flex flex-wrap gap-2">
-              <Btn onClick={() => validateMonth(current)} disabled={busyId === current.id}>
-                {t('rental.validateMonth')}
-              </Btn>
-              <Btn variant="secondary" onClick={() => openMonth(current)}>
-                {t('rental.openMonthDetail')}
-              </Btn>
-              </div>
-            </div>
-          )}
-          <p className="mt-3 text-[11px] text-gic-muted">{t('rental.nextMonthHint')}</p>
-        </div>
+        <ul className="divide-y divide-black/[0.06] rounded-xl border border-gic-border bg-white">
+          {sorted.map((month) => {
+            const paid = paidOf(month);
+            const reste = resteOf(month);
+            return (
+              <li key={month.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0">
+                  <p className="text-[14px] font-semibold text-gic-ink">{monthTitle(month.dueDate)}</p>
+                  <p className="text-[12px] text-gic-muted mt-0.5">
+                    {t('rental.monthlyAmount')} {formatMad(month.amount)}
+                    {' · '}
+                    {t('rental.paid')} {formatMad(paid)}
+                    {' · '}
+                    {t('rental.remaining')} {formatMad(reste)}
+                    {isOverdue(month) ? ` · ${t('rental.overdueShort')}` : ''}
+                  </p>
+                </div>
+                {canEdit && (
+                  <div className="flex flex-wrap gap-2">
+                    {reste > 0 && (
+                      <Btn onClick={() => payMonthAdvance(month)} disabled={busyId === month.id}>
+                        {t('rental.monthAdvance')}
+                      </Btn>
+                    )}
+                    <Btn variant="secondary" icon={Pencil} onClick={() => openEditMonth(month)}>
+                      {t('fields.editInstallment')}
+                    </Btn>
+                    <Btn variant="secondary" onClick={() => openMonth(month)}>
+                      {t('rental.openMonthDetail')}
+                    </Btn>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
       )}
 
       <div className="rounded-xl border border-gic-border bg-white px-4 py-4">
@@ -425,14 +491,20 @@ export default function RentalMonthlyPayments({
               onClick={() => printPaymentsReceipt({
                 clientName: `${receipt?.firstName || ''} ${receipt?.lastName || ''}`.trim(),
                 reference: receipt?.reference,
+                targets: [{ entity: 'Rental', id: rentalId }],
+                ...placeFromProperty(receipt?.property),
                 lines: paidMonths.flatMap((month) =>
                   (month.payments || []).filter((pay) => pay.receiptNo).map((pay) => ({
                     receiptNo: pay.receiptNo,
                     date: pay.date,
                     amount: pay.amount,
                     operationType: pay.operationType,
+                    operationNo: pay.operationNo,
+                    internalRef: pay.internalRef,
+                    payerName: pay.payerName,
                     nature: month.label || monthTitle(month.dueDate),
                     ref: receipt?.reference,
+                    ...placeFromProperty(receipt?.property),
                     type: 'location',
                   })),
                 ),
@@ -498,6 +570,7 @@ export default function RentalMonthlyPayments({
       >
         {selectedLive && (
           <div className="space-y-4">
+            {error && <p className="text-[12px] text-gic-coral">{error}</p>}
             <div className="grid grid-cols-3 gap-2">
               <div className="rounded-lg border border-gic-border px-3 py-2">
                 <p className="text-[10px] uppercase text-gic-muted">{t('rental.monthlyAmount')}</p>
@@ -533,6 +606,9 @@ export default function RentalMonthlyPayments({
                             onChange={(e) => setEditAmount(e.target.value)}
                             required
                           />
+                          <Input label={`${t('fields.paymentDate')} *`} type="date" required value={editDate} onChange={(e) => setEditDate(e.target.value)} />
+                          <Input label={t('fields.operationNo')} value={editOperationNo} onChange={(e) => setEditOperationNo(e.target.value)} />
+                          <Input label={t('fields.internalRef')} value={editInternalRef} onChange={(e) => setEditInternalRef(e.target.value)} />
                           <PaymentModeFields
                             values={{ operationType: editMode }}
                             showInternalRef={false}
@@ -580,7 +656,7 @@ export default function RentalMonthlyPayments({
             </div>
 
             {canEdit && selectedReste > 0 && canPayMonth(selectedLive) && (
-              <form onSubmit={addAdvance} className="grid gap-2 sm:grid-cols-3">
+              <form onSubmit={addAdvance} className="grid gap-2">
                 <Input
                   label={t('rental.advanceAmount')}
                   type="number"
@@ -591,10 +667,18 @@ export default function RentalMonthlyPayments({
                   onChange={(e) => setAdvanceAmount(e.target.value)}
                   required
                 />
-                <div className="sm:col-span-3 grid gap-2 sm:grid-cols-2">
+                <Input
+                  label={`${t('fields.paymentDate')} *`}
+                  type="date"
+                  required
+                  value={payDate}
+                  onChange={(e) => setPayDate(e.target.value)}
+                />
+                <div className="grid gap-2 sm:grid-cols-2">
                   <PaymentModeFields
                     values={{
                       operationType: payMode,
+                      cashAccountId: payAccount,
                       bank: payBank,
                       operationNo: payOperationNo,
                       internalRef: payInternalRef,
@@ -602,6 +686,7 @@ export default function RentalMonthlyPayments({
                     }}
                     onChange={(patch) => {
                       if (patch.operationType != null) setPayMode(patch.operationType);
+                      if (patch.cashAccountId != null) setPayAccount(patch.cashAccountId);
                       if (patch.bank != null) setPayBank(patch.bank);
                       if (patch.operationNo != null) setPayOperationNo(patch.operationNo);
                       if (patch.internalRef != null) setPayInternalRef(patch.internalRef);
@@ -609,7 +694,7 @@ export default function RentalMonthlyPayments({
                     }}
                   />
                 </div>
-                <div className="sm:col-span-3">
+                <div>
                   <p className="mb-1 text-[11px] font-medium text-gic-muted">{t('fields.proofDocument')}</p>
                   <DocumentFileActions
                     accept=".pdf,.jpg,.jpeg,.png,.webp"
@@ -624,6 +709,19 @@ export default function RentalMonthlyPayments({
             )}
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={!!editMonth}
+        title={t('fields.editInstallment')}
+        onClose={() => setEditMonth(null)}
+        footer={<Btn form="month-edit" type="submit">{t('common.save')}</Btn>}
+      >
+        <form id="month-edit" onSubmit={saveMonth} className="grid gap-3">
+          {error && <p className="text-[12px] text-gic-coral">{error}</p>}
+          <Input label={`${t('fields.dueDate')} *`} type="date" required value={monthForm.dueDate} onChange={(e) => setMonthForm({ ...monthForm, dueDate: e.target.value })} />
+          <Input label={`${t('fields.amountMad')} *`} type="number" required min="0.01" step="0.01" value={monthForm.amount} onChange={(e) => setMonthForm({ ...monthForm, amount: e.target.value })} />
+        </form>
       </Modal>
 
     </div>

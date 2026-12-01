@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { ExternalLink, MapPin, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useI18n, tStatic } from '../i18n/I18nContext';
 import type { TranslateFn } from '../i18n/types';
 import { api } from '../lib/api';
 import { Btn, Input, Modal, Select, Textarea } from './ui';
 import { ClientFormPicker } from './ClientFormPicker';
 import { FormPhotoField, emptyPhotoFields, photoFieldsFrom } from './FormPhotoField';
-import { googleMapsSearchUrl } from '../lib/googleMaps';
+import { PlaceMapFields } from './PlaceMapFields';
 
 export type ProjectOwnershipType = 'personnel' | 'client';
 
@@ -39,6 +39,8 @@ export type ProjectFormData = {
   name: string;
   city: string;
   address: string;
+  coordX: string;
+  coordY: string;
   description: string;
   remark: string;
   locationId: string;
@@ -54,6 +56,8 @@ export function emptyProjectForm(): ProjectFormData {
     name: '',
     city: '',
     address: '',
+    coordX: '',
+    coordY: '',
     description: '',
     remark: '',
     locationId: '',
@@ -74,6 +78,8 @@ export function projectToForm(p: Record<string, unknown>): ProjectFormData {
     name: String(p.name || ''),
     city: String(p.city || ''),
     address: String(p.address || ''),
+    coordX: String(p.coordX || ''),
+    coordY: String(p.coordY || ''),
     description: String(p.description || ''),
     remark: String(p.remark || ''),
     locationId: String(p.locationId || ''),
@@ -90,6 +96,8 @@ export function projectFormToBody(f: ProjectFormData) {
     name: f.name,
     city: f.city || null,
     address: f.address || null,
+    coordX: f.coordX || null,
+    coordY: f.coordY || null,
     description: f.description || null,
     remark: f.remark || null,
     locationId: f.locationId || null,
@@ -101,7 +109,7 @@ export function clientOptionLabel(c: ClientOption) {
   return `${c.firstName} ${c.lastName} (${c.reference})`;
 }
 
-type LocationOption = { id: string; name: string; city?: string | null };
+type LocationOption = { id: string; name: string; city?: string | null; coordX?: string | null; coordY?: string | null };
 
 export function ProjectFormFields({
   form,
@@ -117,7 +125,7 @@ export function ProjectFormFields({
   const { t } = useI18n();
   const [createdLocations, setCreatedLocations] = useState<LocationOption[]>([]);
   const [locOpen, setLocOpen] = useState(false);
-  const [locForm, setLocForm] = useState({ name: '', city: '', description: '' });
+  const [locForm, setLocForm] = useState({ name: '', city: '', description: '', coordX: '', coordY: '' });
   const [locError, setLocError] = useState('');
   const [locSaving, setLocSaving] = useState(false);
   const allLocations = [
@@ -146,9 +154,6 @@ export function ProjectFormFields({
     }
   }
   const isClient = form.ownershipType === 'client';
-  const mapsQuery = [form.address, form.city, form.name].filter(Boolean).join(', ');
-  const mapsUrl = mapsQuery ? googleMapsSearchUrl(mapsQuery) : '';
-
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <FormPhotoField file={form.photoFile} photoUrl={form.photoUrl} onFile={(photoFile) => setForm({ ...form, photoFile })} />
@@ -189,7 +194,16 @@ export function ProjectFormFields({
           className="flex-1"
           label={t('fields.geoZone')}
           value={form.locationId}
-          onChange={(e) => setForm({ ...form, locationId: e.target.value })}
+          onChange={(e) => {
+            const locationId = e.target.value;
+            const zone = allLocations.find((item) => item.id === locationId);
+            setForm({
+              ...form,
+              locationId,
+              coordX: form.coordX || zone?.coordX || '',
+              coordY: form.coordY || zone?.coordY || '',
+            });
+          }}
         >
           <option value="">{t('fields.noneFeminine')}</option>
           {allLocations.map((l) => (
@@ -201,7 +215,7 @@ export function ProjectFormFields({
           variant="secondary"
           title={t('inline.newLocation')}
           onClick={() => {
-            setLocForm({ name: '', city: form.city, description: '' });
+            setLocForm({ name: '', city: form.city, description: '', coordX: '', coordY: '' });
             setLocError('');
             setLocOpen(true);
           }}
@@ -241,6 +255,13 @@ export function ProjectFormFields({
             value={locForm.description}
             onChange={(e) => setLocForm({ ...locForm, description: e.target.value })}
           />
+          <PlaceMapFields
+            coordX={locForm.coordX}
+            coordY={locForm.coordY}
+            city={locForm.city}
+            name={locForm.name}
+            onChange={(next) => setLocForm({ ...locForm, ...next })}
+          />
           {locError && <p className="text-[11px] text-gic-coral">{locError}</p>}
         </form>
       </Modal>
@@ -248,35 +269,25 @@ export function ProjectFormFields({
         <label className="block text-[11px] font-medium text-gic-muted mb-1">
           {t('fields.projectAddress')}
         </label>
-        <div className="flex gap-2 items-start">
-          <textarea
-            className="flex-1 min-h-[72px] rounded-xl border border-gic-border px-3 py-2 text-[12px] resize-y"
-            placeholder={t('fields.projectAddressPlaceholder')}
-            value={form.address}
-            onChange={(e) => setForm({ ...form, address: e.target.value })}
-          />
-          {mapsUrl ? (
-            <a
-              href={mapsUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="mac-maps-btn shrink-0"
-              title={t('fields.openInMaps')}
-            >
-              <MapPin size={16} strokeWidth={2.2} />
-              <span>Maps</span>
-              <ExternalLink size={11} className="opacity-70" />
-            </a>
-          ) : (
-            <span className="mac-maps-btn mac-maps-btn-disabled shrink-0" title={t('fields.enterAddressForMaps')}>
-              <MapPin size={16} strokeWidth={2.2} />
-              <span>Maps</span>
-            </span>
-          )}
-        </div>
+        <textarea
+          className="w-full min-h-[72px] rounded-xl border border-gic-border px-3 py-2 text-[12px] resize-y"
+          placeholder={t('fields.projectAddressPlaceholder')}
+          value={form.address}
+          onChange={(e) => setForm({ ...form, address: e.target.value })}
+        />
         <p className="text-[10px] text-gic-muted mt-1">
           {t('msg.projectAddressManualHint')}
         </p>
+        <div className="mt-3">
+          <PlaceMapFields
+            coordX={form.coordX}
+            coordY={form.coordY}
+            address={form.address}
+            city={form.city}
+            name={form.name}
+            onChange={(next) => setForm({ ...form, ...next })}
+          />
+        </div>
       </div>
       <Select label={t('fields.status')} value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
         <option value="actif">{t('status.active')}</option>

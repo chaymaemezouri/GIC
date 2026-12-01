@@ -8,6 +8,7 @@ import {
 import { api, downloadCsv, downloadExcel, uploadForm, type PaginatedResponse } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import MacProfilePhoto from '../components/MacProfilePhoto';
+import { IceField } from '../components/IceField';
 import { PhoneField } from '../components/PhoneField';
 import { roleLabel, canAccessRoute } from '../lib/permissions';
 import { ActionBadge, AUDIT_ACTION_FILTERS, AUDIT_ENTITY_FILTERS, auditActionLabel, auditEntityLabel, auditEntityLink, formatAuditDateTime } from '../lib/auditDisplay';
@@ -1033,10 +1034,11 @@ export default function ParametresPage() {
                     value={company.email}
                     onChange={(e) => setCompany({ ...company, email: e.target.value })}
                   />
-                  <Input
+                  <IceField
                     label={t('fields.ice')}
+                    required={false}
                     value={company.ice}
-                    onChange={(e) => setCompany({ ...company, ice: e.target.value })}
+                    onChange={(ice) => setCompany({ ...company, ice })}
                   />
                   <Input
                     label={t('fields.rc')}

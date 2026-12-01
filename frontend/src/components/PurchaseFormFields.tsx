@@ -3,7 +3,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { fetchDropdownOptions } from '../lib/api';
 import { PURCHASE_PAYMENT_MODES, PURCHASE_TYPES, computeLineAmounts, formatAmount, parsePurchaseType, round2, type PurchaseDetail, type PurchaseType } from '../lib/purchases';
-import { Btn, Input, Select, Textarea } from './ui';
+import { Btn, Input, MacSelect, Select, Textarea } from './ui';
 
 const FALLBACK_PURCHASE_UNITS = [
   'Unité', 'm²', 'm³', 'tonne', 'kg', 'litre', 'pièce', 'lot', 'forfait',
@@ -71,13 +71,16 @@ function FamilyField({
 
   return (
     <div className="flex flex-col gap-1">
-      <select value={showOther ? '__other__' : value} onChange={(e) => onSelect(e.target.value)}>
-        <option value="">—</option>
-        {names.map((name) => (
-          <option key={name} value={name}>{name}</option>
-        ))}
-        <option value="__other__">{t('common.other')}</option>
-      </select>
+      <MacSelect
+        searchable
+        value={showOther ? '__other__' : value}
+        onChange={onSelect}
+        options={[
+          { value: '', label: '—' },
+          ...names.map((name) => ({ value: name, label: name })),
+          { value: '__other__', label: t('common.other') },
+        ]}
+      />
       {showOther && (
         <input
           value={value}
@@ -113,13 +116,16 @@ function ProductField({
   }
   const known = choices.some((item) => item.label === value);
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">—</option>
-      {choices.map((item, index) => (
-        <option key={`${item.label}-${index}`} value={item.label}>{item.label}</option>
-      ))}
-      {value && !known && <option value={value}>{value}</option>}
-    </select>
+    <MacSelect
+      searchable
+      value={value}
+      onChange={onChange}
+      options={[
+        { value: '', label: '—' },
+        ...choices.map((item) => ({ value: item.label, label: item.label })),
+        ...(value && !known ? [{ value, label: value }] : []),
+      ]}
+    />
   );
 }
 
@@ -306,6 +312,7 @@ export function PurchaseFormFields({
   lockSupplier,
   lockedSupplierName,
   lockType,
+  hideAdvance = false,
 }: {
   form: PurchaseFormData;
   setForm: (f: PurchaseFormData) => void;
@@ -323,6 +330,7 @@ export function PurchaseFormFields({
   lockSupplier?: string;
   lockedSupplierName?: string;
   lockType?: boolean;
+  hideAdvance?: boolean;
 }) {
   const { t } = useI18n();
   const [units, setUnits] = useState<{ value: string; label: string }[]>(
@@ -442,7 +450,7 @@ export function PurchaseFormFields({
           {lockSupplier ? (
             <LockedValue label={t('fields.supplier')} value={lockedSupplierName || lockSupplier} />
           ) : (
-            <Select label={t('fields.supplier')} value={form.supplierId} onChange={(e) => set({ supplierId: e.target.value })}>
+            <Select searchable label={t('fields.supplier')} value={form.supplierId} onChange={(e) => set({ supplierId: e.target.value })}>
               <option value="">—</option>
               {suppliers.map((s) => (
                 <option key={s.id} value={s.id}>{s.companyName}</option>
@@ -496,13 +504,15 @@ export function PurchaseFormFields({
                   </td>
                   <td><input type="number" min="0" step="0.01" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value })} /></td>
                   <td>
-                    <select value={l.unit} onChange={(e) => setLine(l.key, { unit: e.target.value })}>
-                      <option value="">—</option>
-                      {units.map((u) => (
-                        <option key={u.value} value={u.value}>{u.label}</option>
-                      ))}
-                      {l.unit && !units.some((u) => u.value === l.unit) && <option value={l.unit}>{l.unit}</option>}
-                    </select>
+                    <MacSelect
+                      value={l.unit}
+                      onChange={(unit) => setLine(l.key, { unit })}
+                      options={[
+                        { value: '', label: '—' },
+                        ...units.map((u) => ({ value: u.value, label: u.label })),
+                        ...(l.unit && !units.some((u) => u.value === l.unit) ? [{ value: l.unit, label: l.unit }] : []),
+                      ]}
+                    />
                   </td>
                   <td><input type="number" min="0" step="0.01" value={l.unitPrice} onChange={(e) => setLine(l.key, { unitPrice: e.target.value })} /></td>
                   <td><input type="number" min="0" max="100" step="0.1" value={l.tvaRate} onChange={(e) => setLine(l.key, { tvaRate: e.target.value })} /></td>
@@ -527,24 +537,28 @@ export function PurchaseFormFields({
 
       <section className="grid gap-3 lg:grid-cols-[1fr_1.2fr]">
         <div>
-          <p className="purchase-form-section">{t('purchase.form.advance')}</p>
-          <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3">
-            <Input
-              label={t('purchase.fields.advanceAmount')}
-              type="number"
-              min="0"
-              step="0.01"
-              value={form.advanceAmount}
-              onChange={(e) => set({ advanceAmount: e.target.value })}
-            />
-            <Select label={t('purchase.fields.advanceMode')} value={form.advanceMode} onChange={(e) => set({ advanceMode: e.target.value })}>
-              {PURCHASE_PAYMENT_MODES.map((m) => (
-                <option key={m} value={m}>{t(`purchase.mode.${m}`)}</option>
-              ))}
-            </Select>
-            <Input label={t('purchase.fields.advanceDate')} type="date" value={form.advanceDate} onChange={(e) => set({ advanceDate: e.target.value })} />
-          </div>
-          <div className="mt-3">
+          {!hideAdvance && (
+            <>
+              <p className="purchase-form-section">{t('purchase.form.advance')}</p>
+              <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3">
+                <Input
+                  label={t('purchase.fields.advanceAmount')}
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={form.advanceAmount}
+                  onChange={(e) => set({ advanceAmount: e.target.value })}
+                />
+                <Select label={t('purchase.fields.advanceMode')} value={form.advanceMode} onChange={(e) => set({ advanceMode: e.target.value })}>
+                  {PURCHASE_PAYMENT_MODES.map((m) => (
+                    <option key={m} value={m}>{t(`purchase.mode.${m}`)}</option>
+                  ))}
+                </Select>
+                <Input label={t('purchase.fields.advanceDate')} type="date" value={form.advanceDate} onChange={(e) => set({ advanceDate: e.target.value })} />
+              </div>
+            </>
+          )}
+          <div className={hideAdvance ? '' : 'mt-3'}>
             <Textarea label={t('purchase.fields.observations')} value={form.remark} onChange={(e) => set({ remark: e.target.value })} />
           </div>
         </div>
@@ -552,8 +566,8 @@ export function PurchaseFormFields({
           <div><span>{t('purchase.fields.totalHt')}</span><strong>{formatAmount(totals.amountHT)}</strong></div>
           <div><span>{t('purchase.fields.totalTva')}</span><strong>{formatAmount(totals.tvaAmount)}</strong></div>
           <div className="purchase-totals-main"><span>{t('purchase.fields.totalTtc')}</span><strong>{formatAmount(totals.totalTTC)}</strong></div>
-          <div><span>{t('purchase.fields.totalAdvance')}</span><strong>{formatAmount(totals.advance)}</strong></div>
-          <div className="purchase-totals-remaining"><span>{t('purchase.fields.remaining')}</span><strong>{formatAmount(totals.remaining)}</strong></div>
+          {!hideAdvance && <div><span>{t('purchase.fields.totalAdvance')}</span><strong>{formatAmount(totals.advance)}</strong></div>}
+          {!hideAdvance && <div className="purchase-totals-remaining"><span>{t('purchase.fields.remaining')}</span><strong>{formatAmount(totals.remaining)}</strong></div>}
         </div>
       </section>
     </div>

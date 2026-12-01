@@ -25,6 +25,10 @@ export function paymentModeLabel(mode?: string | null) {
   return PAYMENT_MODE_LABELS[mode] || mode;
 }
 
+export function requiresOperationNo(mode?: string | null) {
+  return String(mode || '').toLowerCase() === 'versement';
+}
+
 export function isBankPaymentMode(mode?: string | null) {
   const m = String(mode || '').toLowerCase();
   return m === 'virement'

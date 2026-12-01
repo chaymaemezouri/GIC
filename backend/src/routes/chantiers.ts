@@ -17,11 +17,13 @@ import { chantierEnginCosts } from '../lib/enginCosts.js';
 import { listChantierTranches, getChantierTrancheDetail } from '../lib/chantierTranches.js';
 import { validateWorkProgressPhases } from '../lib/workProgressPhases.js';
 import { nextReference } from '../lib/references.js';
+import { attachSubcontractPaymentRefs, saveSubcontractPaymentReference } from '../lib/subcontractPaymentRef.js';
 import { parseRib } from '../lib/rib.js';
 import { parseCnss } from '../lib/cnss.js';
 import { roundSalaryAmount } from '../lib/salaryAmount.js';
 import { overtimePay } from '../lib/overtime.js';
 import { matchesLabel } from '../lib/searchText.js';
+import { attachPlaceCoords, readCoordPair, savePlaceCoords } from '../lib/placeCoords.js';
 import { sendExcel } from '../lib/exportExcel.js';
 import {
   importWorkforceRows,
@@ -31,8 +33,8 @@ import {
 import { workforceDocHtml } from '../lib/workforcePrint.js';
 import { entityTypeVariants } from '../lib/documentEntity.js';
 import { getOrCreateCompanySettings } from '../lib/companySettings.js';
-import { syncWorkforcePayrollMovement } from '../lib/cashSync.js';
-import { removeOfficeCash, syncOfficeCash } from '../lib/officeCashSync.js';
+import { assertBankAccount, syncWorkforcePayrollMovement } from '../lib/cashSync.js';
+import { removeAutomaticMovement, syncSubcontractPaymentMovement } from '../lib/cashSync.js';
 import { workforceScopeFilters } from '../lib/workforceScope.js';
 import { assertUniqueCin, replyIfCinDuplicate } from '../lib/uniqueness.js';
 import { requiredCinPhoneError } from '../lib/requiredContact.js';
@@ -512,6 +514,7 @@ router.post('/workforce/:id/assign', async (req, res) => {
     },
     include: { chantier: true },
   });
+  await enterTodayPointage(chantierId, workforceId, tranche);
   await audit(
     req,
     'affectation',
@@ -534,6 +537,7 @@ router.delete('/workforce/:id/assign/:assignmentId', async (req, res) => {
   });
   if (!assignment) return res.status(404).json({ message: 'Affectation introuvable' });
   await prisma.workforceAssignment.delete({ where: { id: assignmentId } });
+  await leaveTodayPointage(assignment.chantierId, workforceId);
   await audit(
     req,
     'désaffectation',
@@ -997,6 +1001,8 @@ async function getSalaryRows(
       id: w.id,
       firstName: w.firstName,
       lastName: w.lastName,
+      phone1: w.phone1,
+      phone2: w.phone2,
       cin: w.cin,
       category: w.category,
       groupe: w.groupe,
@@ -1065,10 +1071,10 @@ router.get('/salaries/export/csv', async (req, res) => {
   const chantierId = String(req.query.chantierId || '');
 
   const rows = await getSalaryRows(dateFrom, dateTo, q, category, active, chantierId, undefined, undefined, excludeCategory);
-  const header = 'Prénom;Nom;Catégorie;Salaire/j;Journées;Brut;Heures sup;Avances;Net dû;Payé;Reste;Statut;Pointages;Chantier';
+  const header = 'Prénom;Nom;Catégorie;Salaire/j;Journées;Heures sup;Avances;Net dû;Payé;Reste;Statut;Pointages;Chantier';
   const lines = rows.map(
     (r) =>
-      `${r.firstName};${r.lastName};${r.category || ''};${r.dailySalary};${r.salary.totalDays.toFixed(2)};${r.salary.brut};${r.salary.bonuses};${r.salary.advances};${r.salary.netDue};${r.salary.amountPaid};${r.salary.remaining};${r.salary.status};${r.salary.pointageCount};${r.chantier?.name || ''}`
+      `${r.firstName};${r.lastName};${r.category || ''};${r.dailySalary};${r.salary.totalDays.toFixed(2)};${r.salary.bonuses};${r.salary.advances};${r.salary.netDue};${r.salary.amountPaid};${r.salary.remaining};${r.salary.status};${r.salary.pointageCount};${r.chantier?.name || ''}`
   );
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename=salaires-gic.csv');
@@ -1129,6 +1135,8 @@ router.post('/salaries/:workforceId/pay', async (req, res) => {
   if (!Number.isFinite(amount) || amount <= 0) {
     return res.status(400).json({ message: 'Montant invalide' });
   }
+  const bankAccount = await assertBankAccount(req.body.cashAccountId);
+  if ('error' in bankAccount && bankAccount.error) return res.status(400).json({ message: bankAccount.error });
 
   const worker = await prisma.workforce.findUnique({ where: { id: workforceId } });
   if (!worker) return res.status(404).json({ message: 'Ouvrier introuvable' });
@@ -1236,6 +1244,11 @@ router.post('/salaries/:workforceId/pay', async (req, res) => {
     include: { workforce: { select: { firstName: true, lastName: true, reference: true } } },
   });
 
+  await prisma.$executeRawUnsafe(
+    `UPDATE WorkforcePayrollRecord SET cashAccountId = ? WHERE id = ?`,
+    bankAccount.accountId,
+    record.id,
+  );
   await syncWorkforcePayrollMovement(record, req);
   try {
     await prisma.workforcePayrollPayment.create({
@@ -1828,6 +1841,8 @@ router.get('/pointage/stats', async (req, res) => {
     workforceId: String(req.query.workforceId || ''),
     validated: String(req.query.validated || ''),
     tranche: String(req.query.tranche || ''),
+    category: String(req.query.category || ''),
+    excludeCategory: String(req.query.excludeCategory || ''),
   });
 
   const [total, validatedCount, agg, rows] = await Promise.all([
@@ -1912,7 +1927,6 @@ router.get('/pointage/export/xlsx', async (req, res) => {
       Heures: p.hours,
       'Total j.': p.totalDay,
       'Tarif/j': p.workforce.dailySalary > 0 ? p.workforce.dailySalary : (p.dayRate ?? 0),
-      'Brut est.': pointageBrut(p, p.workforce.dailySalary || 0),
       Avance: p.advance,
       'Heure sup': p.bonus,
       Validé: p.validated ? 'Oui' : 'Non',
@@ -2046,6 +2060,103 @@ function coversPointageDay(
   return true;
 }
 
+function todayPointageDate() {
+  const day = new Date();
+  day.setHours(0, 0, 0, 0);
+  return day;
+}
+
+/** La personne affectée ou transférée aujourd'hui entre tout de suite dans le pointage du jour. */
+async function enterTodayPointage(chantierId: string, workforceId: string, tranche: string | null) {
+  const worker = await prisma.workforce.findUnique({
+    where: { id: workforceId },
+    select: { id: true, isActive: true, dailySalary: true, salaryPeriod: true, contractType: true },
+  });
+  if (!worker?.isActive || isMonthlyWorkforce(worker)) return;
+  const assignment = await prisma.workforceAssignment.findFirst({ where: { chantierId, workforceId } });
+  const today = todayPointageDate();
+  if (!assignment || !coversPointageDay(assignment, today)) return;
+
+  const dayEnd = new Date(today);
+  dayEnd.setHours(23, 59, 59, 999);
+  const sessions = await prisma.pointageSession.findMany({
+    where: { chantierId, date: { gte: today, lte: dayEnd } },
+    orderBy: { createdAt: 'asc' },
+  });
+  const wanted = String(tranche ?? assignment.tranche ?? '').trim();
+  let session = sessions.find((row) => row.tranche === wanted)
+    || sessions.find((row) => !row.tranche)
+    || sessions[0]
+    || null;
+  if (!session) {
+    try {
+      session = await prisma.pointageSession.create({ data: { chantierId, tranche: wanted, date: today } });
+    } catch {
+      const recovered = await prisma.pointageSession.findFirst({ where: { chantierId, date: { gte: today, lte: dayEnd } } });
+      if (!recovered) return;
+      session = recovered;
+    }
+  }
+  if (!session) return;
+
+  const excluded = parseExcludedWorkforceIds(session.excludedWorkforceIds).filter((id) => id !== workforceId);
+  await prisma.pointageSession.update({
+    where: { id: session.id },
+    data: { excludedWorkforceIds: excluded },
+  });
+
+  const existing = await prisma.pointage.findFirst({
+    where: { chantierId, workforceId, date: { gte: today, lte: dayEnd } },
+  });
+  if (existing) {
+    if (!existing.validated && existing.sessionId !== session.id) {
+      await prisma.pointage.update({
+        where: { id: existing.id },
+        data: { sessionId: session.id, tranche: session.tranche || null },
+      });
+    }
+    return;
+  }
+  await prisma.pointage.create({
+    data: {
+      date: session.date,
+      workforceId,
+      chantierId,
+      sessionId: session.id,
+      tranche: session.tranche || null,
+      dayValue: 1,
+      hours: 8,
+      totalDay: 1,
+      dayRate: storedDayRate(worker.dailySalary),
+    },
+  });
+}
+
+/** Retrait ou départ : la ligne non validée du jour quitte le pointage, et n'y revient pas toute seule. */
+async function leaveTodayPointage(chantierId: string, workforceId: string) {
+  const today = todayPointageDate();
+  const dayEnd = new Date(today);
+  dayEnd.setHours(23, 59, 59, 999);
+  const lines = await prisma.pointage.findMany({
+    where: { chantierId, workforceId, date: { gte: today, lte: dayEnd }, validated: false },
+  });
+  const sessionIds = [...new Set(lines.map((line) => line.sessionId).filter((id): id is string => !!id))];
+  for (const sessionId of sessionIds) {
+    const session = await prisma.pointageSession.findUnique({
+      where: { id: sessionId },
+      select: { excludedWorkforceIds: true },
+    });
+    if (!session) continue;
+    const excluded = parseExcludedWorkforceIds(session.excludedWorkforceIds);
+    if (!excluded.includes(workforceId)) excluded.push(workforceId);
+    await prisma.pointageSession.update({
+      where: { id: sessionId },
+      data: { excludedWorkforceIds: excluded },
+    });
+  }
+  if (lines.length) await prisma.pointage.deleteMany({ where: { id: { in: lines.map((line) => line.id) } } });
+}
+
 /** Crée le pointage du jour, s'il manque, et y place les personnes affectées à cette date. */
 router.post('/pointage/sessions/ensure', async (req, res) => {
   const chantierId = String(req.body.chantierId || '').trim();
@@ -2174,7 +2285,9 @@ router.post('/pointage/sessions/ensure', async (req, res) => {
   const previousStart = previous ? new Date(previous.date) : null;
   if (previousStart) previousStart.setHours(0, 0, 0, 0);
   for (const row of active) {
-    if (previousStart && row.startDate < previousStart) continue;
+    // Une catégorie demandée (chauffeurs) doit entrer même si l'affectation
+    // a commencé avant le dernier pointage : elle n'était pas sur cette feuille.
+    if (!category && previousStart && row.startDate < previousStart) continue;
     pushLine(
       row.workforceId,
       storedDayRate(row.workforce.dailySalary),
@@ -2502,6 +2615,8 @@ router.get('/pointage/by-worker', async (req, res) => {
           lastName: e.workforce.lastName,
           category: e.workforce.category,
           photo: e.workforce.photo,
+          phone1: e.workforce.phone1,
+          phone2: e.workforce.phone2,
           dailySalary: e.workforce.dailySalary,
         },
         lines: e.lines,
@@ -3079,13 +3194,20 @@ router.get('/stats', async (req, res) => {
   const baseWhere = { AND: [...buildChantierWhere(q, '', projectId).AND, chefClause] };
   const where = { AND: [...buildChantierWhere(q, status, projectId).AND, chefClause] };
 
-  const [total, actifs, termines, suspendus, avgProgress, workerSum, purchaseAgg] = await Promise.all([
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const [total, actifs, termines, suspendus, avgProgress, workers, purchaseAgg] = await Promise.all([
     prisma.chantier.count({ where }),
     prisma.chantier.count({ where: { AND: [baseWhere, { status: 'actif' }] } }),
     prisma.chantier.count({ where: { AND: [baseWhere, { status: 'termine' }] } }),
     prisma.chantier.count({ where: { AND: [baseWhere, { status: 'suspendu' }] } }),
     prisma.chantier.aggregate({ where, _avg: { progressPct: true } }),
-    prisma.chantier.aggregate({ where, _sum: { workerCount: true } }),
+    prisma.workforceAssignment.count({
+      where: {
+        chantier: where,
+        OR: [{ endDate: null }, { endDate: { gte: today } }],
+      },
+    }),
     prisma.purchase.aggregate({
       _sum: { totalPrice: true },
       where: {
@@ -3102,7 +3224,7 @@ router.get('/stats', async (req, res) => {
     termines,
     suspendus,
     avgProgress: Math.round(avgProgress._avg.progressPct || 0),
-    workers: workerSum._sum.workerCount || 0,
+    workers,
     purchaseTotal: purchaseAgg._sum.totalPrice || 0,
   });
 });
@@ -3120,7 +3242,7 @@ router.get('/export/csv', async (req, res) => {
   const header = 'Nom;Adresse;Chef;Ouvriers;Avancement %;Statut;Personnel;Achats;Date début';
   const rows = chantiers.map(
     (c) =>
-      `${c.name};${(c.address || '').replace(/;/g, ',')};${c.managerName || ''};${c.workerCount};${Math.round(c.progressPct)};${c.status};${c._count.assignments};${c._count.purchases};${c.startDate ? c.startDate.toISOString().slice(0, 10) : ''}`
+      `${c.name};${(c.address || '').replace(/;/g, ',')};${c.managerName || ''};${c._count.assignments};${Math.round(c.progressPct)};${c.status};${c._count.assignments};${c._count.purchases};${c.startDate ? c.startDate.toISOString().slice(0, 10) : ''}`
   );
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename=chantiers-gic.csv');
@@ -3177,9 +3299,14 @@ router.post('/', async (req, res) => {
   else data.managerUserId = null;
   await syncManagerName(data);
   if (data.budgetAchats != null) data.budgetAchats = data.budgetAchats ? Number(data.budgetAchats) : null;
+  const coords = readCoordPair(data);
+  if (coords.error) return res.status(400).json({ message: coords.error });
+  delete data.coordX;
+  delete data.coordY;
   const chantier = await prisma.chantier.create({ data });
+  await savePlaceCoords('Chantier', chantier.id, coords.coordX, coords.coordY);
   await audit(req, 'création', 'Chantier', chantier.id, chantier.name);
-  res.status(201).json(chantier);
+  res.status(201).json({ ...chantier, coordX: coords.coordX, coordY: coords.coordY });
 });
 
 function buildAvancementWhere(q: string, chantierId: string, status?: string) {
@@ -3569,7 +3696,14 @@ router.get('/:id', async (req, res) => {
       select: { workforceId: true, workforce: { select: { declared: true, isActive: true } } },
     }),
   ]);
-  const personnelCount = cnssNonDeclare.length;
+  const openAssignments = chantier.assignments.filter((row) => {
+    if (!row.endDate) return true;
+    const end = new Date(row.endDate);
+    end.setHours(23, 59, 59, 999);
+    return end >= today;
+  });
+  const personnelCount = new Set(openAssignments.map((row) => row.workforceId)).size;
+  const pointedWorkersCount = cnssNonDeclare.length;
   const enginCosts = await chantierEnginCosts(id);
 
   const overview = buildChantierOverview({
@@ -3590,7 +3724,8 @@ router.get('/:id', async (req, res) => {
     costEngins: enginCosts.total,
   });
 
-  res.json({ ...chantier, overview, enginCosts, pointedWorkersCount: personnelCount });
+  await attachPlaceCoords('Chantier', [chantier]);
+  res.json({ ...chantier, overview, enginCosts, pointedWorkersCount });
 });
 
 router.put('/:id', async (req, res) => {
@@ -3625,9 +3760,14 @@ router.put('/:id', async (req, res) => {
   if ('managerUserId' in data) data.managerUserId = data.managerUserId ? String(data.managerUserId) : null;
   if ('managerUserId' in data) await syncManagerName(data);
   delete data.photo;
+  const coords = ('coordX' in req.body || 'coordY' in req.body) ? readCoordPair(req.body) : null;
+  if (coords?.error) return res.status(400).json({ message: coords.error });
+  delete data.coordX;
+  delete data.coordY;
   const chantier = await prisma.chantier.update({ where: { id }, data });
+  if (coords) await savePlaceCoords('Chantier', chantier.id, coords.coordX, coords.coordY);
   await audit(req, 'modification', 'Chantier', id, chantier.name);
-  res.json(chantier);
+  res.json({ ...chantier, ...(coords ? { coordX: coords.coordX, coordY: coords.coordY } : {}) });
 });
 
 router.delete('/:id', async (req, res) => {
@@ -3660,7 +3800,7 @@ router.get('/:id/assign', async (req, res) => {
   const items = await prisma.workforceAssignment.findMany({
     where: { chantierId: String(req.params.id) },
     include: {
-      workforce: { select: { id: true, firstName: true, lastName: true, category: true, groupe: true, phone1: true } },
+      workforce: { select: { id: true, firstName: true, lastName: true, category: true, groupe: true, phone1: true, phone2: true } },
     },
     orderBy: [{ workforce: { lastName: 'asc' } }, { workforce: { firstName: 'asc' } }],
   });
@@ -3729,6 +3869,7 @@ router.post('/:id/assign', async (req, res) => {
     },
     include: { workforce: true },
   });
+  await enterTodayPointage(chantierId, workforceId, tranche);
   await audit(req, 'affectation', 'Chantier', chantierId, `${worker.firstName} ${worker.lastName}`);
   res.status(201).json(assignment);
 });
@@ -3762,6 +3903,11 @@ router.put('/:id/assign/:assignmentId', async (req, res) => {
     data,
     include: { workforce: true },
   });
+  if (coversPointageDay(updated, todayPointageDate())) {
+    await enterTodayPointage(chantierId, updated.workforceId, updated.tranche);
+  } else {
+    await leaveTodayPointage(chantierId, updated.workforceId);
+  }
   await audit(
     req,
     'affectation',
@@ -3796,6 +3942,8 @@ router.post('/:id/assign/:assignmentId/transfer', async (req, res) => {
     data: { chantierId: destId, tranche },
     include: { workforce: true, chantier: { select: { id: true, name: true } } },
   });
+  if (destId !== chantierId) await leaveTodayPointage(chantierId, assignment.workforceId);
+  await enterTodayPointage(destId, assignment.workforceId, tranche);
   await audit(
     req,
     'affectation',
@@ -3815,6 +3963,7 @@ router.delete('/:id/assign/:assignmentId', async (req, res) => {
   });
   if (!assignment) return res.status(404).json({ message: 'Affectation introuvable' });
   await prisma.workforceAssignment.delete({ where: { id: assignmentId } });
+  await leaveTodayPointage(chantierId, assignment.workforceId);
   await audit(
     req,
     'désaffectation',
@@ -4060,7 +4209,7 @@ async function refreshSubcontract(id: string) {
     ? Math.round(sub.follows.reduce((sum, f) => sum + Number(f.percent || 0), 0) / sub.follows.length)
     : sub.progressPct;
   const done = (progressPct || 0) >= 100;
-  return prisma.chantierSubcontractor.update({
+  const updated = await prisma.chantierSubcontractor.update({
     where: { id },
     data: {
       paidAmount,
@@ -4069,6 +4218,8 @@ async function refreshSubcontract(id: string) {
     },
     include: subcontractorInclude(),
   });
+  const [withRefs] = await attachSubcontractPaymentRefs([updated]);
+  return withRefs;
 }
 
 router.get('/:id/subcontractors', async (req, res) => {
@@ -4078,7 +4229,8 @@ router.get('/:id/subcontractors', async (req, res) => {
     orderBy: { companyName: 'asc' },
   });
   const map = await entrepriseMapByName();
-  res.json(items.map((item) => ({
+  const withRefs = await attachSubcontractPaymentRefs(items);
+  res.json(withRefs.map((item) => ({
     ...item,
     entrepriseId: map.get(String(item.companyName || '').trim().toLowerCase())?.id || null,
   })));
@@ -4192,6 +4344,8 @@ router.post('/:id/subcontractors/:subId/payments', async (req, res) => {
   if (!sub) return res.status(404).json({ message: 'Sous-traitance introuvable' });
   const amount = Number(req.body.amount);
   if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ message: 'Montant invalide' });
+  const bankAccount = await assertBankAccount(req.body.cashAccountId);
+  if ('error' in bankAccount && bankAccount.error) return res.status(400).json({ message: bankAccount.error });
   const already = sub.payments.reduce((s, p) => s + p.amount, 0);
   const cap = sub.amount ?? 0;
   if (cap > 0 && already + amount > cap + 0.01) {
@@ -4207,20 +4361,14 @@ router.post('/:id/subcontractors/:subId/payments', async (req, res) => {
       remark: phaseRemark(req.body),
     },
   });
-  await syncOfficeCash({
-    sourceType: 'sous_traitance',
-    sourceId: created.id,
-    workspaceId: created.workspaceId,
-    mode: created.paymentMode,
-    direction: 'sortie',
-    amount: created.amount,
-    date: created.date,
-    designation: `Sous-traitance ${sub.companyName}`,
-    purpose: 'chantier',
-    chantierId: sub.chantierId,
-    remark: created.remark,
-    createdBy: req.user?.email || null,
-  });
+  const reference = String(req.body.reference || '').trim();
+  await saveSubcontractPaymentReference(created.id, reference || null);
+  await prisma.$executeRawUnsafe(
+    `UPDATE SubcontractorPayment SET cashAccountId = ? WHERE id = ?`,
+    bankAccount.accountId,
+    created.id,
+  );
+  await syncSubcontractPaymentMovement({ ...created, reference }, sub, req);
   res.status(201).json(await refreshSubcontract(sub.id));
 });
 
@@ -4234,6 +4382,8 @@ router.put('/:id/subcontractors/:subId/payments/:payId', async (req, res) => {
   if (!pay) return res.status(404).json({ message: 'Avance introuvable' });
   const amount = req.body.amount != null ? Number(req.body.amount) : pay.amount;
   if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ message: 'Montant invalide' });
+  const bankAccount = await assertBankAccount(req.body.cashAccountId);
+  if ('error' in bankAccount && bankAccount.error) return res.status(400).json({ message: bankAccount.error });
   const others = sub.payments.filter((row) => row.id !== pay.id).reduce((sum, row) => sum + row.amount, 0);
   const cap = sub.amount ?? 0;
   if (cap > 0 && others + amount > cap + 0.01) {
@@ -4253,20 +4403,27 @@ router.put('/:id/subcontractors/:subId/payments/:payId', async (req, res) => {
       remark: phaseRemark(req.body, pay.remark),
     },
   });
-  await syncOfficeCash({
-    sourceType: 'sous_traitance',
-    sourceId: updated.id,
-    workspaceId: updated.workspaceId,
-    mode: updated.paymentMode,
-    direction: 'sortie',
-    amount: updated.amount,
-    date: updated.date,
-    designation: `Sous-traitance ${sub.companyName}`,
-    purpose: 'chantier',
-    chantierId: sub.chantierId,
-    remark: updated.remark,
-    createdBy: req.user?.email || null,
-  });
+  let reference = '';
+  if (req.body.reference !== undefined) {
+    reference = String(req.body.reference || '').trim();
+    await saveSubcontractPaymentReference(updated.id, reference || null);
+  } else {
+    try {
+      const rows = await prisma.$queryRawUnsafe<Array<{ reference: string | null }>>(
+        'SELECT reference FROM "SubcontractorPayment" WHERE id = ? LIMIT 1',
+        updated.id,
+      );
+      reference = String(rows[0]?.reference || '').trim();
+    } catch {
+      reference = '';
+    }
+  }
+  await prisma.$executeRawUnsafe(
+    `UPDATE SubcontractorPayment SET cashAccountId = ? WHERE id = ?`,
+    bankAccount.accountId,
+    updated.id,
+  );
+  await syncSubcontractPaymentMovement({ ...updated, reference }, sub, req);
   res.json(await refreshSubcontract(sub.id));
 });
 
@@ -4279,7 +4436,7 @@ router.delete('/:id/subcontractors/:subId/payments/:payId', async (req, res) => 
   const pay = sub.payments.find((row) => row.id === String(req.params.payId));
   if (!pay) return res.status(404).json({ message: 'Avance introuvable' });
   await prisma.subcontractorPayment.delete({ where: { id: pay.id } });
-  await removeOfficeCash('sous_traitance', pay.id);
+  await removeAutomaticMovement('sous_traitance', pay.id);
   res.json(await refreshSubcontract(sub.id));
 });
 

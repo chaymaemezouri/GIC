@@ -1,12 +1,14 @@
 import { printFieldGrid, printTable, type PrintSection } from '../lib/printBlocks';
+import { printRows } from '../lib/listPrint';
 import { appAlert, appConfirm } from '../lib/dialog';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Plus, Building2, Pencil, Trash2, Printer, Home, Layers, History, Eye, TrendingUp, KeyRound, FileText, ExternalLink, Upload, MapPin, Image, HardHat, Camera, Wallet, Images, LayoutGrid, PanelTop, Info, MessageCircle, CheckCircle2, XCircle, CircleDashed, GripVertical } from 'lucide-react';
 import { api, formatDate, formatDateTime, formatMad, uploadForm, uploadDocument } from '../lib/api';
-import { googleMapsSearchUrl, projectLocationQuery } from '../lib/googleMaps';
+import { PlaceMapLinks } from '../components/PlaceMapFields';
 import { Btn, PageBackLink, Card, Input, KpiCard, MacActionBtn, Modal, StatusPill, TableWrap, Td, Textarea, Th } from '../components/ui';
 import { PrintChoiceModal } from '../components/PrintChoiceModal';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import { useI18n } from '../i18n/I18nContext';
 import { partyLabel } from '../components/PartyNames';
@@ -16,7 +18,8 @@ import { DocumentExpiryField } from '../components/DocumentExpiryField';
 import { fileUrl, photoSrc } from '../lib/photoUrl';
 import { requestPdfPreview } from '../components/PdfPreview';
 import { ZoomImage } from '../components/PhotoLightbox';
-import { occupancyStatusOf, propertyDealOf } from '../lib/propertyDeal';
+import { occupancyStatusOf, openDealStatus, propertyDealLocked, propertyDealOf } from '../lib/propertyDeal';
+import { propertyHierarchyPath } from '../lib/propertyHierarchy';
 import {
   buildProjectDocChecklist,
   newCustomChecklistKey,
@@ -32,7 +35,7 @@ import {
   projectOwnershipLabel, clientOptionLabel, type ProjectFormData,
 } from '../components/ProjectFormFields';
 import {
-  BienFormFields, emptyBienForm, bienToForm, flattenProjectFloors,
+  BienFormFields, bienFormIssueKey, emptyBienForm, bienToForm, flattenProjectFloors,
   type BienFormData, type FloorOption,
 } from '../components/BienFormFields';
 import { ChantierFormFields, emptyChantierForm, type ChantierFormData, type ChefOption } from '../components/ChantierFormFields';
@@ -97,6 +100,7 @@ function countLevels(lots: Array<{
 }
 
 function countLot(lot: {
+  surface?: number | null;
   floors?: Array<{
     properties?: Array<{ surface?: number | null }>;
     _count?: { properties?: number };
@@ -106,11 +110,12 @@ function countLot(lot: {
   return {
     floors: stats.floors,
     apartments: stats.apartments,
-    surface: stats.withSurface > 0 ? Math.round(stats.surface * 100) / 100 : null,
+    surface: stats.withSurface > 0 ? Math.round(stats.surface * 100) / 100 : lot.surface ?? null,
   };
 }
 
 function countFloor(floor: {
+  surface?: number | null;
   properties?: Array<{ surface?: number | null }>;
   _count?: { properties?: number };
 }) {
@@ -126,11 +131,12 @@ function countFloor(floor: {
   }
   return {
     apartments: properties.length || floor._count?.properties || 0,
-    surface: withSurface > 0 ? Math.round(surface * 100) / 100 : null,
+    surface: withSurface > 0 ? Math.round(surface * 100) / 100 : floor.surface ?? null,
   };
 }
 
 function countBloc(bloc: {
+  surface?: number | null;
   lots?: Array<{
     floors?: Array<{
       properties?: Array<{ surface?: number | null }>;
@@ -143,7 +149,7 @@ function countBloc(bloc: {
     lots: (bloc.lots || []).length,
     floors: stats.floors,
     apartments: stats.apartments,
-    surface: stats.withSurface > 0 ? Math.round(stats.surface * 100) / 100 : null,
+    surface: stats.withSurface > 0 ? Math.round(stats.surface * 100) / 100 : bloc.surface ?? null,
   };
 }
 
@@ -202,6 +208,11 @@ function trancheToDraft(tranche: {
   };
 }
 
+function levelToDraft(row: { name?: string; surface?: number | null; maxHeight?: number | null; remark?: string | null }): TrancheDraft {
+  const draft = trancheToDraft(row);
+  return { ...emptyTrancheDraft(), name: draft.name, surface: draft.surface, maxHeight: draft.maxHeight, remark: draft.remark };
+}
+
 export default function ProjectDetailPage() {
   const { t } = useI18n();
   const { id } = useParams();
@@ -232,7 +243,6 @@ export default function ProjectDetailPage() {
   const [tab, setTab] = useState<Tab>('infos');
   const [error, setError] = useState('');
   const [modal, setModal] = useState<{ type: string; parentId?: string; editId?: string; editName?: string } | null>(null);
-  const [name, setName] = useState('');
   const [trancheDraft, setTrancheDraft] = useState<TrancheDraft>(emptyTrancheDraft());
   const [trancheInfoId, setTrancheInfoId] = useState<string | null>(null);
   const [dragStruct, setDragStruct] = useState<{ kind: string; id: string } | null>(null);
@@ -546,6 +556,8 @@ export default function ProjectDetailPage() {
       ...emptyChantierForm(),
       name: project.name,
       address: project.address || project.city || '',
+      coordX: project.coordX || '',
+      coordY: project.coordY || '',
       projectId: id,
       status: 'actif',
     });
@@ -559,6 +571,8 @@ export default function ProjectDetailPage() {
       const body = {
         name: chantierForm.name,
         address: chantierForm.address || null,
+        coordX: chantierForm.coordX || null,
+        coordY: chantierForm.coordY || null,
         startDate: chantierForm.startDate || null,
         endDate: chantierForm.endDate || null,
         managerName: chantierForm.managerName || null,
@@ -600,6 +614,10 @@ export default function ProjectDetailPage() {
 
   function openEditBien(propertyId: string, options?: { keepTab?: boolean }) {
     api(`/immobilier/properties/${propertyId}`).then((full) => {
+      if (propertyDealLocked(full)) {
+        appAlert(t('msg.propertyLocked'));
+        return;
+      }
       setEditBienId(propertyId);
       setBienFloorLock(null);
       const isRent = propertyDealOf(full) === 'location';
@@ -616,6 +634,11 @@ export default function ProjectDetailPage() {
   async function saveBien(e: React.FormEvent) {
     e.preventDefault();
     if (!id) return;
+    const issue = bienFormIssueKey({ ...bienForm, projectId: id });
+    if (issue) {
+      setBienError(t(issue));
+      return;
+    }
     setBienError('');
     try {
       const fields = omitPhotoFields(bienForm);
@@ -644,8 +667,15 @@ export default function ProjectDetailPage() {
   async function addOrEditLevel(e: React.FormEvent) {
     e.preventDefault();
     if (!modal) return;
-    const levelName = modal.type === 'tranche' ? trancheDraft.name : name;
-    if (!levelName.trim()) return;
+    if (!trancheDraft.name.trim()) return;
+    const body = modal.type === 'tranche'
+      ? trancheDraft
+      : {
+          name: trancheDraft.name,
+          surface: trancheDraft.surface,
+          maxHeight: trancheDraft.maxHeight,
+          remark: trancheDraft.remark,
+        };
     try {
       if (modal.editId) {
         const paths: Record<string, string> = {
@@ -654,7 +684,6 @@ export default function ProjectDetailPage() {
           lot: `/immobilier/lots/${modal.editId}`,
           floor: `/immobilier/floors/${modal.editId}`,
         };
-        const body = modal.type === 'tranche' ? trancheDraft : { name: levelName };
         await api(paths[modal.type], { method: 'PUT', body: JSON.stringify(body) });
       } else {
         const paths: Record<string, string> = {
@@ -663,11 +692,9 @@ export default function ProjectDetailPage() {
           lot: `/immobilier/blocs/${modal.parentId}/lots`,
           floor: `/immobilier/lots/${modal.parentId}/floors`,
         };
-        const body = modal.type === 'tranche' ? trancheDraft : { name: levelName };
         await api(paths[modal.type], { method: 'POST', body: JSON.stringify(body) });
       }
       setModal(null);
-      setName('');
       setTrancheDraft(emptyTrancheDraft());
       load();
     } catch (err) {
@@ -770,23 +797,35 @@ export default function ProjectDetailPage() {
     };
   }
 
-  function propertyUnit(p: { id: string; reference: string; name: string; status: string }, tone: 'emerald' | 'amber') {
+  const lockedPropertyIds = new Set(
+    [...sales, ...rentals]
+      .filter((row) => openDealStatus(row.status) && row.property?.id)
+      .map((row) => String(row.property.id)),
+  );
+
+  function propertyUnit(p: { id: string; reference: string; name: string; status: string; floor?: Parameters<typeof propertyHierarchyPath>[0] }, tone: 'emerald' | 'amber') {
+    const hierarchy = propertyHierarchyPath(p.floor);
     return (
       <div key={p.id} className="mac-structure-unit">
         <button type="button" className="mac-structure-unit-open" onClick={() => navigate(`/biens/${p.id}`)}>
           <Home size={12} className={`shrink-0 ${tone === 'amber' ? 'text-amber-600' : 'text-emerald-600'}`} />
           <span className="mac-structure-unit-ref">{p.reference}</span>
-          <span className="mac-structure-unit-name truncate">{p.name}</span>
+          <span className="min-w-0">
+            <span className="mac-structure-unit-name truncate block">{p.name}</span>
+            {hierarchy ? <span className="block truncate text-[10px] text-gic-muted">{hierarchy}</span> : null}
+          </span>
           <StatusPill status={p.status} quiet />
         </button>
-        <button
-          type="button"
-          className="mac-structure-unit-edit"
-          title={t('common.edit')}
-          onClick={() => openEditBien(p.id, { keepTab: true })}
-        >
-          <Pencil size={13} />
-        </button>
+        {!lockedPropertyIds.has(p.id) && (
+          <button
+            type="button"
+            className="mac-structure-unit-edit"
+            title={t('common.edit')}
+            onClick={() => openEditBien(p.id, { keepTab: true })}
+          >
+            <Pencil size={13} />
+          </button>
+        )}
         <button
           type="button"
           className="mac-structure-unit-delete"
@@ -909,16 +948,47 @@ export default function ProjectDetailPage() {
     setPrintOpen(true);
   }
 
+  function printBiens() {
+    if (!project) return;
+    const properties = project.properties || [];
+    printRows({
+      title: `${project.name || t('pages.projects')} — ${t('tabs.properties')}`,
+      subtitle: project.reference || '',
+      projectId: id,
+      columns: [
+        { label: t('columns.reference'), value: (p: any) => p.reference || '' },
+        {
+          label: t('columns.contractRef'),
+          value: (p: any) => {
+            const isRent = propertyDealOf(p) === 'location';
+            const deals = (isRent ? rentals : sales) as Array<{ reference?: string; status?: string; property?: { id: string } }>;
+            const linked = deals.filter((deal) => deal.property?.id === p.id);
+            const deal = linked.find((item) => !['résiliée', 'annulée', 'terminée'].includes(String(item.status || ''))) || linked[0];
+            return deal?.reference || '';
+          },
+        },
+        { label: t('columns.designation'), value: (p: any) => p.name || '' },
+        { label: t('fields.hierarchy'), value: (p: any) => propertyHierarchyPath(p.floor) },
+        { label: t('columns.type'), value: (p: any) => (propertyDealOf(p) === 'location' ? t('fields.rental') : t('fields.sale')) },
+        { label: t('columns.status'), value: (p: any) => occupancyStatusOf(p) },
+        { label: t('columns.price'), value: (p: any) => formatMad(p.price), align: 'right' as const },
+      ],
+      rows: properties,
+    });
+  }
+
   const imageCount = project?.images?.length ?? project?._count?.images ?? 0;
   const chantierCount = project?.chantiers?.length ?? 0;
-  const mapsQuery = project ? projectLocationQuery(project) : '';
-  const mapsUrl = mapsQuery ? googleMapsSearchUrl(mapsQuery) : '';
+  const placeCoords = {
+    coordX: project?.coordX || project?.location?.coordX || '',
+    coordY: project?.coordY || project?.location?.coordY || '',
+  };
   const chipLabels: Partial<Record<Tab, string>> = {
     biens: `${t('tabs.properties')} (${project?.properties?.length ?? 0})`,
     galerie: `${t('tabs.gallery')} (${imageCount})`,
     chantiers: `${t('nav.sites')} (${chantierCount})`,
     ventes: `${t('tabs.sales')} (${(project?.properties || []).filter((p: { type?: string; status?: string }) => propertyDealOf(p) === 'vente').length})`,
-    locations: `${t('tabs.rentals')} (${(project?.properties || []).filter((p: { type?: string; status?: string }) => propertyDealOf(p) === 'location').length})`,
+    locations: `${t('tabs.rentals')} (${rentals.length})`,
   };
 
   if (!project && !error) return <p className="text-[12px] text-gic-muted p-6">{t('common.loading')}</p>;
@@ -999,13 +1069,9 @@ export default function ProjectDetailPage() {
               <p className="text-[11px] text-gic-muted mt-1 flex items-start gap-1">
                 <MapPin size={12} className="shrink-0 mt-0.5" />
                 <span className="truncate">{project.address}</span>
-                {mapsUrl && (
-                  <a href={mapsUrl} target="_blank" rel="noreferrer" className="text-[#007aff] hover:underline shrink-0 inline-flex items-center gap-0.5 ml-1">
-                    Maps <ExternalLink size={10} />
-                  </a>
-                )}
               </p>
             )}
+            <PlaceMapLinks coordX={placeCoords.coordX} coordY={placeCoords.coordY} address={project.address} city={project.city} name={project.name} />
             <div className="flex flex-wrap gap-1.5 mt-2">
               <StatusPill status={project.status} />
               <span className={`mac-chip ${project.ownershipType === 'client' ? 'mac-chip-orange' : 'mac-chip-blue'}`}>
@@ -1076,7 +1142,7 @@ export default function ProjectDetailPage() {
                   { id: 'structure', label: t('tabs.structure'), icon: Layers },
                   { id: 'biens', label: t('tabs.properties'), icon: Home, badge: project.properties?.length ?? 0 },
                   { id: 'ventes', label: t('tabs.sales'), icon: Building2, badge: (project.properties || []).filter((p: { type?: string; status?: string }) => propertyDealOf(p) === 'vente').length },
-                  { id: 'locations', label: t('tabs.rentals'), icon: KeyRound, badge: (project.properties || []).filter((p: { type?: string; status?: string }) => propertyDealOf(p) === 'location').length },
+                  { id: 'locations', label: t('tabs.rentals'), icon: KeyRound, badge: rentals.length },
                 ],
               },
               {
@@ -1166,11 +1232,7 @@ export default function ProjectDetailPage() {
               <div className="sm:col-span-2">
                 <p className="text-[10px] text-gic-muted uppercase">{t('fields.projectAddress')}</p>
                 <p className="font-medium">{project.address || '—'}</p>
-                {mapsUrl && (
-                  <a href={mapsUrl} target="_blank" rel="noreferrer" className="text-[11px] text-[#007aff] hover:underline inline-flex items-center gap-1 mt-1">
-                    <MapPin size={12} /> {t('fields.openInMaps')} <ExternalLink size={10} />
-                  </a>
-                )}
+                <PlaceMapLinks coordX={placeCoords.coordX} coordY={placeCoords.coordY} address={project.address} city={project.city} name={project.name} />
               </div>
               <div className="sm:col-span-2">
                 <p className="text-[10px] text-gic-muted uppercase">{t('fields.description')}</p>
@@ -1284,7 +1346,7 @@ export default function ProjectDetailPage() {
                     )}
                   </div>
                   <div className="mac-structure-actions">
-                    <button type="button" className="mac-structure-add" onClick={() => setModal({ type: 'bloc', parentId: tranche.id })}>
+                    <button type="button" className="mac-structure-add" onClick={() => { setTrancheDraft(emptyTrancheDraft()); setModal({ type: 'bloc', parentId: tranche.id }); }}>
                       <Plus size={12} strokeWidth={2.5} /> {t('fields.bloc')}
                     </button>
                     <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => { setTrancheDraft(trancheToDraft(tranche)); setModal({ type: 'tranche', editId: tranche.id }); }} />
@@ -1317,14 +1379,16 @@ export default function ProjectDetailPage() {
                               <p><span>{t('fields.floorCount')}</span> {blocStats.floors}</p>
                               <p><span>{t('fields.apartmentCount')}</span> {blocStats.apartments}</p>
                               <p><span>{t('fields.surface')}</span> {blocStats.surface != null ? `${blocStats.surface} m²` : '—'}</p>
+                              <p><span>{t('fields.maxHeight')}</span> {b.maxHeight != null ? `${b.maxHeight} m` : '—'}</p>
+                              <p><span>{t('fields.remarks')}</span> {b.remark || '—'}</p>
                             </div>
                           )}
                         </div>
                         <div className="mac-structure-actions">
-                          <button type="button" className="mac-structure-add" onClick={() => setModal({ type: 'lot', parentId: b.id })}>
+                          <button type="button" className="mac-structure-add" onClick={() => { setTrancheDraft(emptyTrancheDraft()); setModal({ type: 'lot', parentId: b.id }); }}>
                             <Plus size={12} strokeWidth={2.5} /> {t('fields.lot')}
                           </button>
-                          <MacActionBtn icon={Pencil} tone="orange" title={t('actions.rename')} onClick={() => { setModal({ type: 'bloc', editId: b.id }); setName(b.name); }} />
+                          <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => { setTrancheDraft(levelToDraft(b)); setModal({ type: 'bloc', editId: b.id }); }} />
                           <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => deleteLevel('bloc', b.id)} />
                         </div>
                       </div>
@@ -1353,14 +1417,16 @@ export default function ProjectDetailPage() {
                                     <p><span>{t('fields.floorCount')}</span> {lotStats.floors}</p>
                                     <p><span>{t('fields.apartmentCount')}</span> {lotStats.apartments}</p>
                                     <p><span>{t('fields.surface')}</span> {lotStats.surface != null ? `${lotStats.surface} m²` : '—'}</p>
+                                    <p><span>{t('fields.maxHeight')}</span> {l.maxHeight != null ? `${l.maxHeight} m` : '—'}</p>
+                                    <p><span>{t('fields.remarks')}</span> {l.remark || '—'}</p>
                                   </div>
                                 )}
                               </div>
                               <div className="mac-structure-actions">
-                                <button type="button" className="mac-structure-add" onClick={() => setModal({ type: 'floor', parentId: l.id })}>
+                                <button type="button" className="mac-structure-add" onClick={() => { setTrancheDraft(emptyTrancheDraft()); setModal({ type: 'floor', parentId: l.id }); }}>
                                   <Plus size={12} strokeWidth={2.5} /> {t('fields.floor')}
                                 </button>
-                                <MacActionBtn icon={Pencil} tone="orange" title={t('actions.rename')} onClick={() => { setModal({ type: 'lot', editId: l.id }); setName(l.name); }} />
+                                <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => { setTrancheDraft(levelToDraft(l)); setModal({ type: 'lot', editId: l.id }); }} />
                                 <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => deleteLevel('lot', l.id)} />
                               </div>
                             </div>
@@ -1392,6 +1458,8 @@ export default function ProjectDetailPage() {
                                             <p className="mac-tranche-pop-title">{f.name}</p>
                                             <p><span>{t('fields.apartmentCount')}</span> {floorStats.apartments}</p>
                                             <p><span>{t('fields.surface')}</span> {floorStats.surface != null ? `${floorStats.surface} m²` : '—'}</p>
+                                            <p><span>{t('fields.maxHeight')}</span> {f.maxHeight != null ? `${f.maxHeight} m` : '—'}</p>
+                                            <p><span>{t('fields.remarks')}</span> {f.remark || '—'}</p>
                                           </div>
                                         )}
                                       </div>
@@ -1399,7 +1467,7 @@ export default function ProjectDetailPage() {
                                         <button type="button" className="mac-structure-add mac-structure-add-emerald" onClick={() => openCreateBienOnFloor(f.id, floorLabel)}>
                                           <Plus size={12} strokeWidth={2.5} /> {t('actions.newApartment')}
                                         </button>
-                                        <MacActionBtn icon={Pencil} tone="orange" title={t('actions.rename')} onClick={() => { setModal({ type: 'floor', editId: f.id }); setName(f.name); }} />
+                                        <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => { setTrancheDraft(levelToDraft(f)); setModal({ type: 'floor', editId: f.id }); }} />
                                         <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => deleteLevel('floor', f.id)} />
                                       </div>
                                     </div>
@@ -1459,7 +1527,17 @@ export default function ProjectDetailPage() {
         <div className="mt-1">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-semibold">{t('detail.projectProperties')}</h2>
-            <Btn icon={Plus} onClick={openCreateBien}>{t('actions.newProperty')}</Btn>
+            <div className="flex flex-wrap gap-2">
+              <Btn
+                variant="secondary"
+                icon={Printer}
+                onClick={printBiens}
+                disabled={(project.properties || []).length === 0}
+              >
+                {t('actions.printProperties')}
+              </Btn>
+              <Btn icon={Plus} onClick={openCreateBien}>{t('actions.newProperty')}</Btn>
+            </div>
           </div>
           {(project.properties || []).length === 0 ? (
             <div className="py-6 text-center">
@@ -1473,6 +1551,7 @@ export default function ProjectDetailPage() {
                   <Th mac>{t('columns.reference')}</Th>
                   <Th mac>{t('columns.contractRef')}</Th>
                   <Th mac>{t('columns.designation')}</Th>
+                  <Th mac>{t('fields.hierarchy')}</Th>
                   <Th mac>{t('columns.type')}</Th>
                   <Th mac>{t('columns.status')}</Th>
                   <Th mac>{t('columns.price')}</Th>
@@ -1485,8 +1564,9 @@ export default function ProjectDetailPage() {
                   const deals = (isRent ? rentals : sales) as Array<{ id: string; reference: string; status?: string; property?: { id: string } }>;
                   const linked = deals.filter((d) => d.property?.id === p.id);
                   const deal = linked.find((d) => !['résiliée', 'annulée', 'terminée'].includes(String(d.status || ''))) || linked[0];
+                  const dealLocked = linked.some((d) => !['résiliée', 'annulée', 'terminée'].includes(String(d.status || '')));
                   return (
-                  <tr key={p.id} className="cursor-pointer hover:bg-gray-50/60" onClick={() => openEditBien(p.id)}>
+                  <tr key={p.id} className="cursor-pointer hover:bg-gray-50/60" onClick={() => (dealLocked ? navigate(`/biens/${p.id}`) : openEditBien(p.id))}>
                     <Td mac className="font-medium text-gic-violet">{p.reference}</Td>
                     <Td mac>
                       {deal ? (
@@ -1501,7 +1581,13 @@ export default function ProjectDetailPage() {
                         <span className="text-gic-muted">—</span>
                       )}
                     </Td>
-                    <Td mac>{p.name}</Td>
+                    <Td mac>
+                      {p.name}
+                      {propertyHierarchyPath(p.floor) ? (
+                        <span className="mt-0.5 block truncate text-[11px] font-normal text-gic-muted">{propertyHierarchyPath(p.floor)}</span>
+                      ) : null}
+                    </Td>
+                    <Td mac className="mac-table-muted">{propertyHierarchyPath(p.floor) || '—'}</Td>
                     <Td mac>
                       <StatusPill status={propertyDealOf(p) === 'location' ? 'à louer' : 'à vendre'} quiet />
                     </Td>
@@ -1509,7 +1595,7 @@ export default function ProjectDetailPage() {
                     <Td mac>{formatMad(p.price)}</Td>
                     <Td mac className="mac-td-actions">
                       <div className="mac-actions" onClick={(e) => e.stopPropagation()}>
-                        <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => openEditBien(p.id)} />
+                        {!dealLocked && <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => openEditBien(p.id)} />}
                         <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => { setPropertyDeleteId(p.id); setPropertyDeleteMotif(''); }} />
                         <Link to={`/biens/${p.id}`} title={t('actions.openFiche')} className="mac-action-btn mac-action-btn-blue">
                           <ExternalLink size={14} strokeWidth={2.15} />
@@ -1678,11 +1764,13 @@ export default function ProjectDetailPage() {
       )}
 
       {tab === 'historique' && (
-        <div className="mt-1">
+        <div className="mt-1 space-y-6">
+          <PrintHistory rows={history} entity="Project" entityId={id} onRefresh={loadHistory} />
+          <div>
           <h2 className="text-sm font-semibold flex items-center gap-2 mb-3">
             <History size={16} /> {t('detail.auditJournal')}
           </h2>
-          {history.length === 0 ? (
+          {history.filter((h) => !isPrintLog(h)).length === 0 ? (
             <p className="text-[12px] text-gic-muted py-4">{t('msg.emptyHistory')}</p>
           ) : (
             <TableWrap mac>
@@ -1695,7 +1783,7 @@ export default function ProjectDetailPage() {
                 </tr>
               </thead>
               <tbody>
-                {history.map((h) => (
+                {history.filter((h) => !isPrintLog(h)).map((h) => (
                   <tr key={h.id}>
                     <Td mac className="text-[11px]">{formatDateTime(h.createdAt)}</Td>
                     <Td mac className="capitalize">{h.action}</Td>
@@ -1708,6 +1796,7 @@ export default function ProjectDetailPage() {
               </tbody>
             </TableWrap>
           )}
+          </div>
         </div>
       )}
       </DetailShell>
@@ -1897,24 +1986,18 @@ export default function ProjectDetailPage() {
       <Modal
         open={!!modal}
         title={modal?.type === 'tranche' ? (modal.editId ? t('common.edit') : t('actions.addTranche')) : (modal?.editId ? t('actions.rename') : t('common.add'))}
-        onClose={() => { setModal(null); setName(''); setTrancheDraft(emptyTrancheDraft()); }}
+        onClose={() => { setModal(null); setTrancheDraft(emptyTrancheDraft()); }}
         footer={<Btn form="level-form" type="submit">{modal?.editId ? t('common.save') : t('common.add')}</Btn>}
       >
         <form id="level-form" onSubmit={addOrEditLevel} className="grid gap-3 sm:grid-cols-2">
-          {modal?.type === 'tranche' ? (
-            <>
-              <div className="sm:col-span-2">
-                <Input label={`${t('fields.name')} *`} required value={trancheDraft.name} onChange={(e) => setTrancheDraft({ ...trancheDraft, name: e.target.value })} autoFocus />
-              </div>
-              <Input label={`${t('fields.surface')} (m²)`} type="number" min={0} step="0.01" value={trancheDraft.surface} onChange={(e) => setTrancheDraft({ ...trancheDraft, surface: e.target.value })} />
-              <Input label={`${t('fields.maxHeight')} (m)`} type="number" min={0} step="0.01" value={trancheDraft.maxHeight} onChange={(e) => setTrancheDraft({ ...trancheDraft, maxHeight: e.target.value })} />
-              <div className="sm:col-span-2">
-                <Textarea label={t('fields.remarks')} value={trancheDraft.remark} onChange={(e) => setTrancheDraft({ ...trancheDraft, remark: e.target.value })} />
-              </div>
-            </>
-          ) : (
-            <Input className="sm:col-span-2" label={t('fields.name')} required value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-          )}
+          <div className="sm:col-span-2">
+            <Input label={`${t('fields.name')} *`} required value={trancheDraft.name} onChange={(e) => setTrancheDraft({ ...trancheDraft, name: e.target.value })} autoFocus />
+          </div>
+          <Input label={`${t('fields.surface')} (m²)`} type="number" min={0} step="0.01" value={trancheDraft.surface} onChange={(e) => setTrancheDraft({ ...trancheDraft, surface: e.target.value })} />
+          <Input label={`${t('fields.maxHeight')} (m)`} type="number" min={0} step="0.01" value={trancheDraft.maxHeight} onChange={(e) => setTrancheDraft({ ...trancheDraft, maxHeight: e.target.value })} />
+          <div className="sm:col-span-2">
+            <Textarea label={t('fields.remarks')} value={trancheDraft.remark} onChange={(e) => setTrancheDraft({ ...trancheDraft, remark: e.target.value })} />
+          </div>
         </form>
       </Modal>
 
@@ -2155,6 +2238,8 @@ export default function ProjectDetailPage() {
       <PrintChoiceModal
         open={printOpen}
         title={project?.name || t('pages.projects')}
+        projectId={id}
+        targets={id ? [{ entity: 'Project', id }] : undefined}
         sections={projectPrintSections()}
         onClose={() => setPrintOpen(false)}
       />
@@ -2203,6 +2288,8 @@ export default function ProjectDetailPage() {
           [t('fields.city'), project.city],
           [t('fields.localization'), project.location?.name],
           [t('fields.address'), project.address],
+          [t('fields.coordX'), project.coordX || project.location?.coordX],
+          [t('fields.coordY'), project.coordY || project.location?.coordY],
           [t('fields.description'), project.description],
           [t('fields.remark'), project.remark],
           [t('fields.createdAt'), when(project.createdAt)],
@@ -2228,9 +2315,9 @@ export default function ProjectDetailPage() {
         label: t('tabs.properties'),
         hint: lines(properties.length),
         html: printTable(
-          [t('columns.ref'), t('columns.designation'), t('fields.propertyCondition'), t('columns.status'), t('fields.price')],
-          properties.map((p: { reference?: string; name?: string; condition?: string; status?: string; price?: number }) => [
-            p.reference, p.name, conditionLabel(p.condition), p.status, formatMad(p.price),
+          [t('columns.ref'), t('columns.designation'), t('fields.hierarchy'), t('fields.propertyCondition'), t('columns.status'), t('fields.price')],
+          properties.map((p: { reference?: string; name?: string; condition?: string; status?: string; price?: number; floor?: Parameters<typeof propertyHierarchyPath>[0] }) => [
+            p.reference, p.name, propertyHierarchyPath(p.floor), conditionLabel(p.condition), p.status, formatMad(p.price),
           ]),
           empty,
         ),

@@ -148,7 +148,7 @@ const WORKFORCE_COLUMNS: ColumnSpec[] = [
   { key: 'dailySalary', aliases: ['salaire j', 'salaire', 'daily'], fallback: 6 },
   { key: 'declared', aliases: ['declare', 'declared'], fallback: 7 },
   { key: 'contractType', aliases: ['contrat', 'contract'], fallback: 8 },
-  { key: 'cnssNumber', aliases: ['n cnss', 'num cnss', 'cnss'], fallback: 9 },
+  { key: 'cnssNumber', aliases: ['n cnss', 'numero cnss', 'num cnss', 'cnss'], avoid: ['declare'], fallback: 9 },
 ];
 
 export function parseExcelWorkforceRows(buffer: Buffer): WorkforceImportRow[] {

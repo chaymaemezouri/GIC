@@ -1,4 +1,5 @@
 import { appAlert } from '../lib/dialog';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Ban, Printer, Wallet, ExternalLink, FileText, Home, User, Building2, Info, Calendar, History, Trash2 } from 'lucide-react';
@@ -62,7 +63,8 @@ export default function VenteDetailPage() {
   const [form, setForm] = useState<SaleFormData>(emptySaleForm());
   const [payForm, setPayForm] = useState({
     amount: '',
-    operationType: 'especes',
+    date: '',
+    operationType: 'especes', cashAccountId: '',
     payerName: '',
     bank: '',
     nature: 'acompte',
@@ -99,7 +101,8 @@ export default function VenteDetailPage() {
     setEditPayId(null);
     setPayForm({
       amount,
-      operationType: 'especes',
+      date: '',
+      operationType: 'especes', cashAccountId: '',
       payerName: '',
       bank: '',
       nature,
@@ -119,12 +122,16 @@ export default function VenteDetailPage() {
     nature?: string | null;
     operationNo?: string | null;
     internalRef?: string | null;
+    cashAccountId?: string | null;
+    date?: string | null;
   }) {
     setEditPayId(p.id);
     const nature = p.nature === 'solde' || p.nature === 'complement_avance' ? p.nature : 'acompte';
     setPayForm({
       amount: String(roundMad(Number(p.amount || 0))),
+      date: p.date ? String(p.date).slice(0, 10) : '',
       operationType: p.operationType || 'especes',
+      cashAccountId: p.cashAccountId || '',
       payerName: p.payerName || '',
       bank: p.bank || '',
       nature,
@@ -240,7 +247,9 @@ export default function VenteDetailPage() {
         if (payForm.proof) {
           const fd = new FormData();
           fd.append('amount', String(amount));
+          if (payForm.date) fd.append('date', payForm.date);
           fd.append('operationType', payForm.operationType);
+          if (payForm.cashAccountId) fd.append('cashAccountId', payForm.cashAccountId);
           fd.append('nature', payForm.nature || 'acompte');
           if (payForm.payerName) fd.append('payerName', payForm.payerName);
           if (payForm.bank) fd.append('bank', payForm.bank);
@@ -253,7 +262,9 @@ export default function VenteDetailPage() {
             method: 'PUT',
             body: JSON.stringify({
               amount,
+              date: payForm.date || null,
               operationType: payForm.operationType,
+              cashAccountId: payForm.cashAccountId || null,
               nature: payForm.nature || 'acompte',
               payerName: payForm.payerName || null,
               bank: payForm.bank || null,
@@ -266,7 +277,9 @@ export default function VenteDetailPage() {
         const fd = new FormData();
         fd.append('saleId', id!);
         fd.append('amount', String(amount));
+        if (payForm.date) fd.append('date', payForm.date);
         fd.append('operationType', payForm.operationType);
+        if (payForm.cashAccountId) fd.append('cashAccountId', payForm.cashAccountId);
         fd.append('nature', payForm.nature || 'acompte');
         if (payForm.payerName) fd.append('payerName', payForm.payerName);
         if (payForm.bank) fd.append('bank', payForm.bank);
@@ -277,7 +290,7 @@ export default function VenteDetailPage() {
       }
       setPayOpen(false);
       setEditPayId(null);
-      setPayForm({ amount: '', operationType: 'especes', payerName: '', bank: '', nature: 'acompte', operationNo: '', internalRef: '', proof: null });
+      setPayForm({ amount: '', date: '', operationType: 'especes', cashAccountId: '', payerName: '', bank: '', nature: 'acompte', operationNo: '', internalRef: '', proof: null });
       load();
     } catch (err) {
       await appAlert(err instanceof Error ? err.message : t('common.error'));
@@ -333,7 +346,7 @@ export default function VenteDetailPage() {
   async function printPaymentReceipt(p: any) {
     await printReceipt({
       ...p,
-      sale: { reference: sale.reference, client: sale.client },
+      sale: { id: sale.id, reference: sale.reference, client: sale.client, property: sale.property },
       scheduleLabel: p.scheduleId ? scheduleLabelOf(p.scheduleId) : undefined,
       payerName: displayPayerName(p.payerName) === '—' ? '' : displayPayerName(p.payerName),
     });
@@ -651,6 +664,7 @@ export default function VenteDetailPage() {
             entityType="sales"
             entityId={id}
             reference={sale.reference}
+            property={sale.property}
             schedules={sale.schedules || []}
             onReload={load}
             canEdit={!closed}
@@ -839,11 +853,13 @@ export default function VenteDetailPage() {
         )}
 
         {tab === 'historique' && (
-          history.length === 0 ? (
+          <>
+            <PrintHistory rows={history} entity="Sale" entityId={id} onRefresh={loadHistory} />
+          {history.filter((h) => !isPrintLog(h)).length === 0 ? (
             <p className="py-6 text-[12px] text-gic-muted text-center">{t('msg.emptyHistory')}</p>
           ) : (
             <div className="mac-section-card !p-0 overflow-hidden mt-1">
-              {history.map((h) => (
+              {history.filter((h) => !isPrintLog(h)).map((h) => (
                 <div key={h.id} className="mac-row">
                   <div className="min-w-0">
                     <p className="mac-row-title capitalize">{h.action}</p>
@@ -858,7 +874,8 @@ export default function VenteDetailPage() {
                 </div>
               ))}
             </div>
-          )
+          )}
+          </>
         )}
       </DetailShell>
 
@@ -902,6 +919,7 @@ export default function VenteDetailPage() {
             onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })}
             readOnly={payForm.nature === 'solde'}
           />
+          <Input label={`${t('fields.paymentDate')} *`} required type="date" value={payForm.date} onChange={(e) => setPayForm({ ...payForm, date: e.target.value })} />
           <PaymentModeFields
             values={payForm}
             onChange={(patch) => setPayForm({ ...payForm, ...patch })}

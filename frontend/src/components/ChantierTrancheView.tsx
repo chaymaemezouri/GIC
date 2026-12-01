@@ -7,7 +7,7 @@ import {
 import { api, fetchSupplierList, formatDate, formatMad } from '../lib/api';
 import { chantierDateError } from './ChantierFormFields';
 import {
-  Btn, Input, MacActionBtn, Modal, PageBackLink, TableWrap, Td, Th,
+  Btn, Input, MacActionBtn, MacSelect, Modal, PageBackLink, TableWrap, Td, Th,
 } from './ui';
 import ProgressSteps from './ProgressSteps';
 import { TaskPhaseFields } from './TaskPhaseFields';
@@ -65,6 +65,7 @@ export type TrancheDetail = TrancheListItem & {
       lastName: string;
       category?: string | null;
       phone1?: string | null;
+      phone2?: string | null;
       groupe?: string | null;
     };
   }>;
@@ -639,6 +640,7 @@ export function ChantierTrancheView({
             lastName: a.workforce.lastName,
             category: a.workforce.category,
             phone1: a.workforce.phone1,
+            phone2: a.workforce.phone2,
             groupe: a.workforce.groupe,
           },
         }]
@@ -656,6 +658,7 @@ export function ChantierTrancheView({
             lastName: a.workforce.lastName,
             category: a.workforce.category,
             phone1: a.workforce.phone1,
+            phone2: a.workforce.phone2,
             groupe: a.workforce.groupe,
           },
         }]
@@ -708,19 +711,15 @@ export function ChantierTrancheView({
           {tranches.length > 1 && onSelectTranche && (
             <label className="tranche-switcher" title={t('trancheNav.switchTranche')}>
               <Layers size={13} aria-hidden />
-              <select
+              <MacSelect
+                className="tranche-switcher-select"
+                ariaLabel={t('trancheNav.switchTranche')}
                 value={trancheId}
-                onChange={(e) => {
-                  if (e.target.value && e.target.value !== trancheId) onSelectTranche(e.target.value);
+                onChange={(next) => {
+                  if (next && next !== trancheId) onSelectTranche(next);
                 }}
-                aria-label={t('trancheNav.switchTranche')}
-              >
-                {tranches.map((tr) => (
-                  <option key={tr.id} value={tr.id}>
-                    {tr.name} · {tr.percent}%
-                  </option>
-                ))}
-              </select>
+                options={tranches.map((tr) => ({ value: tr.id, label: `${tr.name} · ${tr.percent}%` }))}
+              />
             </label>
           )}
         </div>
@@ -1059,6 +1058,7 @@ export function ChantierTrancheView({
             lockedChantierName={chantierName}
             lockTranche={detail.name}
             lockedTrancheName={detail.name}
+            hideAdvance
           />
         </form>
       </Modal>

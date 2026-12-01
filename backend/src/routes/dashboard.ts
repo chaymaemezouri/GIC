@@ -3,6 +3,7 @@ import { prisma } from '../lib/prisma.js';
 import { requireAuth } from '../middleware/auth.js';
 import { requirePermission } from '../middleware/permissions.js';
 import { ENGAGED_STATUSES, OPEN_STATUSES } from '../lib/purchaseWorkflow.js';
+import { entrepriseEngagementSummary } from '../lib/entreprises.js';
 import { attachCoClients } from '../lib/dealParties.js';
 
 type CallPerson = {
@@ -71,7 +72,18 @@ async function overdueCalls(projectId: string) {
             id: true,
             reference: true,
             client: { select: { id: true, firstName: true, lastName: true, phone1: true, phone2: true } },
-            property: { select: { name: true } },
+            property: {
+              select: {
+                name: true,
+                project: { select: { name: true } },
+                floor: {
+                  select: {
+                    name: true,
+                    lot: { select: { name: true, bloc: { select: { name: true, tranche: { select: { name: true, project: { select: { name: true } } } } } } } },
+                  },
+                },
+              },
+            },
           },
         })
       : [],
@@ -86,7 +98,18 @@ async function overdueCalls(projectId: string) {
             id: true,
             reference: true,
             client: { select: { id: true, firstName: true, lastName: true, phone1: true, phone2: true } },
-            property: { select: { name: true } },
+            property: {
+              select: {
+                name: true,
+                project: { select: { name: true } },
+                floor: {
+                  select: {
+                    name: true,
+                    lot: { select: { name: true, bloc: { select: { name: true, tranche: { select: { name: true, project: { select: { name: true } } } } } } } },
+                  },
+                },
+              },
+            },
           },
         })
       : [],
@@ -129,6 +152,11 @@ async function overdueCalls(projectId: string) {
       reference: deal.reference,
       path: kind === 'vente' ? `/ventes/${deal.id}` : `/locations/${deal.id}`,
       property: deal.property?.name || '',
+      project: deal.property?.project?.name || deal.property?.floor?.lot?.bloc?.tranche?.project?.name || '',
+      hierarchy: [deal.property?.floor?.lot?.bloc?.tranche?.name, deal.property?.floor?.lot?.bloc?.name, deal.property?.floor?.lot?.name, deal.property?.floor?.name]
+        .map((part) => String(part || '').trim())
+        .filter(Boolean)
+        .join(' › '),
       dueDate: bucket.oldest.toISOString(),
       daysLate,
       scheduleCount: bucket.count,
@@ -204,6 +232,7 @@ router.get('/', async (req, res) => {
     engins,
     enginsMaint,
     purchasesAgg,
+    entreprises,
   ] = await Promise.all([
     prisma.client.count({ where: { isArchived: false } }),
     prisma.client.count({ where: { isProspect: true, isArchived: false } }),
@@ -253,6 +282,7 @@ router.get('/', async (req, res) => {
       _sum: { totalPrice: true },
       where: { ...purchaseFilter, ...movementDateFilter, status: { in: ENGAGED_STATUSES } },
     }),
+    entrepriseEngagementSummary(chantierId),
   ]);
 
   const avgProgress = await prisma.chantier.aggregate({
@@ -432,6 +462,7 @@ router.get('/', async (req, res) => {
       engins,
       enginsMaintenance: enginsMaint,
     },
+    entreprises,
     alertes: {
       paiementsASuivre: paymentsDue,
       achatsAction: purchasesPending,

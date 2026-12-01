@@ -2,7 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   LayoutDashboard, Users, UserCircle, Building2, MapPin, Handshake, Home,
   Wallet, CreditCard, Calculator, Truck, ShoppingCart, HardHat, Cog,
-  Clock, Banknote, TrendingUp, TrendingDown, FolderOpen, Settings, Shield,
+  Clock, Banknote, TrendingUp, TrendingDown, FolderOpen, Archive, Settings, Shield,
   BookOpen, UserCog, FileSearch, Bell, Car, Coins, Contact, BadgeCheck,
   Package, CalendarRange, PieChart, Warehouse, Undo2, Gauge, ArrowLeftRight,
 } from 'lucide-react';
@@ -40,7 +40,6 @@ export const navbarGroups: NavGroup[] = [
       { to: '/reconnus', label: 'nav.reconnus', icon: Contact },
       { to: '/entreprises', label: 'nav.companies', icon: Building2 },
       { to: '/fournisseurs', label: 'nav.suppliers', icon: Truck },
-      { to: '/fournisseurs/comptes', label: 'nav.supplierAccounts', icon: Banknote },
       { to: '/equipe-interne', label: 'nav.internalTeam', icon: Shield },
       { to: '/main-oeuvre', label: 'nav.workforce', icon: HardHat },
       { to: '/chauffeurs', label: 'nav.drivers', icon: Car },
@@ -126,6 +125,8 @@ export const navbarGroups: NavGroup[] = [
   },
 ];
 
+export const archiveNavItem: NavItem = { to: '/archives', label: 'nav.group.archive', icon: Archive };
+
 export function buildNavCatalog(): Map<string, NavItem> {
   const map = new Map<string, NavItem>();
   for (const item of sidebarRail) {
@@ -140,6 +141,7 @@ export function buildNavCatalog(): Map<string, NavItem> {
     }
   }
   for (const item of settingsAdminItems) map.set(item.to, item);
+  map.set(archiveNavItem.to, archiveNavItem);
   for (const item of optionalNavItems) map.set(item.to, item);
   return map;
 }

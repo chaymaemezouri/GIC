@@ -68,6 +68,7 @@ export default function ReconnuDetailPage() {
         method: 'PUT',
         body: JSON.stringify({
           ...form,
+          identityNumber: form.identityNumber.trim() || null,
           phone1: form.phone1.trim() || null,
           phone2: form.phone2.trim() || null,
           address: form.address.trim() || null,
@@ -191,6 +192,10 @@ export default function ReconnuDetailPage() {
               <p className="mac-info-value">{reconnu.relation || '—'}</p>
             </div>
             <div>
+              <p className="mac-info-label">{t('fields.cin')}</p>
+              <p className="mac-info-value">{reconnu.identityNumber || '—'}</p>
+            </div>
+            <div>
               <p className="mac-info-label">{t('fields.phones')}</p>
               <p className="mac-info-value">{[reconnu.phone1, reconnu.phone2].filter(Boolean).join(' / ') || '—'}</p>
             </div>
@@ -307,6 +312,7 @@ export default function ReconnuDetailPage() {
       <PrintChoiceModal
         open={printOpen}
         title={`${reconnu.firstName} ${reconnu.lastName}`}
+        targets={id ? [{ entity: 'Reconnu', id }] : undefined}
         sections={reconnuPrintSections()}
         onClose={() => setPrintOpen(false)}
       />
@@ -328,6 +334,7 @@ export default function ReconnuDetailPage() {
           [t('fields.reference'), reconnu.reference],
           [t('fields.firstName'), reconnu.firstName],
           [t('fields.lastName'), reconnu.lastName],
+          [t('fields.cin'), reconnu.identityNumber],
           [t('fields.relation'), reconnu.relation],
           [t('fields.phone1'), reconnu.phone1],
           [t('fields.phone2'), reconnu.phone2],

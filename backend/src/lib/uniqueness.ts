@@ -4,7 +4,7 @@ import { getWorkspaceId } from './workspace.js';
 
 export const CIN_DUPLICATE_CODE = 'CIN_DUPLICATE';
 
-export type CinTable = 'client' | 'supplier' | 'workforce' | 'mandant' | 'staff';
+export type CinTable = 'client' | 'supplier' | 'workforce' | 'mandant' | 'staff' | 'reconnu';
 
 export class CinDuplicateError extends Error {
   code = CIN_DUPLICATE_CODE;
@@ -55,6 +55,14 @@ const CIN_LOOKUPS: Array<{ table: CinTable; sql: string }> = [
             AND IFNULL(workspaceId, 'demo') = ? AND id != ?`,
   },
   {
+    table: 'reconnu',
+    sql: `SELECT id, TRIM(COALESCE(firstName, '') || ' ' || COALESCE(lastName, '')) AS name, reference AS ref, NULL AS category
+          FROM Reconnu
+          WHERE identityNumber IS NOT NULL AND TRIM(identityNumber) != ''
+            AND REPLACE(UPPER(TRIM(identityNumber)), ' ', '') = ?
+            AND IFNULL(workspaceId, 'demo') = ? AND id != ?`,
+  },
+  {
     table: 'staff',
     sql: `SELECT id, TRIM(COALESCE(firstName, '') || ' ' || COALESCE(lastName, '')) AS name, reference AS ref, NULL AS category
           FROM InternalStaff
@@ -69,6 +77,7 @@ export function cinOwnerLabel(table: CinTable, category: string | null) {
   if (table === 'mandant') return 'Mandant';
   if (table === 'supplier') return 'Fournisseur';
   if (table === 'staff') return 'Équipe interne';
+  if (table === 'reconnu') return 'Reconnu';
   return String(category || '').trim().toLowerCase() === 'chauffeur' ? 'Chauffeur' : 'Ouvrier';
 }
 
@@ -122,7 +131,7 @@ export async function findCinOwner(
   return null;
 }
 
-/** Le même CIN ne peut pas exister deux fois, dans aucune fiche (client, mandant, fournisseur, ouvrier, chauffeur, équipe interne). */
+/** Le même CIN ne peut pas exister deux fois, dans aucune fiche (client, mandant, reconnu, fournisseur, ouvrier, chauffeur, équipe interne). */
 export async function assertUniqueCin(
   table: CinTable,
   cin: string | null | undefined,

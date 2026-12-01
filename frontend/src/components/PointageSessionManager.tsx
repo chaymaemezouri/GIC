@@ -71,6 +71,8 @@ type Worker = {
   salaryPeriod?: string | null;
   isActive?: boolean;
   photo?: string | null;
+  phone1?: string | null;
+  phone2?: string | null;
 };
 
 const DAY_STEP = 0.125;
@@ -136,17 +138,14 @@ function DaySelect({
 }) {
   const selected = fmtDays(num(value));
   return (
-    <select
-      className={className}
-      disabled={locked}
+    <MacSelect
+      className={`mac-select-compact ${className || 'w-20'}`}
+      disabled={!!locked}
+      ariaLabel={ariaLabel}
       value={selected}
-      aria-label={ariaLabel}
-      onChange={(ev) => onChange(ev.target.value)}
-    >
-      {dayChoices(value).map((option) => (
-        <option key={option} value={option}>{option.replace('.', ',')}</option>
-      ))}
-    </select>
+      onChange={onChange}
+      options={dayChoices(value).map((option) => ({ value: option, label: option.replace('.', ',') }))}
+    />
   );
 }
 
@@ -786,10 +785,11 @@ export default function PointageSessionManager({
       ],
       columns: [
         { label: t('columns.worker'), value: (r) => `${r.worker.reference ? `${r.worker.reference} — ` : ''}${r.worker.firstName} ${r.worker.lastName}${r.worker.category ? ` (${r.worker.category})` : ''}` },
+        { label: t('fields.phone1'), value: (r) => r.worker.phone1, optional: true },
+        { label: t('fields.phone2'), value: (r) => r.worker.phone2, optional: true },
         { label: t('columns.days'), value: (r) => fmtDays(days(r)), align: 'right', total: (list) => fmtDays(sum(list, days)) },
         { label: t('columns.hours'), value: (r) => `${(days(r) * HOURS_PER_DAY).toFixed(1)} h`, align: 'right', total: (list) => `${(sum(list, days) * HOURS_PER_DAY).toFixed(1)} h` },
         { label: t('columns.dailyRateMad'), value: (r) => formatMad(rate(r)), align: 'right' },
-        { label: t('columns.brutAuto'), value: (r) => formatMad(days(r) * rate(r)), align: 'right', total: (list) => formatMad(sum(list, (r) => days(r) * rate(r))) },
         { label: t('columns.advance'), value: (r) => formatMad(advance(r)), align: 'right', total: (list) => formatMad(sum(list, advance)) },
         { label: t('columns.bonus'), value: (r) => formatMad(bonus(r)), align: 'right', total: (list) => formatMad(sum(list, bonus)) },
         {
@@ -996,7 +996,7 @@ export default function PointageSessionManager({
         {t('pointageMgmt.validatePointage')}
       </Btn>
       <Btn variant="secondary" icon={UserPlus} onClick={() => setAddOpen(true)} disabled={busy || !detail}>
-        {t('pointageMgmt.addWorkers')}
+        {t(category ? 'pointageMgmt.addDrivers' : 'pointageMgmt.addWorkers')}
       </Btn>
       {anyValidated && (
         <Btn variant="secondary" icon={RotateCcw} onClick={unvalidateSession} disabled={busy}>
@@ -1024,7 +1024,7 @@ export default function PointageSessionManager({
       <div className="ml-auto flex flex-wrap items-center gap-2 text-[11px] text-gic-muted">
         <span>{t('pointageMgmt.bulkApply')}</span>
         <DaySelect
-          className="w-20 rounded-lg border border-gic-border bg-white px-2 py-1 text-[11px]"
+          className="w-20"
           value={bulkDays}
           ariaLabel={t('columns.days')}
           onChange={(value) => setBulkDays(clampDays(value))}
@@ -1067,9 +1067,8 @@ export default function PointageSessionManager({
         <>
           {detail && (
           <div className="mac-kpi-grid mac-kpi-grid-4">
-            <KpiCard title={t('pointageMgmt.workers')} value={rows.length} icon={Users} tone="violet" compact />
+            <KpiCard title={category ? t('pages.drivers') : t('pointageMgmt.workers')} value={rows.length} icon={Users} tone="violet" compact />
             <KpiCard title={t('kpi.eqDays')} value={fmtDays(totals.days)} icon={Clock} tone="amber" compact />
-            <KpiCard title={t('columns.brut')} value={formatMad(totals.brut)} icon={Wallet} tone="emerald" compact />
             <KpiCard
               title={t('pointageMgmt.netToPay')}
               value={formatMad(Math.max(0, totals.brut + totals.bonuses - totals.advances))}
@@ -1128,7 +1127,7 @@ export default function PointageSessionManager({
             </div>
             {rows.length === 0 ? (
               <div className="py-10 text-center">
-                <p className="text-[12px] text-gic-muted">{t('pointageMgmt.emptyLines')}</p>
+                <p className="text-[12px] text-gic-muted">{t(category ? 'pointageMgmt.emptyDrivers' : 'pointageMgmt.emptyLines')}</p>
               </div>
             ) : visibleRows.length === 0 ? (
               <p className="py-8 text-center text-[12px] text-gic-muted">{t('pointageMgmt.noWorkerMatch')}</p>
@@ -1141,7 +1140,6 @@ export default function PointageSessionManager({
                       <Th mac>{t('columns.days')}</Th>
                       <Th mac>{t('columns.hours')}</Th>
                       <Th mac>{t('columns.dailyRateMad')}</Th>
-                      <Th mac>{t('columns.brutAuto')}</Th>
                       <Th mac>{t('columns.advance')}</Th>
                       <Th mac>{t('columns.bonus')}</Th>
                       <Th mac>{t('columns.status')}</Th>
@@ -1166,7 +1164,7 @@ export default function PointageSessionManager({
                           </Td>
                           <Td mac>
                             <DaySelect
-                              className={cellClass(locked, 'w-20')}
+                              className="w-20"
                               locked={locked}
                               value={e.days}
                               ariaLabel={t('columns.days')}
@@ -1175,7 +1173,6 @@ export default function PointageSessionManager({
                           </Td>
                           <Td mac className="mac-table-muted">{(d * HOURS_PER_DAY).toFixed(1)} h</Td>
                           <Td mac className="mac-table-muted">{formatMad(rate)}</Td>
-                          <Td mac className="mac-table-muted">{formatMad(d * rate)}</Td>
                           <Td mac>
                             {(() => {
                               const saved = r.line?.advance ?? 0;
@@ -1314,7 +1311,7 @@ export default function PointageSessionManager({
       <Modal
         open={addOpen}
         size="lg"
-        title={t('pointageMgmt.addWorkers')}
+        title={t(category ? 'pointageMgmt.addDrivers' : 'pointageMgmt.addWorkers')}
         onClose={() => setAddOpen(false)}
         footer={
           <>
@@ -1339,7 +1336,7 @@ export default function PointageSessionManager({
           searchPlaceholder={t('fields.filterNameRefCinCat')}
           emptyMessage={t('msg.emptyWorkersAvailable')}
           countLabel={(n) => t('msg.workersAvailableCount', { count: n })}
-          ariaLabel={t('pointageMgmt.addWorkers')}
+          ariaLabel={t(category ? 'pointageMgmt.addDrivers' : 'pointageMgmt.addWorkers')}
         />
         <p className="text-[11px] text-gic-muted mt-2">{t('pointageMgmt.addWorkersHint')}</p>
       </Modal>

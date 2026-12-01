@@ -2,7 +2,7 @@ import { printFieldGrid, printTable } from '../lib/printBlocks';
 import { requestPrintChoice } from '../components/PrintChoiceModal';
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { Printer, ExternalLink, Wallet, Clock, Users, TrendingUp, HardHat } from 'lucide-react';
+import { Printer, ExternalLink, Wallet, Clock, Users, HardHat } from 'lucide-react';
 import { api, formatDate, formatMad } from '../lib/api';
 import {
   Btn, Card, KpiCard, MacActionBtn, StatusPill, TableWrap, Td, Th,
@@ -61,6 +61,7 @@ export default function SalaireDetailPage() {
     const pointages = detail.pointages || [];
     requestPrintChoice({
       title: `Salaire — ${worker.firstName} ${worker.lastName}`,
+      targets: worker.id ? [{ entity: 'Workforce', id: worker.id }] : undefined,
       sections: [
         {
           id: 'infos',
@@ -71,7 +72,6 @@ export default function SalaireDetailPage() {
             [t('listPrint.period'), `${dateFrom} → ${dateTo}`],
             [t('fields.daysCount'), s.totalDays.toFixed(2)],
             [t('fields.dailySalaryShort'), formatMad(s.dailySalary)],
-            ...(worker.category === 'Chauffeur' ? [[t('columns.brut'), formatMad(s.brut)] as [string, string]] : []),
             [t('fields.bonusesAdvances'), `${formatMad(s.bonuses)} / ${formatMad(s.advances)}`],
             [t('columns.netDue'), formatMad(s.net)],
           ]),
@@ -154,7 +154,6 @@ export default function SalaireDetailPage() {
 
       <div className="mac-kpi-grid mac-kpi-grid-4">
         <KpiCard title={t('fields.daysCount')} value={s.totalDays.toFixed(2)} icon={Clock} tone="amber" delta={t('msg.attendanceDelta', { count: s.pointageCount })} deltaTone="muted" />
-        {detail.worker?.category === 'Chauffeur' && <KpiCard title={t('columns.brut')} value={formatMadCompact(s.brut)} icon={TrendingUp} tone="emerald" compact />}
         <KpiCard title={t('fields.bonusesAdvances')} value={`+${formatMadCompact(s.bonuses)}`} icon={Wallet} tone="violet" compact delta={`−${formatMadCompact(s.advances)}`} deltaTone="muted" />
         <KpiCard title={t('columns.netDue')} value={formatMadCompact(s.net)} icon={Wallet} tone="coral" compact />
       </div>
@@ -180,7 +179,6 @@ export default function SalaireDetailPage() {
                   <Th mac>{t('columns.totalDays')}</Th>
                   <Th mac>{t('columns.advance')}</Th>
                   <Th mac>{t('columns.bonus')}</Th>
-                  <Th mac>{t('columns.contributionBrut')}</Th>
                 </tr>
               </thead>
               <tbody>
@@ -207,7 +205,6 @@ export default function SalaireDetailPage() {
                     <Td mac>{p.totalDay.toFixed(2)}</Td>
                     <Td mac className="text-gic-coral">{formatMad(p.advance)}</Td>
                     <Td mac className="text-gic-emerald">{formatMad(p.bonus)}</Td>
-                    <Td mac className="font-medium">{formatMad(p.totalDay * s.dailySalary)}</Td>
                   </tr>
                 ))}
               </tbody>

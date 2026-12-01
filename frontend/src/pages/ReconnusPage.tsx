@@ -13,6 +13,7 @@ import {
 } from '../components/ui';
 import { ReconnuFormFields, emptyReconnuForm, reconnuToForm, type ReconnuFormData } from '../components/ReconnuFormFields';
 import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection';
+import { PhonePair } from '../components/PhonePair';
 import { useCreateQuery } from '../hooks/useCreateQuery';
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useI18n } from '../i18n/I18nContext';
@@ -22,7 +23,9 @@ type Reconnu = {
   reference?: string;
   firstName: string;
   lastName: string;
+  identityNumber?: string | null;
   phone1?: string;
+  phone2?: string;
   relation?: string;
   isActive?: boolean;
   _count?: { movements: number };
@@ -128,6 +131,7 @@ export default function ReconnusPage() {
     try {
       const body = {
         ...form,
+        identityNumber: form.identityNumber.trim() || null,
         phone1: form.phone1.trim() || null,
         phone2: form.phone2.trim() || null,
         address: form.address.trim() || null,
@@ -169,8 +173,10 @@ export default function ReconnusPage() {
       columns: [
         { label: t('columns.ref'), value: (r) => r.reference },
         { label: t('columns.name'), value: (r) => `${r.firstName} ${r.lastName}` },
+        { label: t('columns.cin'), value: (r) => r.identityNumber },
         { label: t('columns.relation'), value: (r) => r.relation },
-        { label: t('columns.phoneFull'), value: (r) => r.phone1 },
+        { label: t('fields.phone1'), value: (r) => r.phone1, optional: true },
+        { label: t('fields.phone2'), value: (r) => r.phone2, optional: true },
         { label: t('columns.movements'), value: (r) => r._count?.movements ?? 0, align: 'right' },
         { label: t('columns.status'), value: (r) => (r.isActive === false ? t('status.inactive') : t('status.active')) },
       ],
@@ -293,6 +299,7 @@ export default function ReconnusPage() {
                 <SelectAllTh selection={selection} rows={items} />
                 <Th mac>{t('columns.ref')}</Th>
                 <Th mac>{t('columns.name')}</Th>
+                <Th mac>{t('columns.cin')}</Th>
                 <Th mac>{t('columns.relation')}</Th>
                 <Th mac>{t('columns.phoneFull')}</Th>
                 <Th mac>{t('columns.movements')}</Th>
@@ -310,8 +317,9 @@ export default function ReconnusPage() {
                       {r.firstName} {r.lastName}
                     </Link>
                   </Td>
+                  <Td mac className="mac-table-muted">{r.identityNumber || '—'}</Td>
                   <Td mac className="mac-table-muted">{r.relation || '—'}</Td>
-                  <Td mac className="mac-table-muted">{r.phone1 || '—'}</Td>
+                  <Td mac className="mac-table-muted"><PhonePair phone1={r.phone1} phone2={r.phone2} /></Td>
                   <Td mac>
                     <span className="mac-chip mac-chip-blue">{r._count?.movements ?? 0}</span>
                   </Td>

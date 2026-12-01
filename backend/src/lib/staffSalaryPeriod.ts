@@ -1,4 +1,4 @@
-import { roundSalaryAmount } from './salaryAmount.js';
+import { roundMoneyAmount } from './salaryAmount.js';
 
 export const SALARY_PERIODS = ['mensuel', 'hebdomadaire', 'journalier', 'trimestriel', 'bihebdomadaire'] as const;
 export type SalaryPeriod = (typeof SALARY_PERIODS)[number];
@@ -18,16 +18,16 @@ export function normalizeSalaryPeriod(v: unknown): SalaryPeriod {
 
 /** Montant de base pour une période à partir du salaire mensuel de référence (contrat). */
 export function baseSalaryForPeriod(monthlyReference: number, period: string): number {
-  const monthly = roundSalaryAmount(monthlyReference);
+  const monthly = roundMoneyAmount(monthlyReference);
   switch (normalizeSalaryPeriod(period)) {
     case 'hebdomadaire':
-      return roundSalaryAmount(monthly / 4.33);
+      return roundMoneyAmount(monthly / 4.33);
     case 'journalier':
-      return roundSalaryAmount(monthly / 22);
+      return roundMoneyAmount(monthly / 22);
     case 'trimestriel':
-      return roundSalaryAmount(monthly * 3);
+      return roundMoneyAmount(monthly * 3);
     case 'bihebdomadaire':
-      return roundSalaryAmount(monthly / 2);
+      return roundMoneyAmount(monthly / 2);
     default:
       return monthly;
   }

@@ -14,6 +14,7 @@ import {
   Modal, PageHeader, Pagination, StatusPill, TableWrap, MacToolbarTabs, Td, Th,
 } from '../components/ui';
 import {
+  CHAUFFEUR_CATEGORY,
   scopeQueryParams,
   workforceDetailPathForCategory,
   type WorkforceScope,
@@ -37,7 +38,7 @@ type Pointage = {
   bonus: number;
   validated: boolean;
   workforceId: string;
-  workforce: { id: string; firstName: string; lastName: string; category?: string; dailySalary: number; reference?: string };
+  workforce: { id: string; firstName: string; lastName: string; category?: string; dailySalary: number; reference?: string; phone1?: string | null; phone2?: string | null };
   chantier?: { id: string; name: string } | null;
 };
 
@@ -63,11 +64,6 @@ function cellInputClass(locked: boolean, width = 'w-16') {
       ? 'border-gic-border/60 bg-[#f5f5f7] text-gic-muted cursor-not-allowed'
       : 'border-gic-border bg-white'
   }`;
-}
-
-function pointageBrut(totalDay: number, dayRate: number | null | undefined, fallback: number) {
-  const rate = fallback > 0 ? fallback : dayRate != null && dayRate > 0 ? dayRate : 0;
-  return totalDay * rate;
 }
 
 function formatMadCompact(n: number | null | undefined) {
@@ -233,6 +229,8 @@ export default function PointagePage() {
     if (histChantier) qs.set('chantierId', histChantier);
     if (histTranche) qs.set('tranche', histTranche);
     if (histWorker) qs.set('workforceId', histWorker);
+    if (isChauffeur) qs.set('category', CHAUFFEUR_CATEGORY);
+    else qs.set('excludeCategory', CHAUFFEUR_CATEGORY);
     const val = overrides?.validated !== undefined ? overrides.validated : validatedFilter;
     if (val) qs.set('validated', val);
     qs.set('sort', histSort);
@@ -247,6 +245,8 @@ export default function PointagePage() {
     if (tab === 'gestion' || tab === 'synthese') {
       if (chantierId) qs.set('chantierId', chantierId);
       if (chantierId && trancheFilter) qs.set('tranche', trancheFilter);
+      if (isChauffeur) qs.set('category', CHAUFFEUR_CATEGORY);
+      else qs.set('excludeCategory', CHAUFFEUR_CATEGORY);
     } else {
       if (dateFrom) qs.set('dateFrom', dateFrom);
       if (dateTo) qs.set('dateTo', dateTo);
@@ -254,6 +254,8 @@ export default function PointagePage() {
       if (histTranche) qs.set('tranche', histTranche);
       if (histWorker) qs.set('workforceId', histWorker);
       if (validatedFilter) qs.set('validated', validatedFilter);
+      if (isChauffeur) qs.set('category', CHAUFFEUR_CATEGORY);
+      else qs.set('excludeCategory', CHAUFFEUR_CATEGORY);
     }
     return qs;
   }
@@ -285,7 +287,7 @@ export default function PointagePage() {
   useEffect(() => {
     if (isEngin) return;
     if (tab === 'historique') loadHistory(histPage);
-  }, [tab, histSort, histOrder, isEngin]);
+  }, [tab, histSort, histOrder, isEngin, isChauffeur]);
 
   async function setPointageValidated(pointageId: string, validated: boolean) {
     await api(`/chantiers/pointage/${pointageId}`, {
@@ -403,16 +405,12 @@ export default function PointagePage() {
       columns: [
         { label: t('columns.date'), value: (p) => formatDate(p.date) },
         { label: t('columns.worker'), value: (p) => `${p.workforce.firstName} ${p.workforce.lastName}` },
+        { label: t('fields.phone1'), value: (p) => p.workforce.phone1, optional: true },
+        { label: t('fields.phone2'), value: (p) => p.workforce.phone2, optional: true },
         { label: t('columns.chantier'), value: (p) => p.chantier?.name },
         { label: t('columns.days'), value: (p) => formatDays(pointageDays(p)), align: 'right', total: (rows) => formatDays(rows.reduce((s, p) => s + pointageDays(p), 0)) },
         { label: t('columns.hours'), value: (p) => (pointageDays(p) * HOURS_PER_DAY).toFixed(1), align: 'right' },
         { label: t('columns.dailyRate'), value: (p) => formatMad(p.workforce.dailySalary || 0), align: 'right' },
-        {
-          label: t('columns.brut'),
-          value: (p) => formatMad(pointageBrut(pointageDays(p), p.dayRate, p.workforce.dailySalary || 0)),
-          align: 'right',
-          total: (rows) => formatMad(rows.reduce((s, p) => s + pointageBrut(pointageDays(p), p.dayRate, p.workforce.dailySalary || 0), 0)),
-        },
         { label: t('columns.advance'), value: (p) => formatMad(p.advance || 0), align: 'right', total: (rows) => formatMad(rows.reduce((s, p) => s + (p.advance || 0), 0)) },
         { label: t('columns.bonus'), value: (p) => formatMad(p.bonus || 0), align: 'right', total: (rows) => formatMad(rows.reduce((s, p) => s + (p.bonus || 0), 0)) },
         { label: t('columns.validated'), value: (p) => p.validated },
@@ -565,6 +563,8 @@ export default function PointagePage() {
           tranche={trancheFilter}
           onTrancheChange={setTrancheFilter}
           workforce={workforce}
+          category={isChauffeur ? CHAUFFEUR_CATEGORY : undefined}
+          excludeCategory={isChauffeur ? undefined : CHAUFFEUR_CATEGORY}
         />
       )}
 
@@ -575,6 +575,8 @@ export default function PointagePage() {
           onChantierChange={(v) => { setChantierId(v); setTrancheFilter(''); }}
           tranche={trancheFilter}
           onTrancheChange={setTrancheFilter}
+          category={isChauffeur ? CHAUFFEUR_CATEGORY : undefined}
+          excludeCategory={isChauffeur ? undefined : CHAUFFEUR_CATEGORY}
         />
       )}
 
@@ -722,7 +724,6 @@ export default function PointagePage() {
                     <Th mac>{t('columns.days')}</Th>
                     <Th mac>{t('columns.hours')}</Th>
                     <Th mac>{t('columns.dailyRate')}</Th>
-                    <Th mac>{t('columns.brut')}</Th>
                     <Th mac>{t('columns.advance')}</Th>
                     <Th mac>{t('columns.bonus')}</Th>
                     <Th mac>{t('columns.validated')}</Th>
@@ -734,7 +735,6 @@ export default function PointagePage() {
                     const hr = getHistRow(p);
                     const locked = p.validated;
                     const days = histRowTotalDay(p);
-                    const histBrut = pointageBrut(days, p.dayRate, p.workforce.dailySalary || 0);
                     return (
                     <tr
                       key={p.id}
@@ -768,7 +768,6 @@ export default function PointagePage() {
                       </Td>
                       <Td mac className="mac-table-muted">{(days * HOURS_PER_DAY).toFixed(1)}</Td>
                       <Td mac className="mac-table-muted">{formatMad(p.workforce.dailySalary || 0)}</Td>
-                      <Td mac className="mac-table-muted">{formatMad(histBrut)}</Td>
                       <Td mac>
                         <input
                           className={cellInputClass(locked)}

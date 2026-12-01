@@ -5,8 +5,9 @@ import { Pencil, Trash2, Send, Inbox, Info as InfoIcon, History, Printer
 } from 'lucide-react';
 import { api, formatDate, formatDateTime, uploadForm } from '../lib/api';
 import { requestPrintChoice } from '../components/PrintChoiceModal';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { printFieldGrid, printTable } from '../lib/printBlocks';
-import { Btn, Card, Input, KpiCard, MacActionBtn, Modal, TableWrap, Td, Th, PageBackLink } from '../components/ui';
+import { Btn, Card, Input, KpiCard, MacActionBtn, Modal, Select, TableWrap, Td, Th, PageBackLink } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import { useI18n } from '../i18n/I18nContext';
 import { DocumentFileActions } from '../components/DocumentScanner';
@@ -21,6 +22,7 @@ type Archive = {
   recipient?: string | null;
   category?: string | null;
   direction?: string | null;
+  locked?: boolean;
   remark?: string | null;
   filePath?: string | null;
 };
@@ -42,9 +44,28 @@ export default function ArchiveDetailPage() {
   const [emailBody, setEmailBody] = useState('');
   const [form, setForm] = useState({
     registerNo: '', subject: '', sender: '', recipient: '', category: '', direction: 'entrant',
-    date: new Date().toISOString().slice(0, 10), remark: '',
+    date: new Date().toISOString().slice(0, 10), remark: '', accessCode: '',
   });
+  const [openedCode, setOpenedCode] = useState('');
+  const [unlockCode, setUnlockCode] = useState('');
+  const [unlockError, setUnlockError] = useState('');
   const [editFile, setEditFile] = useState<File | null>(null);
+
+  async function unlock(e: React.FormEvent) {
+    e.preventDefault();
+    setUnlockError('');
+    try {
+      const opened = await api<Archive>(`/documents/archives/${id}/unlock`, {
+        method: 'POST',
+        body: JSON.stringify({ accessCode: unlockCode }),
+      });
+      setEntry(opened);
+      setOpenedCode(unlockCode);
+      setUnlockCode('');
+    } catch (err) {
+      setUnlockError(err instanceof Error ? err.message : t('msg.accessCodeWrong'));
+    }
+  }
 
   function load() {
     if (!id) return;
@@ -76,6 +97,7 @@ export default function ArchiveDetailPage() {
         direction: entry.direction || 'entrant',
         date: entry.date.slice(0, 10),
         remark: entry.remark || '',
+        accessCode: '',
       });
       setEditOpen(true);
       navigate(location.pathname, { replace: true, state: null });
@@ -83,7 +105,7 @@ export default function ArchiveDetailPage() {
   }, [entry, location.state, location.pathname, navigate]);
 
   function openEdit() {
-    if (!entry) return;
+    if (!entry || (entry.locked && !openedCode)) return;
     setForm({
       registerNo: entry.registerNo || '',
       subject: entry.subject,
@@ -93,6 +115,7 @@ export default function ArchiveDetailPage() {
       direction: entry.direction || 'entrant',
       date: entry.date.slice(0, 10),
       remark: entry.remark || '',
+      accessCode: '',
     });
     setEditFile(null);
     setEditOpen(true);
@@ -100,16 +123,25 @@ export default function ArchiveDetailPage() {
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    if (form.accessCode && !/^\d{6}$/.test(form.accessCode)) {
+      await appAlert(t('msg.accessCodeInvalid'));
+      return;
+    }
     try {
+      const payload = {
+        ...form,
+        ...(openedCode ? { currentCode: openedCode } : {}),
+      };
+      if (!payload.accessCode) delete (payload as { accessCode?: string }).accessCode;
       if (editFile) {
         const fd = new FormData();
-        Object.entries(form).forEach(([k, v]) => {
+        Object.entries(payload).forEach(([k, v]) => {
           if (v) fd.append(k, v);
         });
         fd.append('file', editFile);
         await uploadForm(`/documents/archives/${id}`, fd, 'PUT');
       } else {
-        await api(`/documents/archives/${id}`, { method: 'PUT', body: JSON.stringify(form) });
+        await api(`/documents/archives/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
       }
       setEditOpen(false);
       setEditFile(null);
@@ -122,7 +154,10 @@ export default function ArchiveDetailPage() {
   async function confirmDelete() {
     if (!await appConfirm(t('msg.confirmDeleteArchive'))) return;
     try {
-      await api(`/documents/archives/${id}`, { method: 'DELETE' });
+      await api(`/documents/archives/${id}`, {
+        method: 'DELETE',
+        body: JSON.stringify(openedCode ? { currentCode: openedCode } : {}),
+      });
       navigate('/documents?tab=bureau');
     } catch (err) {
       await appAlert(err instanceof Error ? err.message : t('common.error'));
@@ -152,6 +187,7 @@ export default function ArchiveDetailPage() {
       const rows = history.length ? history : await api<any[]>(`/documents/archives/${id}/history`).catch(() => []);
       requestPrintChoice({
         title: `${t('kpi.bureauOrdre')} — ${entry.registerNo ? `N° ${entry.registerNo}` : entry.subject}`,
+        targets: [{ entity: 'ArchiveEntry', id }],
         subtitle: entry.subject,
         sections: [
           {
@@ -235,8 +271,8 @@ export default function ArchiveDetailPage() {
           <Btn variant="secondary" icon={Printer} onClick={printFiche}>{t('common.print')}</Btn>
           <Btn icon={Send} onClick={() => { setEmailOpen(true); setEmailTo(entry!.recipient || ''); setEmailBody(''); }}>{t('fields.email')}</Btn>
           <div className="mac-action-group ml-0.5">
-            <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={openEdit} />
-            <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={confirmDelete} />
+            <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} disabled={!!entry?.locked && !openedCode} onClick={openEdit} />
+            <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} disabled={!!entry?.locked && !openedCode} onClick={confirmDelete} />
           </div>
                  </div>
       </div>
@@ -271,6 +307,23 @@ export default function ArchiveDetailPage() {
               <Info label={t('fields.category')} value={entry!.category || '—'} />
               <Info label={t('fields.direction')} value={entry!.direction || '—'} />
             </div>
+            {entry!.locked && !openedCode ? (
+              <form onSubmit={unlock} className="mac-section-card grid max-w-sm gap-3">
+                <p className="text-[12px] text-gic-muted">{t('msg.archiveLocked')}</p>
+                <Input
+                  label={t('fields.accessCode')}
+                  type="password"
+                  value={unlockCode}
+                  inputMode="numeric"
+                  maxLength={6}
+                  autoComplete="current-password"
+                  onChange={(e) => setUnlockCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                />
+                {unlockError && <p className="text-[12px] text-gic-coral">{unlockError}</p>}
+                <Btn type="submit">{t('msg.archiveUnlock')}</Btn>
+              </form>
+            ) : (
+              <>
             {entry!.remark && (
               <div className="mac-section-card">
                 <p className="mac-info-label">{t('fields.remark')}</p>
@@ -283,12 +336,15 @@ export default function ArchiveDetailPage() {
                 <FilePieceLinks path={entry!.filePath} />
               </div>
             )}
+              </>
+            )}
           </div>
         )}
 
         {tab === 'historique' && (
           <div className="mt-1">
-            {history.length === 0 ? (
+            <PrintHistory rows={history} entity="ArchiveEntry" entityId={id} onRefresh={loadHistory} />
+            {history.filter((h) => !isPrintLog(h)).length === 0 ? (
               <p className="py-6 text-[12px] text-gic-muted text-center">{t('msg.emptyHistory')}</p>
             ) : (
               <TableWrap mac>
@@ -301,7 +357,7 @@ export default function ArchiveDetailPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {history.map((h) => (
+                  {history.filter((h) => !isPrintLog(h)).map((h) => (
                     <tr key={h.id}>
                       <Td mac className="mac-table-muted">{formatDateTime(h.createdAt)}</Td>
                       <Td mac className="capitalize">{h.action}</Td>
@@ -323,14 +379,23 @@ export default function ArchiveDetailPage() {
       >
         <form id="edit-archive-form" onSubmit={save} className="grid gap-3 sm:grid-cols-2">
           <Input label={t('fields.registerNo')} value={form.registerNo} onChange={(e) => setForm({ ...form, registerNo: e.target.value })} />
+          <Input
+            label={t('fields.accessCode')}
+            type="password"
+            value={form.accessCode}
+            inputMode="numeric"
+            maxLength={6}
+            autoComplete="new-password"
+            placeholder={t('fields.accessCodeHint')}
+            onChange={(e) => setForm({ ...form, accessCode: e.target.value.replace(/\D/g, '').slice(0, 6) })}
+          />
           <Input label={t('fields.date')} type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
-          <label className="block sm:col-span-2">
-            <span className="text-[11px] font-medium text-gic-muted">{t('fields.direction')}</span>
-            <select className="mt-1 w-full rounded-lg border border-gic-border px-3 py-2 text-[12px]" value={form.direction} onChange={(e) => setForm({ ...form, direction: e.target.value })}>
+          <div className="sm:col-span-2">
+            <Select label={t('fields.direction')} value={form.direction} onChange={(e) => setForm({ ...form, direction: e.target.value })}>
               <option value="entrant">{t('fields.incoming')}</option>
               <option value="sortant">{t('fields.outgoing')}</option>
-            </select>
-          </label>
+            </Select>
+          </div>
           <Input label={t('fields.category')} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
           <Input className="sm:col-span-2" label={t('fields.subject') + ' *'} required value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} />
           <Input label={t('fields.sender')} value={form.sender} onChange={(e) => setForm({ ...form, sender: e.target.value })} />

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Printer, History, Paperclip, Wallet, TrendingDown, TrendingUp, Info as InfoIcon } from 'lucide-react';
 import { api, formatDate, formatDateTime, formatMad } from '../lib/api';
@@ -226,7 +227,8 @@ export default function FinanceDetailPage() {
 
         {tab === 'historique' && (
           <div className="mt-1">
-            {history.length === 0 ? (
+            <PrintHistory rows={history} entity="CashMovement" entityId={id} onRefresh={loadHistory} />
+            {history.filter((h) => !isPrintLog(h)).length === 0 ? (
               <p className="py-6 text-[12px] text-gic-muted text-center">{t('msg.emptyHistory')}</p>
             ) : (
               <TableWrap mac>
@@ -239,7 +241,7 @@ export default function FinanceDetailPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {history.map((h) => (
+                  {history.filter((h) => !isPrintLog(h)).map((h) => (
                     <tr key={h.id}>
                       <Td mac className="mac-table-muted">{formatDateTime(h.createdAt)}</Td>
                       <Td mac className="capitalize">{h.action}</Td>

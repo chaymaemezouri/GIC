@@ -10,13 +10,15 @@ import { sectionsFromHeadings } from '../lib/printBlocks';
 import { buildFiltersHtml, buildRowsTableHtml, printRows } from '../lib/listPrint';
 import { useAuth } from '../context/AuthContext';
 import { canAccessRoute } from '../lib/permissions';
-import { Btn, Card, MacDateInput, MacSelect, SectionTitle, StatCell, StatusPill } from '../components/ui';
+import { Btn, Card, MacDateInput, MacSelect, SectionTitle, StatCell } from '../components/ui';
+import { ClientClassPills } from '../components/ClientFormFields';
 import { useI18n } from '../i18n/I18nContext';
 
 type DashboardData = {
   immobilier: Record<string, number>;
   finance: Record<string, number>;
   chantier: Record<string, number>;
+  entreprises?: { total: number; active: number; engaged: number; finished: number; open: number };
   alertes: Record<string, number>;
   todo?: Array<{ kind: string; title: string; detail: string; path: string }>;
   trends: { clientsLast30: number; clientsDeltaPct: number };
@@ -27,6 +29,8 @@ type DashboardData = {
       reference: string;
       path: string;
       property: string;
+      project?: string;
+      hierarchy?: string;
       dueDate: string;
       daysLate: number;
       scheduleCount: number;
@@ -154,8 +158,11 @@ export default function DashboardPage() {
     return [
       { label: t('columns.type'), value: (row: CallRow) => (row.kind === 'location' ? t('dashboard.rentalKind') : t('dashboard.saleKind')) },
       { label: t('fields.property'), value: (row: CallRow) => row.property },
+      { label: t('fields.project'), value: (row: CallRow) => row.project || '' },
+      { label: t('fields.hierarchy'), value: (row: CallRow) => row.hierarchy || '' },
       { label: t('fields.client'), value: (row: CallRow) => callNames(row) },
-      { label: t('fields.phone'), value: (row: CallRow) => callPhones(row).join(' · ') },
+      { label: t('fields.phone1'), value: (row: CallRow) => row.clients.map((person) => (person.phone1 || '').trim()).filter(Boolean).join(' · '), optional: true },
+      { label: t('fields.phone2'), value: (row: CallRow) => row.clients.map((person) => (person.phone2 || '').trim()).filter(Boolean).join(' · '), optional: true },
       { label: t('fields.dueDate'), value: (row: CallRow) => formatDate(row.dueDate) },
       { label: t('dashboard.late'), value: (row: CallRow) => t('dashboard.daysLate', { count: row.daysLate }) },
       { label: t('dashboard.overdueAmount'), value: (row: CallRow) => formatMad(row.amount), align: 'right' as const },
@@ -189,6 +196,7 @@ export default function DashboardPage() {
         [t('dashboard.availableProperties'), `${data.immobilier.disponibles ?? 0} (${data.immobilier.reserves ?? 0} ${t('dashboard.reserved')})`],
         [t('dashboard.activeProjects'), `${data.immobilier.projectsEncore ?? 0} (${data.immobilier.projectsValides ?? 0} ${t('dashboard.validated')})`],
         [t('dashboard.activeSites'), `${data.chantier.actifs ?? 0} (${data.chantier.avancement ?? 0}% ${t('dashboard.progressPct')})`],
+        [t('dashboard.engagedCompanies'), `${data.entreprises?.engaged ?? 0} (${t('dashboard.finishedEngagements', { count: data.entreprises?.finished ?? 0 })})`],
       ])}
       <h2>${escHtml(t('dashboard.alerts'))}</h2>
       ${alertItems.length ? grid(alertItems.map((a) => [a.label, a.value])) : `<p class="muted">${escHtml(t('dashboard.noAlerts'))}</p>`}
@@ -212,6 +220,9 @@ export default function DashboardPage() {
         [t('dashboard.avgProgress'), `${data.chantier.avancement ?? 0} %`],
         [t('nav.equipment'), data.chantier.engins],
         [t('dashboard.inMaintenance'), data.chantier.enginsMaintenance],
+        [t('dashboard.engagedCompanies'), data.entreprises?.engaged ?? 0],
+        [t('pages.entreprisesFinished'), data.entreprises?.finished ?? 0],
+        [t('pages.entreprisesOpen'), data.entreprises?.open ?? 0],
       ])}
       <h2>${escHtml(t('dashboard.today'))}</h2>
       ${calls.length ? buildRowsTableHtml<DashboardData['recent']['calls'][number]>(callColumns(), calls) : `<p class="muted">${escHtml(t('dashboard.callEmpty'))}</p>`}
@@ -270,6 +281,7 @@ export default function DashboardPage() {
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 flex-1 min-w-0">
             <MacSelect
               label={t('fields.project')}
+              searchable={false}
               value={filters.projectId}
               onChange={(projectId) => setFilters({ ...filters, projectId })}
               options={[
@@ -350,6 +362,14 @@ export default function DashboardPage() {
               deltaTone="muted"
             />
           </Link>
+          <Link to="/entreprises">
+            <StatCell
+              title={t('dashboard.engagedCompanies')}
+              value={loading ? '…' : (data?.entreprises?.engaged ?? '—')}
+              delta={data ? t('dashboard.finishedEngagements', { count: data.entreprises?.finished ?? 0 }) : undefined}
+              deltaTone="muted"
+            />
+          </Link>
         </div>
       </section>
 
@@ -380,6 +400,9 @@ export default function DashboardPage() {
                     <Link to={row.path} className="mac-row-title truncate hover:underline">
                       {row.property || row.reference}
                     </Link>
+                    {(row.project || row.hierarchy) ? (
+                      <p className="truncate text-[11px] text-gic-muted">{[row.project, row.hierarchy].filter(Boolean).join(' · ')}</p>
+                    ) : null}
                     <p className="mac-row-subtitle truncate">
                       {row.kind === 'location' ? t('dashboard.rentalKind') : t('dashboard.saleKind')}
                       {' · '}
@@ -480,6 +503,9 @@ export default function DashboardPage() {
             <SynthRow label={t('dashboard.avgProgress')} value={`${data?.chantier.avancement ?? 0} %`} />
             <SynthRow label={t('nav.equipment')} value={data?.chantier.engins ?? '—'} />
             <SynthRow label={t('dashboard.inMaintenance')} value={data?.chantier.enginsMaintenance ?? '—'} highlight={!!data?.chantier.enginsMaintenance} />
+            <SynthRow label={t('dashboard.engagedCompanies')} value={data?.entreprises?.engaged ?? '—'} />
+            <SynthRow label={t('pages.entreprisesFinished')} value={data?.entreprises?.finished ?? '—'} />
+            <SynthRow label={t('pages.entreprisesOpen')} value={data?.entreprises?.open ?? '—'} />
           </SynthGroup>
         </div>
       </section>
@@ -512,11 +538,7 @@ export default function DashboardPage() {
                   <td className="font-medium">{c.firstName} {c.lastName}</td>
                   <td className="mac-table-muted hidden md:table-cell">{c.email || '—'}</td>
                   <td>
-                    <div className="flex flex-wrap gap-x-2 gap-y-0.5">
-                      {c.isProspect && <StatusPill status="brouillon" quiet />}
-                      {c.isBuyer && <StatusPill status="actif" quiet />}
-                      {c.isTenant && <StatusPill status="loué" quiet />}
-                    </div>
+                    <ClientClassPills isBuyer={c.isBuyer} isProspect={c.isProspect} isTenant={c.isTenant} />
                   </td>
                   <td className="text-right">
                     <Link to={`/clients/${c.id}`} className="mac-table-action">{t('common.sheet')}</Link>

@@ -466,7 +466,6 @@ export function ChantierWorkersHub({
                     <Th mac>{t('columns.workDays')}</Th>
                     <Th mac>{t('columns.hours')}</Th>
                     <Th mac>{t('columns.dailyRateMad')}</Th>
-                    <Th mac>{t('columns.brut')}</Th>
                     <Th mac>{t('columns.advance')}</Th>
                     <Th mac>{t('columns.bonus')}</Th>
                     <Th mac>{t('pointageMgmt.netToPay')}</Th>
@@ -486,7 +485,6 @@ export function ChantierWorkersHub({
                         <Td mac>{line.totalDay.toFixed(2)}</Td>
                         <Td mac className="mac-table-muted">{(line.totalDay * 8).toFixed(1)} h</Td>
                         <Td mac>{formatMad(rate)}</Td>
-                        <Td mac>{formatMad(brut)}</Td>
                         <Td mac>{formatMad(line.advance)}</Td>
                         <Td mac>{formatMad(line.bonus)}</Td>
                         <Td mac className="font-medium">{formatMad(brut + line.bonus - line.advance)}</Td>

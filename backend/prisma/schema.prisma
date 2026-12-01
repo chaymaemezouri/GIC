@@ -108,6 +108,7 @@ model InternalStaffSalaryRecord {
   netSalary    Float         @default(0)
   status       String        @default("brouillon")
   paymentMode  String?
+  cashAccountId String?
   paidAt       DateTime?
   remark       String?
   createdAt    DateTime      @default(now())
@@ -169,6 +170,7 @@ model Reconnu {
   lastName   String
   phone1     String?
   phone2     String?
+  identityNumber String? // CIN facultatif
   address    String?
   bankName   String?
   rib        String?
@@ -200,6 +202,18 @@ model Entreprise {
   @@index([companyName])
 }
 
+model OfficeCashAccount {
+  id          String   @id @default(cuid())
+  workspaceId String   @default("demo")
+  name        String
+  isActive    Boolean  @default(true)
+  remark      String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([workspaceId, name])
+}
+
 model OfficeCashMovement {
   id           String   @id @default(cuid())
   workspaceId     String   @default("demo")
@@ -209,6 +223,10 @@ model OfficeCashMovement {
   amount       Float
   /// chantier | travail | aleatoire | alimentation (for entree)
   purpose      String
+  /// Portefeuille de la caisse (saisie manuelle)
+  accountId    String?
+  /// especes | cheque. Une sortie est toujours en espèces.
+  mode         String?
   designation  String
   workLabel    String?
   chantierId   String?
@@ -225,6 +243,7 @@ model OfficeCashMovement {
   sourceType   String?
   sourceId     String?
   sourceParent String?
+  balanceAccountId String?
 }
 
 model Mandant {
@@ -314,6 +333,9 @@ model Location {
   workspaceId     String   @default("demo")
   name        String
   city        String?
+  /// Coordonnées X / Y (Lambert Merchich), pour topoX
+  coordX      String?
+  coordY      String?
   description String?
   createdAt   DateTime @default(now())
   projects    Project[]
@@ -329,6 +351,9 @@ model Project {
   client        Client?        @relation(fields: [clientId], references: [id])
   city          String?
   address       String?
+  /// Coordonnées X / Y (Lambert Merchich), pour topoX
+  coordX        String?
+  coordY        String?
   description   String?
   remark        String?
   photo         String?
@@ -379,6 +404,9 @@ model Bloc {
   id        String   @id @default(cuid())
   workspaceId     String   @default("demo")
   name      String
+  surface   Float?
+  maxHeight Float?
+  remark    String?
   /// Ordre choisi dans la tranche. 0 = ordre alphabétique.
   sortOrder Int      @default(0)
   trancheId String
@@ -390,6 +418,9 @@ model Lot {
   id     String  @id @default(cuid())
   workspaceId     String   @default("demo")
   name   String
+  surface   Float?
+  maxHeight Float?
+  remark    String?
   /// Ordre choisi dans le bloc. 0 = ordre alphabétique.
   sortOrder Int    @default(0)
   blocId String
@@ -401,6 +432,9 @@ model Floor {
   id         String     @id @default(cuid())
   workspaceId     String   @default("demo")
   name       String
+  surface    Float?
+  maxHeight  Float?
+  remark     String?
   /// Ordre choisi dans le lot. 0 = ordre alphabétique.
   sortOrder  Int        @default(0)
   lotId      String
@@ -415,6 +449,9 @@ model Property {
   titleNumber      String?
   name             String
   city             String?
+  /// Coordonnées X / Y (Lambert Merchich), pour topoX
+  coordX           String?
+  coordY           String?
   /// neuf | seconde_main
   condition        String?
   description      String?
@@ -545,6 +582,7 @@ model Payment {
   operationNo   String?
   bank          String?
   payerName     String?
+  cashAccountId String?
   createdAt     DateTime @default(now())
 }
 
@@ -602,6 +640,7 @@ model WorkforcePayrollRecord {
   amountPaid  Float     @default(0)
   remaining   Float     @default(0)
   paymentMode String?
+  cashAccountId String?
   status      String    @default("pending")
   paidAt      DateTime?
   remark      String?
@@ -802,6 +841,7 @@ model PurchasePayment {
   amount     Float
   mode       String?
   reference  String?
+  cashAccountId String?
   remark     String?
   createdBy  String?
   createdAt  DateTime @default(now())
@@ -824,6 +864,9 @@ model Chantier {
   workspaceId     String   @default("demo")
   name         String
   address      String?
+  /// Coordonnées X / Y (Lambert Merchich), pour topoX
+  coordX       String?
+  coordY       String?
   startDate    DateTime?
   workerCount  Int      @default(0)
   managerName  String?
@@ -953,6 +996,9 @@ model SubcontractorPayment {
   /// avance | situation | solde
   kind            String   @default("avance")
   paymentMode     String?
+  cashAccountId   String?
+  /// Référence du règlement (chèque, virement…)
+  reference       String?
   date            DateTime @default(now())
   remark          String?
   createdAt       DateTime @default(now())
@@ -1418,6 +1464,10 @@ model ArchiveEntry {
   recipient   String?
   category    String?
   direction   String?  @default("entrant")
+  /// papier | bureau | reponse — les anciennes lignes restent « bureau »
+  kind        String?  @default("bureau")
+  /// Code facultatif de 6 chiffres
+  accessCode  String?
   filePath    String?
   remark      String?
   emailTo     String?

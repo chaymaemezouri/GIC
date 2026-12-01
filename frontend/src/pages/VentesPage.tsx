@@ -31,7 +31,7 @@ type Sale = {
   totalPaid: number;
   remaining: number;
   pending?: boolean;
-  client: { id: string; firstName: string; lastName: string; reference: string };
+  client: { id: string; firstName: string; lastName: string; reference: string; phone1?: string | null; phone2?: string | null };
   coClients?: PartyPerson[];
   property: { id: string; name: string; reference: string };
   _count?: { schedules?: number };
@@ -125,6 +125,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
   const [statusFilter, setStatusFilter] = useState(embedded ? '' : (searchParams.get('status') || ''));
   const [payFilter, setPayFilter] = useState(embedded ? '' : (searchParams.get('pay') || ''));
   const [modeFilter, setModeFilter] = useState(embedded ? '' : (searchParams.get('mode') || ''));
+  const [planFilter, setPlanFilter] = useState(embedded ? '' : (searchParams.get('plan') || ''));
   const [clientFilter, setClientFilter] = useState(embedded ? '' : (searchParams.get('clientId') || ''));
   const [propertyFilter, setPropertyFilter] = useState(embedded ? '' : (searchParams.get('propertyId') || ''));
   const [clientProperties, setClientProperties] = useState<{ id: string; reference: string; name: string }[]>([]);
@@ -143,7 +144,8 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
   const [form, setForm] = useState<SaleFormData>(emptySaleForm());
   const [payForm, setPayForm] = useState({
     amount: '',
-    operationType: 'especes',
+    date: '',
+    operationType: 'especes', cashAccountId: '',
     payerName: '',
     bank: '',
     nature: 'acompte',
@@ -155,7 +157,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
   const [error, setError] = useState('');
   const selection = useRowSelection<Sale>();
 
-  function buildStatsQuery(overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; pay?: string; mode?: string }) {
+  function buildStatsQuery(overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; pay?: string; mode?: string; plan?: string }) {
     const qs = new URLSearchParams();
     const qVal = overrides?.q !== undefined ? overrides.q : q;
     const status = overrides?.status !== undefined ? overrides.status : statusFilter;
@@ -163,10 +165,12 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
     const propertyId = overrides?.propertyId !== undefined ? overrides.propertyId : propertyFilter;
     const pay = overrides?.pay !== undefined ? overrides.pay : payFilter;
     const mode = overrides?.mode !== undefined ? overrides.mode : modeFilter;
+    const plan = overrides?.plan !== undefined ? overrides.plan : planFilter;
     if (qVal) qs.set('q', qVal);
     if (status) qs.set('status', status);
     if (pay) qs.set('pay', pay);
     if (mode) qs.set('mode', mode);
+    if (plan) qs.set('plan', plan);
     if (clientId) qs.set('clientId', clientId);
     if (propertyId) qs.set('propertyId', propertyId);
     if (projectId) qs.set('projectId', projectId);
@@ -175,7 +179,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
 
   function buildListQuery(
     pageNum = page,
-    overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; pay?: string; mode?: string; sort?: string; order?: SortOrder },
+    overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; pay?: string; mode?: string; plan?: string; sort?: string; order?: SortOrder },
   ) {
     const qVal = overrides?.q !== undefined ? overrides.q : q;
     const status = overrides?.status !== undefined ? overrides.status : statusFilter;
@@ -183,6 +187,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
     const propertyId = overrides?.propertyId !== undefined ? overrides.propertyId : propertyFilter;
     const pay = overrides?.pay !== undefined ? overrides.pay : payFilter;
     const mode = overrides?.mode !== undefined ? overrides.mode : modeFilter;
+    const plan = overrides?.plan !== undefined ? overrides.plan : planFilter;
     const sortVal = overrides?.sort !== undefined ? overrides.sort : sort;
     const orderVal = overrides?.order !== undefined ? overrides.order : order;
     const qs = new URLSearchParams();
@@ -190,6 +195,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
     if (status) qs.set('status', status);
     if (pay) qs.set('pay', pay);
     if (mode) qs.set('mode', mode);
+    if (plan) qs.set('plan', plan);
     if (clientId) qs.set('clientId', clientId);
     if (propertyId) qs.set('propertyId', propertyId);
     if (projectId) qs.set('projectId', projectId);
@@ -202,13 +208,14 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
 
   function syncUrl(
     pageNum = page,
-    overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; pay?: string; mode?: string; sort?: string; order?: SortOrder },
+    overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; pay?: string; mode?: string; plan?: string; sort?: string; order?: SortOrder },
   ) {
     if (embedded) return;
     const qVal = overrides?.q !== undefined ? overrides.q : q;
     const status = overrides?.status !== undefined ? overrides.status : statusFilter;
     const pay = overrides?.pay !== undefined ? overrides.pay : payFilter;
     const mode = overrides?.mode !== undefined ? overrides.mode : modeFilter;
+    const plan = overrides?.plan !== undefined ? overrides.plan : planFilter;
     const clientId = overrides?.clientId !== undefined ? overrides.clientId : clientFilter;
     const propertyId = overrides?.propertyId !== undefined ? overrides.propertyId : propertyFilter;
     const sortVal = overrides?.sort !== undefined ? overrides.sort : sort;
@@ -218,6 +225,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
     if (status) qs.set('status', status);
     if (pay) qs.set('pay', pay);
     if (mode) qs.set('mode', mode);
+    if (plan) qs.set('plan', plan);
     if (clientId) qs.set('clientId', clientId);
     if (propertyId) qs.set('propertyId', propertyId);
     if (sortVal !== 'createdAt') qs.set('sort', sortVal);
@@ -235,7 +243,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
 
   function load(
     pageNum = page,
-    overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; pay?: string; mode?: string; sort?: string; order?: SortOrder },
+    overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; pay?: string; mode?: string; plan?: string; sort?: string; order?: SortOrder },
   ) {
     setLoading(true);
     setError('');
@@ -246,6 +254,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
       propertyId: overrides?.propertyId,
       pay: overrides?.pay,
       mode: overrides?.mode,
+      plan: overrides?.plan,
     });
     Promise.all([
       api<PaginatedResponse<Sale>>(`/transactions/sales?${buildListQuery(pageNum, overrides)}`),
@@ -351,7 +360,9 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
       const fd = new FormData();
       fd.append('saleId', payOpen);
       fd.append('amount', payForm.amount);
+      if (payForm.date) fd.append('date', payForm.date);
       fd.append('operationType', payForm.operationType);
+      if (payForm.cashAccountId) fd.append('cashAccountId', payForm.cashAccountId);
       fd.append('nature', payForm.nature || 'acompte');
       if (payForm.payerName) fd.append('payerName', payForm.payerName);
       if (payForm.bank) fd.append('bank', payForm.bank);
@@ -360,7 +371,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
       if (payForm.proof) fd.append('proof', payForm.proof);
       await uploadForm('/transactions/payments', fd);
       setPayOpen(null);
-      setPayForm({ amount: '', operationType: 'especes', payerName: '', bank: '', nature: 'acompte', operationNo: '', internalRef: '', proof: null });
+      setPayForm({ amount: '', date: '', operationType: 'especes', cashAccountId: '', payerName: '', bank: '', nature: 'acompte', operationNo: '', internalRef: '', proof: null });
       load(page);
       onChanged?.();
     } catch (err) {
@@ -395,10 +406,13 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
         [t('listPrint.status'), statusFilter && statusFilters.find((f) => f.id === statusFilter)?.label],
         [t('siteOps.paymentOverdue'), payFilter === 'retard' ? t('siteOps.paymentOverdue') : ''],
         [t('fields.paymentMode'), modeFilters.find((f) => f.id === modeFilter)?.label || ''],
+        [t('fields.salePaymentPlan'), planFilters.find((f) => f.id === planFilter)?.label || ''],
       ],
       columns: [
         { label: t('columns.ref'), value: (s) => s.reference },
         { label: t('columns.client'), value: (s) => partyLabel(s.client, s.coClients) },
+        { label: t('fields.phone1'), value: (s) => [s.client.phone1, ...(s.coClients || []).map((c) => c.phone1)].filter(Boolean).join(' / '), optional: true },
+        { label: t('fields.phone2'), value: (s) => [s.client.phone2, ...(s.coClients || []).map((c) => c.phone2)].filter(Boolean).join(' / '), optional: true },
         { label: t('columns.property'), value: (s) => s.property.name },
         { label: t('columns.netPrice'), value: (s) => formatMad(s.netPrice), align: 'right', total: (rows) => formatMad(rows.reduce((sum, s) => sum + Number(s.netPrice || 0), 0)) },
         { label: t('columns.paid'), value: (s) => formatMad(s.totalPaid), align: 'right', total: (rows) => formatMad(rows.reduce((sum, s) => sum + Number(s.totalPaid || 0), 0)) },
@@ -433,7 +447,13 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
     ...PAYMENT_MODE_OPTIONS.map((option) => ({ id: option.value, label: t(option.labelKey) })),
   ];
 
-  const hasActiveFilters = !!statusFilter || !!payFilter || !!modeFilter || !!clientFilter || !!propertyFilter || !!q;
+  const planFilters = [
+    { id: '', label: t('common.allPaymentPlans') },
+    { id: 'avance', label: t('tabs.paymentByAdvance') },
+    { id: 'echeancier', label: t('tabs.paymentBySchedule') },
+  ];
+
+  const hasActiveFilters = !!statusFilter || !!payFilter || !!modeFilter || !!planFilter || !!clientFilter || !!propertyFilter || !!q;
   const propertyChoices = clientFilter && clientProperties.length > 0 ? clientProperties : properties;
 
   const headerActions = (
@@ -522,6 +542,16 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
                 className="w-56 shrink-0"
               />
             )}
+            <MacSelect
+              value={planFilter}
+              onChange={(v) => {
+                setPlanFilter(v);
+                setPage(1);
+                load(1, { plan: v });
+              }}
+              options={planFilters.map((f) => ({ value: f.id, label: f.label }))}
+              className="w-52 shrink-0"
+            />
             <MacSelect
               value={sort}
               onChange={(v) => {
@@ -616,6 +646,24 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
                       {modeFilter === f.id && <Check size={13} strokeWidth={2.5} className="mac-filter-menu-check" />}
                     </button>
                   ))}
+                  <div className="mac-filter-menu-sep" />
+                  <p className="mac-filter-menu-section">{t('fields.salePaymentPlan')}</p>
+                  {planFilters.map((f) => (
+                    <button
+                      key={f.id || 'all-plan'}
+                      type="button"
+                      role="menuitem"
+                      className={`mac-filter-menu-item${planFilter === f.id ? ' mac-filter-menu-item-active' : ''}`}
+                      onClick={() => {
+                        setPlanFilter(f.id);
+                        setPage(1);
+                        load(1, { plan: f.id });
+                      }}
+                    >
+                      <span>{f.label}</span>
+                      {planFilter === f.id && <Check size={13} strokeWidth={2.5} className="mac-filter-menu-check" />}
+                    </button>
+                  ))}
                   {hasActiveFilters && (
                     <>
                       <div className="mac-filter-menu-sep" />
@@ -626,11 +674,12 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
                           setStatusFilter('');
                           setPayFilter('');
                           setModeFilter('');
+                          setPlanFilter('');
                           setClientFilter('');
                           setPropertyFilter('');
                           setQ('');
                           setPage(1);
-                          load(1, { q: '', status: '', pay: '', mode: '', clientId: '', propertyId: '' });
+                          load(1, { q: '', status: '', pay: '', mode: '', plan: '', clientId: '', propertyId: '' });
                           setShowFilters(false);
                         }}
                       >
@@ -776,6 +825,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
       >
         <form id="pay-form" onSubmit={addPayment} className="grid gap-3">
           <Input label={t('fields.amountMadRequired')} required type="number" min="0" step="0.01" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} />
+          <Input label={`${t('fields.paymentDate')} *`} required type="date" value={payForm.date} onChange={(e) => setPayForm({ ...payForm, date: e.target.value })} />
           <Select label={t('fields.nature')} value={payForm.nature} onChange={(e) => setPayForm({ ...payForm, nature: e.target.value })}>
             <option value="acompte">{t('fields.paymentNatureAdvance')}</option>
             <option value="echeance">{t('fields.paymentNatureInstallment')}</option>

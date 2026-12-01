@@ -6,9 +6,12 @@ import {
   HardHat, Layers, Wallet, Info as InfoIcon, Package, Upload, Plus, User, UserCheck, Building2, Receipt, ClipboardCheck, BadgeCheck,
 } from 'lucide-react';
 import { api, fetchSupplierList, fetchChantierList, formatDate, formatDateTime, formatMad, openPrintUrl, uploadForm } from '../lib/api';
+import { recordPrint } from '../lib/printLog';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { Btn, Card, Input, KpiCard, MacActionBtn, Modal, Select, TableWrap, Td, Textarea, Th, PageBackLink } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import { useI18n } from '../i18n/I18nContext';
+import { BankAccountField } from '../components/BankAccountField';
 import { DocumentFileActions } from '../components/DocumentScanner';
 import { EntityDocChecklist } from '../components/EntityDocChecklist';
 import { requestPdfPreview } from '../components/PdfPreview';
@@ -64,7 +67,7 @@ export default function AchatDetailPage() {
   const [docError, setDocError] = useState('');
 
   const [payOpen, setPayOpen] = useState(false);
-  const [payForm, setPayForm] = useState({ kind: 'complement', date: today(), amount: '', mode: 'virement', reference: '', remark: '' });
+  const [payForm, setPayForm] = useState({ kind: 'complement', date: '', amount: '', mode: 'virement', cashAccountId: '', reference: '', remark: '' });
   const [payError, setPayError] = useState('');
 
   function load() {
@@ -144,7 +147,7 @@ export default function AchatDetailPage() {
   const isArchived = p.status === 'archive';
   const canDeliver = ['soumis', 'livre'].includes(p.status);
   const canPay = !['paye', 'archive'].includes(p.status) && p.totals.remaining > 0.009;
-  const lockedPayments = ['paye', 'archive'].includes(p.status);
+  const lockedPayments = statusIndex(p.status) >= statusIndex('paye');
 
   async function run<T>(fn: () => Promise<T>) {
     setBusy(true);
@@ -177,9 +180,10 @@ export default function AchatDetailPage() {
     const remaining = p.totals.remaining;
     setPayForm({
       kind: kind || (p.payments.length === 0 && isDraft ? 'avance' : 'solde'),
-      date: today(),
+      date: '',
       amount: String(remaining),
       mode: p.advanceMode || 'virement',
+      cashAccountId: '',
       reference: '',
       remark: '',
     });
@@ -365,6 +369,14 @@ export default function AchatDetailPage() {
       setPayError(t('purchase.payments.errorAmount'));
       return;
     }
+    if (!payForm.date) {
+      setPayError('La date du paiement est obligatoire');
+      return;
+    }
+    if (!payForm.cashAccountId) {
+      setPayError(t('fields.selectBankAccount'));
+      return;
+    }
     if (amount > p.totals.remaining + 0.009) {
       setPayError(t('purchase.payments.errorTooHigh', { amount: formatAmount(p.totals.remaining) }));
       return;
@@ -464,12 +476,12 @@ export default function AchatDetailPage() {
               {t('purchase.detail.back')}
             </Btn>
           )}
-          <Btn variant="secondary" icon={Printer} onClick={() => openPrintUrl(`/achats/purchases/${id}/print/bon_commande`)}>
+          <Btn variant="secondary" icon={Printer} onClick={() => { openPrintUrl(`/achats/purchases/${id}/print/bon_commande`); if (id) recordPrint('Bon de commande', [{ entity: 'Purchase', id }]); }}>
             {t('purchase.actions.printOrder')}
           </Btn>
           <div className="mac-action-group ml-0.5">
             {p.deliveries.length > 0 && (
-              <MacActionBtn icon={ClipboardCheck} tone="teal" title={t('purchase.actions.printReception')} onClick={() => openPrintUrl(`/achats/purchases/${id}/print/bon_reception`)} />
+              <MacActionBtn icon={ClipboardCheck} tone="teal" title={t('purchase.actions.printReception')} onClick={() => { openPrintUrl(`/achats/purchases/${id}/print/bon_reception`); if (id) recordPrint('Bon de réception', [{ entity: 'Purchase', id }]); }} />
             )}
             {!isArchived && <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={openEdit} />}
             <MacActionBtn
@@ -604,8 +616,8 @@ export default function AchatDetailPage() {
                   <ChainStep done={!!p.supplier} label={t('purchase.chain.supplier')} value={p.supplier?.companyName || '—'} />
                   <ChainStep done={p.lines.length > 0} label={t('purchase.chain.products')} value={t('purchase.list.productsCount', { count: p.lines.length })} />
                   <ChainStep done={p.deliveryStatus === 'livre'} partial={p.deliveryStatus === 'partiel'} label={t('purchase.chain.deliveries')} value={`${p.deliveries.length} · ${t(`purchase.delivery.${p.deliveryStatus}`)}`} />
-                  <ChainStep done={p.checks.hasInvoice} label={t('purchase.chain.invoices')} value={String(docsByType.facture_fournisseur || docsByType.facture || 0)} />
                   <ChainStep done={p.paymentStatus === 'paye'} partial={p.paymentStatus === 'partiel'} label={t('purchase.chain.payments')} value={`${p.payments.length} · ${t(`purchase.payment.${p.paymentStatus}`)}`} />
+                  <ChainStep done={p.checks.hasInvoice} label={t('purchase.chain.invoices')} value={String(docsByType.facture_fournisseur || docsByType.facture || 0)} />
                 </ol>
                 {budget != null && budget > 0 && (
                   <p className="text-[11px] text-gic-muted mt-3">
@@ -966,6 +978,7 @@ export default function AchatDetailPage() {
 
         {tab === 'historique' && (
           <div className="space-y-4 mt-1">
+            <PrintHistory rows={auditLogs} entity="Purchase" entityId={id} onRefresh={loadHistory} />
             {p.history.length === 0 ? (
               <p className="text-[12px] text-gic-muted py-4 text-center">{t('msg.emptyWorkflowSteps')}</p>
             ) : (
@@ -992,7 +1005,7 @@ export default function AchatDetailPage() {
                 </tbody>
               </TableWrap>
             )}
-            {auditLogs.length > 0 && (
+            {auditLogs.filter((h) => !isPrintLog(h)).length > 0 && (
               <>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-gic-muted pt-2">{t('detail.auditLog')}</p>
                 <TableWrap mac>
@@ -1005,7 +1018,7 @@ export default function AchatDetailPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {auditLogs.map((h) => (
+                    {auditLogs.filter((h) => !isPrintLog(h)).map((h) => (
                       <tr key={h.id}>
                         <Td mac className="text-[11px]">{new Date(h.createdAt).toLocaleString('fr-MA')}</Td>
                         <Td mac className="capitalize">{h.action}</Td>
@@ -1158,8 +1171,12 @@ export default function AchatDetailPage() {
               <option key={k} value={k}>{t(`purchase.kind.${k}`)}</option>
             ))}
           </Select>
-          <Input label={t('purchase.payments.date')} type="date" value={payForm.date} onChange={(e) => setPayForm({ ...payForm, date: e.target.value })} />
+          <Input label={`${t('fields.paymentDate')} *`} required type="date" value={payForm.date} onChange={(e) => setPayForm({ ...payForm, date: e.target.value })} />
           <Input label={`${t('common.amount')} *`} type="number" min="0" step="0.01" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} />
+          <BankAccountField
+            value={payForm.cashAccountId}
+            onChange={(cashAccountId) => setPayForm({ ...payForm, cashAccountId })}
+          />
           <Select label={`${t('purchase.payments.mode')} *`} value={payForm.mode} onChange={(e) => setPayForm({ ...payForm, mode: e.target.value })}>
             {PURCHASE_PAYMENT_MODES.map((m) => (
               <option key={m} value={m}>{t(`purchase.mode.${m}`)}</option>

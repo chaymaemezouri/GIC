@@ -36,6 +36,7 @@ export default function AuditDetailPage() {
     if (!item) return;
     requestPrintChoice({
       title: `Audit — ${item.action}`,
+      targets: item.entity && item.entityId ? [{ entity: item.entity, id: item.entityId }] : undefined,
       sections: [
         {
           id: 'infos',

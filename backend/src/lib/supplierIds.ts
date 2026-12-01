@@ -11,7 +11,7 @@ export function parseIce(value: unknown, required = false): { ice: string | null
     return required ? { ice: null, error: "L'ICE est obligatoire" } : { ice: null, error: null };
   }
   if (digits === '0') return { ice: '0', error: null };
-  if (digits.length !== ICE_DIGITS) return { ice: null, error: "L'ICE n'est pas complet" };
+  if (digits.length !== ICE_DIGITS) return { ice: null, error: "L'ICE doit contenir 15 chiffres, ou 0" };
   return { ice: digits, error: null };
 }
 

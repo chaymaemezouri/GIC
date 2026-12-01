@@ -157,6 +157,7 @@ export async function printDocumentFiche(doc: DocEntity, t: TranslateFn = tStati
   requestPrintChoice({
     title: t('docs.printTitle'),
     subtitle: doc.name,
+    targets: doc.id ? [{ entity: 'Document', id: doc.id }] : undefined,
     sections: [{ id: 'infos', label: t('tabs.informations'), html: bodyHtml }],
   });
 }

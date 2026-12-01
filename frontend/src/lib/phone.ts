@@ -1,5 +1,5 @@
 export const DEFAULT_DIAL = '+212';
-export const PHONE_LOCAL_MAX = 12;
+export const PHONE_LOCAL_MAX = 9;
 
 export const DIAL_CODES = [
   { code: '+212', fr: 'Maroc', en: 'Morocco', ar: 'المغرب' },

@@ -31,6 +31,9 @@ import { migrateLegacyPurchases } from './lib/purchaseWorkflow.js';
 import { migrateEnginFleet } from './lib/enginCosts.js';
 import { prisma } from './lib/prisma.js';
 import { cinDuplicateResponse } from './lib/uniqueness.js';
+import { phoneFieldsError } from './lib/phone.js';
+import { PhoneDuplicateError } from './lib/phoneUnique.js';
+import { IceError } from './lib/iceUnique.js';
 import { ensureWorkspaceColumns } from './lib/workspace.js';
 import { backfillOfficeCashFromPayments } from './lib/cashSync.js';
 
@@ -53,6 +56,12 @@ app.use(
   })
 );
 app.use(express.json({ limit: '10mb' }));
+app.use((req, res, next) => {
+  if (req.method !== 'POST' && req.method !== 'PUT' && req.method !== 'PATCH') return next();
+  const error = phoneFieldsError(req.body);
+  if (error) return res.status(400).json({ message: error });
+  next();
+});
 // Le plugin PDF du navigateur laisse la page blanche. Une navigation vers un PDF
 // ouvre l’aperçu de l’application, qui dessine les pages lui-même.
 function redirectPdfNavigation(req: express.Request, res: express.Response, next: express.NextFunction) {
@@ -142,6 +151,7 @@ app.use('/api/caisse-bureau', officeCashRoutes);
 app.use('/api', miscRoutes);
 
 app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  if (err instanceof PhoneDuplicateError || err instanceof IceError) return res.status(400).json({ message: err.message });
   const duplicateCin = cinDuplicateResponse(err);
   if (duplicateCin) return res.status(400).json(duplicateCin);
   console.error(err);
@@ -157,6 +167,7 @@ const DELIVERY_COLUMNS = [
   'ALTER TABLE "Agent" ADD COLUMN rib TEXT',
   'ALTER TABLE "Reconnu" ADD COLUMN bankName TEXT',
   'ALTER TABLE "Reconnu" ADD COLUMN rib TEXT',
+  'ALTER TABLE "Reconnu" ADD COLUMN identityNumber TEXT',
   'ALTER TABLE "Entreprise" ADD COLUMN bankName TEXT',
   'ALTER TABLE "Entreprise" ADD COLUMN rib TEXT',
   'ALTER TABLE "Mandant" ADD COLUMN bankName TEXT',
@@ -167,7 +178,44 @@ const DELIVERY_COLUMNS = [
   'ALTER TABLE "OfficeCashMovement" ADD COLUMN sourceType TEXT',
   'ALTER TABLE "OfficeCashMovement" ADD COLUMN sourceId TEXT',
   'ALTER TABLE "OfficeCashMovement" ADD COLUMN sourceParent TEXT',
+  'ALTER TABLE "OfficeCashMovement" ADD COLUMN accountId TEXT',
+  'ALTER TABLE "OfficeCashMovement" ADD COLUMN mode TEXT',
+  'ALTER TABLE "OfficeCashMovement" ADD COLUMN balanceAccountId TEXT',
+  'ALTER TABLE "Payment" ADD COLUMN cashAccountId TEXT',
+  'ALTER TABLE "PurchasePayment" ADD COLUMN cashAccountId TEXT',
+  'ALTER TABLE "WorkforcePayrollRecord" ADD COLUMN cashAccountId TEXT',
+  'ALTER TABLE "InternalStaffSalaryRecord" ADD COLUMN cashAccountId TEXT',
+  'ALTER TABLE "SubcontractorPayment" ADD COLUMN cashAccountId TEXT',
+  `CREATE TABLE IF NOT EXISTS "OfficeCashAccount" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "workspaceId" TEXT NOT NULL DEFAULT 'demo',
+    "name" TEXT NOT NULL,
+    "isActive" INTEGER NOT NULL DEFAULT 1,
+    "remark" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
   'ALTER TABLE "InternalStaffSalaryRecord" ADD COLUMN paymentMode TEXT',
+  'ALTER TABLE "SubcontractorPayment" ADD COLUMN reference TEXT',
+  'ALTER TABLE "Bloc" ADD COLUMN surface REAL',
+  'ALTER TABLE "Bloc" ADD COLUMN maxHeight REAL',
+  'ALTER TABLE "Bloc" ADD COLUMN remark TEXT',
+  'ALTER TABLE "Lot" ADD COLUMN surface REAL',
+  'ALTER TABLE "Lot" ADD COLUMN maxHeight REAL',
+  'ALTER TABLE "Lot" ADD COLUMN remark TEXT',
+  'ALTER TABLE "Floor" ADD COLUMN surface REAL',
+  'ALTER TABLE "Floor" ADD COLUMN maxHeight REAL',
+  'ALTER TABLE "Floor" ADD COLUMN remark TEXT',
+  'ALTER TABLE "Location" ADD COLUMN coordX TEXT',
+  'ALTER TABLE "Location" ADD COLUMN coordY TEXT',
+  'ALTER TABLE "Project" ADD COLUMN coordX TEXT',
+  'ALTER TABLE "Project" ADD COLUMN coordY TEXT',
+  'ALTER TABLE "Property" ADD COLUMN coordX TEXT',
+  'ALTER TABLE "Property" ADD COLUMN coordY TEXT',
+  'ALTER TABLE "Chantier" ADD COLUMN coordX TEXT',
+  'ALTER TABLE "Chantier" ADD COLUMN coordY TEXT',
+  'ALTER TABLE "ArchiveEntry" ADD COLUMN kind TEXT DEFAULT \'bureau\'',
+  'ALTER TABLE "ArchiveEntry" ADD COLUMN accessCode TEXT',
 ];
 
 async function ensureDeliveryColumns(client: typeof prisma) {

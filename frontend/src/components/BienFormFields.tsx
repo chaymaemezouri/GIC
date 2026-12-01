@@ -6,6 +6,7 @@ import { occupancyForDeal, occupancyStatusOf, propertyDealOf } from '../lib/prop
 import { Input, Select } from './ui';
 import { ClientFormPicker } from './ClientFormPicker';
 import { FormPhotoField, emptyPhotoFields, photoFieldsFrom } from './FormPhotoField';
+import { PlaceMapFields } from './PlaceMapFields';
 
 export type BienFormData = {
   name: string;
@@ -20,6 +21,8 @@ export type BienFormData = {
   projectId: string;
   floorId: string;
   titleNumber: string;
+  coordX: string;
+  coordY: string;
   description: string;
   contractualDesc: string;
   photoFile: File | null;
@@ -40,10 +43,21 @@ export function emptyBienForm(): BienFormData {
     projectId: '',
     floorId: '',
     titleNumber: '',
+    coordX: '',
+    coordY: '',
     description: '',
     contractualDesc: '',
     ...emptyPhotoFields(),
   };
+}
+
+/** Clé i18n du message à afficher, ou vide si le formulaire peut partir. */
+export function bienFormIssueKey(form: BienFormData): string {
+  if (!form.name.trim()) return 'msg.propertyNameRequired';
+  if (!form.projectId) return 'msg.propertyProjectRequired';
+  if (!form.floorId) return 'msg.propertyFloorRequired';
+  if ((form.status === 'vendu' || form.status === 'loué') && !form.clientId) return 'msg.propertyClientRequired';
+  return '';
 }
 
 export function bienToForm(p: Record<string, unknown>): BienFormData {
@@ -61,6 +75,8 @@ export function bienToForm(p: Record<string, unknown>): BienFormData {
     projectId: String(p.projectId || ''),
     floorId: String(p.floorId || ''),
     titleNumber: String(p.titleNumber || ''),
+    coordX: String(p.coordX || ''),
+    coordY: String(p.coordY || ''),
     description: String(p.description || ''),
     contractualDesc: String(p.contractualDesc || ''),
     ...photoFieldsFrom(p as { photo?: string | null }),
@@ -191,15 +207,22 @@ export function BienFormFields({
     () => blocs.find((b) => b.id === blocId)?.lots || [],
     [blocs, blocId],
   );
-  const cascadeFloors = useMemo(
-    () => (lots.find((l) => l.id === lotId)?.floors || []).map((f) => ({
-      id: f.id,
-      label: f.name,
-    })),
-    [lots, lotId],
-  );
+  const projectFloors = useMemo(() => {
+    const filtered = tranches
+      .filter((tranche) => !trancheId || tranche.id === trancheId)
+      .map((tranche) => ({
+        ...tranche,
+        blocs: (tranche.blocs || [])
+          .filter((bloc) => !blocId || bloc.id === blocId)
+          .map((bloc) => ({
+            ...bloc,
+            lots: (bloc.lots || []).filter((lot) => !lotId || lot.id === lotId),
+          })),
+      }));
+    return flattenProjectFloors({ tranches: filtered }, t);
+  }, [tranches, trancheId, blocId, lotId, t]);
 
-  const floors = cascade && form.projectId ? cascadeFloors : floorsProp;
+  const floors = cascade && form.projectId ? projectFloors : floorsProp;
   const loadingFloors = cascade ? loadingTree : loadingFloorsProp;
   const shownStatus = occupancyStatusOf({ type: form.type, status: form.status });
 
@@ -223,6 +246,7 @@ export function BienFormFields({
         value={form.type}
         onChange={(e) => {
           const type = e.target.value;
+          if (type === 'location' && occupancyForDeal('vente', form.status) === 'vendu') return;
           setForm({
             ...form,
             type,
@@ -232,7 +256,7 @@ export function BienFormFields({
         }}
       >
         <option value="vente">{t('status.forSale')}</option>
-        <option value="location">{t('status.forRent')}</option>
+        <option value="location" disabled={occupancyForDeal('vente', form.status) === 'vendu'}>{t('status.forRent')}</option>
       </Select>
       <Select
         label={t('fields.status')}
@@ -279,6 +303,7 @@ export function BienFormFields({
           <p className="sm:col-span-2 text-[11px] font-semibold text-gic-violet uppercase tracking-wide pt-1">
             {t('fields.sectionHierarchy')} *
           </p>
+          <p className="sm:col-span-2 -mt-2 text-[11px] text-gic-muted">{t('fields.hierarchyFilterHint')}</p>
           <Select
             label={t('fields.localization')}
             value={locationId}
@@ -308,7 +333,7 @@ export function BienFormFields({
       ) : (
         <Select
           label={`${t('fields.project')} *`}
-          required
+          searchable={false}
           value={form.projectId}
           onChange={(e) => {
             setForm({ ...form, projectId: e.target.value, floorId: '' });
@@ -328,8 +353,7 @@ export function BienFormFields({
       {cascade && form.projectId && (
         <>
           <Select
-            label={`${t('fields.tranche')} *`}
-            required
+            label={t('fields.tranche')}
             value={trancheId}
             onChange={(e) => {
               setTrancheId(e.target.value);
@@ -345,8 +369,7 @@ export function BienFormFields({
             ))}
           </Select>
           <Select
-            label={`${t('fields.bloc')} *`}
-            required
+            label={t('fields.bloc')}
             value={blocId}
             onChange={(e) => {
               setBlocId(e.target.value);
@@ -360,8 +383,7 @@ export function BienFormFields({
             ))}
           </Select>
           <Select
-            label={`${t('fields.lot')} *`}
-            required
+            label={t('fields.lot')}
             value={lotId}
             onChange={(e) => {
               setLotId(e.target.value);
@@ -384,18 +406,22 @@ export function BienFormFields({
           </p>
         </div>
       ) : (
-        <Select
-          label={`${t('fields.floorHierarchy')} *`}
-          required
-          value={form.floorId}
-          onChange={(e) => setForm({ ...form, floorId: e.target.value })}
-          disabled={loadingFloors}
-        >
-          <option value="">{loadingFloors ? t('common.loading') : '—'}</option>
-          {(cascade ? cascadeFloors : floors).map((f) => (
-            <option key={f.id} value={f.id}>{f.label}</option>
-          ))}
-        </Select>
+        <div>
+          <Select
+            label={`${t('fields.floorHierarchy')} *`}
+            value={form.floorId}
+            onChange={(e) => setForm({ ...form, floorId: e.target.value })}
+            disabled={loadingFloors}
+          >
+            <option value="">{loadingFloors ? t('common.loading') : '—'}</option>
+            {floors.map((f) => (
+              <option key={f.id} value={f.id}>{f.label}</option>
+            ))}
+          </Select>
+          {cascade && form.projectId && !loadingFloors && floors.length === 0 && (
+            <p className="mt-1 text-[11px] text-gic-coral">{t('fields.noFloorInProject')}</p>
+          )}
+        </div>
       )}
 
       <p className="sm:col-span-2 text-[11px] font-semibold text-gic-violet uppercase tracking-wide pt-1">{t('fields.sectionCharacteristics')}</p>
@@ -406,6 +432,12 @@ export function BienFormFields({
       <p className="sm:col-span-2 text-[11px] font-semibold text-gic-violet uppercase tracking-wide pt-1">{t('fields.sectionDescriptions')}</p>
       <Input className="sm:col-span-2" label={t('fields.description')} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
       <Input className="sm:col-span-2" label={t('fields.contractualDescription')} value={form.contractualDesc} onChange={(e) => setForm({ ...form, contractualDesc: e.target.value })} />
+      <PlaceMapFields
+        coordX={form.coordX}
+        coordY={form.coordY}
+        name={form.name}
+        onChange={(next) => setForm({ ...form, ...next })}
+      />
     </div>
   );
 }

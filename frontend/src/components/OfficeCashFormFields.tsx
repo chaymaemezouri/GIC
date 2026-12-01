@@ -1,6 +1,6 @@
-import { Upload } from 'lucide-react';
 import { useI18n, tStatic } from '../i18n/I18nContext';
 import type { TranslateFn } from '../i18n/types';
+import { BankAccountField } from './BankAccountField';
 import { DocumentFileActions } from './DocumentScanner';
 import { Input, Select, Textarea } from './ui';
 
@@ -17,24 +17,26 @@ export function officePurposeLabel(purpose: string | null | undefined, t: Transl
   return key ? t(key) : purpose;
 }
 
-/** @deprecated Prefer officePurposeLabel(purpose, t) */
-export const OFFICE_PURPOSE_LABELS: Record<string, string> = {
-  get chantier() { return tStatic('fields.purposeChantier'); },
-  get travail() { return tStatic('fields.purposeTravail'); },
-  get aleatoire() { return tStatic('fields.purposeAleatoire'); },
-  get alimentation() { return tStatic('fields.purposeAlimentation'); },
+export function officeCashModeLabel(mode: string | null | undefined, t: TranslateFn = tStatic) {
+  if (mode === 'cheque') return t('fields.modeCheck');
+  if (mode === 'especes') return t('fields.modeCash');
+  return '—';
+}
+
+export type OfficeCashAccountOption = {
+  id: string;
+  name: string;
+  isActive?: boolean;
+  solde?: number;
 };
 
 export type OfficeCashFormData = {
   direction: 'entree' | 'sortie';
+  mode: string;
+  accountId: string;
+  balanceAccountId: string;
   amount: string;
-  purpose: string;
   designation: string;
-  workLabel: string;
-  reconnuId: string;
-  /** Nom libre si la personne n'est pas dans la liste */
-  reconnuName: string;
-  chantierId: string;
   remark: string;
   date: string;
   proof: File | null;
@@ -43,13 +45,11 @@ export type OfficeCashFormData = {
 export function emptyOfficeCashForm(): OfficeCashFormData {
   return {
     direction: 'sortie',
+    mode: 'especes',
+    accountId: '',
+    balanceAccountId: '',
     amount: '',
-    purpose: 'travail',
     designation: '',
-    workLabel: '',
-    reconnuId: '',
-    reconnuName: '',
-    chantierId: '',
     remark: '',
     date: new Date().toISOString().slice(0, 10),
     proof: null,
@@ -57,15 +57,14 @@ export function emptyOfficeCashForm(): OfficeCashFormData {
 }
 
 export function officeCashToForm(m: Record<string, unknown>): OfficeCashFormData {
+  const direction = m.direction === 'entree' ? 'entree' : 'sortie';
   return {
-    direction: (m.direction === 'entree' ? 'entree' : 'sortie') as 'entree' | 'sortie',
+    direction,
+    mode: direction === 'sortie' ? 'especes' : String(m.mode || 'especes'),
+    accountId: String(m.accountId || ''),
+    balanceAccountId: String(m.balanceAccountId || ''),
     amount: m.amount != null ? String(m.amount) : '',
-    purpose: String(m.purpose || 'travail'),
     designation: String(m.designation || ''),
-    workLabel: String(m.workLabel || ''),
-    reconnuId: String(m.reconnuId || ''),
-    reconnuName: String(m.reconnuName || ''),
-    chantierId: String(m.chantierId || ''),
     remark: String(m.remark || ''),
     date: m.date ? String(m.date).slice(0, 10) : new Date().toISOString().slice(0, 10),
     proof: null,
@@ -75,42 +74,64 @@ export function officeCashToForm(m: Record<string, unknown>): OfficeCashFormData
 export function OfficeCashFormFields({
   form,
   setForm,
-  reconnus,
-  chantiers,
+  accounts,
 }: {
   form: OfficeCashFormData;
   setForm: (f: OfficeCashFormData) => void;
-  reconnus: { id: string; reference?: string | null; firstName: string; lastName: string }[];
-  chantiers: { id: string; name: string }[];
+  accounts: OfficeCashAccountOption[];
 }) {
   const { t } = useI18n();
-  const showChantier = form.purpose === 'chantier';
-  const showWork = form.purpose === 'travail';
-  const purposeLabels: Record<string, string> = {
-    chantier: t('fields.purposeChantier'),
-    travail: t('fields.purposeTravail'),
-    aleatoire: t('fields.purposeAleatoire'),
-    alimentation: t('fields.purposeAlimentation'),
-  };
+  const entry = form.direction === 'entree';
 
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <Select
         label={`${t('fields.direction')} *`}
         required
+        searchable={false}
         value={form.direction}
         onChange={(e) => {
           const direction = e.target.value as 'entree' | 'sortie';
           setForm({
             ...form,
             direction,
-            purpose: direction === 'entree' && form.purpose === 'travail' ? 'alimentation' : form.purpose,
+            mode: direction === 'sortie' ? 'especes' : (form.mode === 'cheque' ? 'cheque' : 'especes'),
           });
         }}
       >
         <option value="sortie">{t('fields.cashOut')}</option>
         <option value="entree">{t('fields.cashIn')}</option>
       </Select>
+      <Select
+        label={`${t('fields.account')} *`}
+        required
+        searchable={false}
+        value={form.accountId}
+        onChange={(e) => setForm({ ...form, accountId: e.target.value })}
+      >
+        <option value="">{t('fields.selectCashAccount')}</option>
+        {accounts.map((a) => (
+          <option key={a.id} value={a.id}>{a.name}</option>
+        ))}
+      </Select>
+      {entry ? (
+        <Select
+          label={`${t('fields.mode')} *`}
+          required
+          searchable={false}
+          value={form.mode}
+          onChange={(e) => setForm({ ...form, mode: e.target.value })}
+        >
+          <option value="especes">{t('fields.modeCash')}</option>
+          <option value="cheque">{t('fields.modeCheck')}</option>
+        </Select>
+      ) : (
+        <Input label={t('fields.mode')} value={t('fields.modeCash')} readOnly />
+      )}
+      <BankAccountField
+        value={form.balanceAccountId}
+        onChange={(balanceAccountId) => setForm({ ...form, balanceAccountId })}
+      />
       <Input
         label={`${t('fields.amountMad')} *`}
         required
@@ -120,16 +141,6 @@ export function OfficeCashFormFields({
         value={form.amount}
         onChange={(e) => setForm({ ...form, amount: e.target.value })}
       />
-      <Select
-        label={`${t('fields.purpose')} *`}
-        required
-        value={form.purpose}
-        onChange={(e) => setForm({ ...form, purpose: e.target.value })}
-      >
-        {Object.entries(purposeLabels).map(([id, label]) => (
-          <option key={id} value={id}>{label}</option>
-        ))}
-      </Select>
       <Input
         label={t('fields.date')}
         type="date"
@@ -142,82 +153,26 @@ export function OfficeCashFormFields({
           required
           value={form.designation}
           onChange={(e) => setForm({ ...form, designation: e.target.value })}
+          placeholder={entry ? t('fields.cashEntryDesignation') : t('fields.cashExitDesignation')}
         />
       </div>
-      {showWork && (
-        <div className="sm:col-span-2">
-          <Input
-            label={t('fields.workLabel')}
-            value={form.workLabel}
-            onChange={(e) => setForm({ ...form, workLabel: e.target.value })}
-            placeholder={t('fields.workLabelPlaceholder')}
-          />
-        </div>
-      )}
-      <Select
-        label={t('fields.recognizedList')}
-        value={form.reconnuId}
-        onChange={(e) => setForm({
-          ...form,
-          reconnuId: e.target.value,
-          reconnuName: e.target.value ? '' : form.reconnuName,
-        })}
-      >
-        <option value="">{t('fields.noneManualEntry')}</option>
-        {reconnus.map((r) => (
-          <option key={r.id} value={r.id}>
-            {r.firstName} {r.lastName}
-          </option>
-        ))}
-      </Select>
-      <Input
-        label={t('fields.manualName')}
-        value={form.reconnuName}
-        onChange={(e) => setForm({
-          ...form,
-          reconnuName: e.target.value,
-          reconnuId: e.target.value.trim() ? '' : form.reconnuId,
-        })}
-        placeholder={t('fields.manualNamePlaceholder')}
-        disabled={!!form.reconnuId}
-      />
-      {showChantier && (
-        <div className="sm:col-span-2">
-          <Select
-            label={t('fields.chantier')}
-            value={form.chantierId}
-            onChange={(e) => setForm({ ...form, chantierId: e.target.value })}
-          >
-            <option value="">—</option>
-            {chantiers.map((c) => (
-              <option key={c.id} value={c.id}>{c.name}</option>
-            ))}
-          </Select>
-        </div>
-      )}
+      <p className="sm:col-span-2 text-[11px] text-gic-muted">
+        {entry ? t('msg.cashEntryToBalance') : t('msg.cashExitStays')}
+      </p>
       <div className="sm:col-span-2">
         <Textarea
           label={t('fields.remark')}
-          rows={2}
           value={form.remark}
           onChange={(e) => setForm({ ...form, remark: e.target.value })}
         />
       </div>
       <div className="sm:col-span-2">
-        <p className="block text-[11px] font-medium text-gic-muted mb-1">{t('fields.proofOptional')}</p>
+        <label className="block text-[11px] font-medium text-gic-muted mb-1">{t('fields.proofDocument')}</label>
         <DocumentFileActions
-          labelClassName="mac-upload-btn cursor-pointer"
-          accept=".pdf,.jpg,.jpeg,.png,.webp"
+          accept=".pdf,.jpg,.jpeg,.png,.docx,.xlsx"
+          inputClassName="min-w-[12rem] flex-1 text-[12px] file:mr-3 file:rounded-lg file:border-0 file:bg-gic-violet/10 file:px-3 file:py-1.5 file:text-[11px] file:font-medium file:text-gic-violet"
           onChange={(e) => setForm({ ...form, proof: e.target.files?.[0] || null })}
-        >
-          <Upload size={14} />
-          {form.proof ? t('fields.changeFile') : t('fields.addProof')}
-        </DocumentFileActions>
-        {form.proof ? (
-          <p className="mt-1 text-[11px] text-gic-ink truncate">{form.proof.name}</p>
-        ) : (
-          <p className="mt-1 text-[11px] text-gic-muted">{t('fields.proofHint')}</p>
-        )}
+        />
       </div>
     </div>
   );

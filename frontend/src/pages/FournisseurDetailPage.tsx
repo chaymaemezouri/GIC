@@ -3,9 +3,13 @@ import { printFieldGrid, printTable, type PrintSection } from '../lib/printBlock
 import { alertCinDuplicate, appAlert } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Pencil, Trash2, History, Key, Printer, ShoppingCart, Truck, Plus, Mail, Phone, FileText, Hash, Calendar, MapPin, Building2, CreditCard, Info as InfoIcon, MessageCircle, Wallet } from 'lucide-react';
+import { Pencil, Trash2, History, Key, Printer, ShoppingCart, Truck, Plus, Mail, Phone, FileText, Hash, Calendar, MapPin, Building2, CreditCard, Info as InfoIcon, MessageCircle, Wallet, Scale } from 'lucide-react';
+import { BankAccountField } from '../components/BankAccountField';
 import { api, fetchChantierList, formatDate, formatDateTime, formatMad, openPrintUrl } from '../lib/api';
-import { Btn, Card, Input, KpiCard, MacActionBtn, Modal, TableWrap, Td, Th, PageBackLink } from '../components/ui';
+import { recordPrint } from '../lib/printLog';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
+import { PURCHASE_PAYMENT_MODES } from '../lib/purchases';
+import { Btn, Card, Input, KpiCard, MacActionBtn, Modal, Select, TableWrap, Td, Th, PageBackLink } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import { useI18n } from '../i18n/I18nContext';import { EntityDocChecklist } from '../components/EntityDocChecklist';
 
@@ -15,7 +19,7 @@ import { PurchaseFormFields, emptyPurchaseForm, purchaseFormToBody, validatePurc
 import { PurchasePaymentPill, PurchaseStatusPill } from '../components/PurchaseBadges';
 import ConversationsPanel from '../components/ConversationsPanel';
 
-type Tab = 'achats' | 'compte' | 'infos' | 'documents' | 'echanges' | 'historique';
+type Tab = 'achats' | 'balance' | 'infos' | 'documents' | 'echanges' | 'historique';
 
 type SupplierAccount = {
   ordered: number;
@@ -25,6 +29,10 @@ type SupplierAccount = {
   toReceive: number;
   payments: Array<{ id: string; date: string; amount: number; mode?: string | null; kind?: string | null; reference?: string | null; purchaseId: string; purchaseReference: string; designation: string }>;
   deliveries: Array<{ id: string; date: string; number?: string | null; amount: number; products?: string; purchaseId: string; purchaseReference: string; designation: string }>;
+  balance?: Array<{ id: string; date: string; kind: 'achat' | 'paiement'; purchaseId: string; purchaseReference: string; designation: string; mode?: string | null; debit: number; credit: number; remaining?: number; status?: string }>;
+  debit?: number;
+  credit?: number;
+  solde?: number;
 };
 
 type SupplierDocBundle = {
@@ -118,7 +126,7 @@ export default function FournisseurDetailPage() {
   useEffect(() => {
     if (tab === 'historique') loadHistory();
     if (tab === 'documents') loadDocuments();
-    if (tab === 'compte' && id) {
+    if (tab === 'balance' && id) {
       api<SupplierAccount>(`/achats/suppliers/${id}/account`).then(setAccount).catch(() => setAccount(null));
     }
   }, [tab, id]);
@@ -219,6 +227,7 @@ export default function FournisseurDetailPage() {
     if (!supplier) return;
     loadHistory();
     loadDocuments();
+    if (id) api<SupplierAccount>(`/achats/suppliers/${id}/account`).then(setAccount).catch(() => {});
     setPrintOpen(true);
   }
 
@@ -308,7 +317,7 @@ export default function FournisseurDetailPage() {
             ariaLabel={t('detail.sectionsSupplierAria')}
             items={[
               { id: 'achats', label: t('tabs.purchases'), icon: ShoppingCart, badge: purchases.length },
-              { id: 'compte', label: t('supplierAccount.title'), icon: Wallet },
+              { id: 'balance', label: t('supplierAccount.balance'), icon: Scale },
               { id: 'infos', label: t('tabs.informations'), icon: InfoIcon },
               { id: 'documents', label: t('tabs.documents'), icon: FileText, badge: docCount },
               { id: 'echanges', label: t('tabs.exchanges'), icon: MessageCircle },
@@ -392,71 +401,15 @@ export default function FournisseurDetailPage() {
           </div>
         )}
 
-        {tab === 'compte' && (
-          <div className="mt-1 space-y-4">
-            <div className="mac-kpi-grid mac-kpi-grid-4">
-              <KpiCard title={t('supplierAccount.ordered')} value={formatMad(account?.ordered || 0)} icon={ShoppingCart} tone="violet" compact />
-              <KpiCard title={t('supplierAccount.received')} value={formatMad(account?.received || 0)} icon={Truck} tone="emerald" compact />
-              <KpiCard title={t('supplierAccount.paid')} value={formatMad(account?.paid || 0)} icon={Wallet} tone="coral" compact />
-              <KpiCard title={t('supplierAccount.remaining')} value={formatMad(account?.remaining || 0)} icon={Wallet} tone="amber" compact />
-            </div>
-            <div>
-              <p className="text-[13px] font-medium text-gic-ink mb-2">{t('supplierAccount.payments')}</p>
-              {(account?.payments.length || 0) === 0 ? (
-                <p className="text-[12px] text-gic-muted">{t('supplierAccount.noPayments')}</p>
-              ) : (
-                <TableWrap mac>
-                  <thead>
-                    <tr>
-                      <Th mac>{t('columns.date')}</Th>
-                      <Th mac>{t('columns.ref')}</Th>
-                      <Th mac>{t('columns.designation')}</Th>
-                      <Th mac>{t('columns.mode')}</Th>
-                      <Th mac className="text-right">{t('columns.amount')}</Th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {account?.payments.map((payment) => (
-                      <tr key={payment.id} className="cursor-pointer" onClick={() => navigate(`/achats/${payment.purchaseId}`)}>
-                        <Td mac>{formatDate(payment.date)}</Td>
-                        <Td mac className="text-[#007aff]">{payment.purchaseReference}</Td>
-                        <Td mac>{payment.designation}</Td>
-                        <Td mac>{payment.mode ? t(`purchase.mode.${payment.mode}`) : '—'}</Td>
-                        <Td mac className="text-right">{formatMad(payment.amount)}</Td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </TableWrap>
-              )}
-            </div>
-            <div>
-              <p className="text-[13px] font-medium text-gic-ink mb-2">{t('supplierAccount.deliveries')}</p>
-              {(account?.deliveries.length || 0) === 0 ? (
-                <p className="text-[12px] text-gic-muted">{t('supplierAccount.noDeliveries')}</p>
-              ) : (
-                <TableWrap mac>
-                  <thead>
-                    <tr>
-                      <Th mac>{t('columns.date')}</Th>
-                      <Th mac>{t('columns.ref')}</Th>
-                      <Th mac>{t('columns.designation')}</Th>
-                      <Th mac className="text-right">{t('columns.amount')}</Th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {account?.deliveries.map((delivery) => (
-                      <tr key={delivery.id} className="cursor-pointer" onClick={() => navigate(`/achats/${delivery.purchaseId}`)}>
-                        <Td mac>{formatDate(delivery.date)}</Td>
-                        <Td mac className="text-[#007aff]">{delivery.purchaseReference}</Td>
-                        <Td mac>{delivery.products || delivery.designation}</Td>
-                        <Td mac className="text-right text-gic-emerald">{formatMad(delivery.amount)}</Td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </TableWrap>
-              )}
-            </div>
-          </div>
+        {tab === 'balance' && (
+          <SupplierBalance
+            account={account}
+            onOpen={(purchaseId) => navigate(`/achats/${purchaseId}`)}
+            onPaid={() => {
+              load();
+              if (id) api<SupplierAccount>(`/achats/suppliers/${id}/account`).then(setAccount).catch(() => setAccount(null));
+            }}
+          />
         )}
 
         {tab === 'documents' && (
@@ -476,7 +429,7 @@ export default function FournisseurDetailPage() {
               <p className="text-[11px] font-semibold uppercase tracking-wide text-gic-muted mb-2">{t('actions.generateDocument')}</p>
               <div className="flex flex-wrap gap-2">
                 {Object.entries(DOC_TYPE_LABEL_KEYS).map(([type, key]) => (
-                  <Btn key={type} variant="secondary" size="sm" icon={Printer} onClick={() => openPrintUrl(`/achats/suppliers/${id}/print/${type}`)}>
+                  <Btn key={type} variant="secondary" size="sm" icon={Printer} onClick={() => { openPrintUrl(`/achats/suppliers/${id}/print/${type}`); if (id) recordPrint(type, [{ entity: 'Supplier', id }]); }}>
                     {t(key)}
                   </Btn>
                 ))}
@@ -510,7 +463,7 @@ export default function FournisseurDetailPage() {
                       name={DOC_TYPE_LABEL_KEYS[d.docType] ? t(DOC_TYPE_LABEL_KEYS[d.docType]) : d.docType}
                       meta={d.reference || '—'}
                       date={d.createdAt}
-                      onOpen={() => openPrintUrl(`/achats/suppliers/${id}/print/${d.docType}${d.purchaseId ? `?purchaseId=${d.purchaseId}` : ''}`)}
+                      onOpen={() => { openPrintUrl(`/achats/suppliers/${id}/print/${d.docType}${d.purchaseId ? `?purchaseId=${d.purchaseId}` : ''}`); if (id) recordPrint(d.docType, [{ entity: 'Supplier', id }, ...(d.purchaseId ? [{ entity: 'Purchase', id: d.purchaseId }] : [])]); }}
                     />
                   ))}
                 </div>
@@ -533,7 +486,9 @@ export default function FournisseurDetailPage() {
         )}
 
         {tab === 'historique' && (
-          history.length === 0 ? (
+          <>
+            <PrintHistory rows={history} entity="Supplier" entityId={id} onRefresh={loadHistory} />
+          {history.filter((h) => !isPrintLog(h)).length === 0 ? (
             <p className="text-[12px] text-gic-muted py-6 text-center">{t('msg.emptyHistory')}</p>
           ) : (
             <TableWrap mac className="mt-1">
@@ -546,7 +501,7 @@ export default function FournisseurDetailPage() {
                 </tr>
               </thead>
               <tbody>
-                {history.map((h) => (
+                {history.filter((h) => !isPrintLog(h)).map((h) => (
                   <tr key={h.id}>
                     <Td mac className="text-[11px]">{formatDateTime(h.createdAt)}</Td>
                     <Td mac className="capitalize">{h.action}</Td>
@@ -558,7 +513,8 @@ export default function FournisseurDetailPage() {
                 ))}
               </tbody>
             </TableWrap>
-          )
+          )}
+          </>
         )}
             </DetailShell>
 
@@ -584,6 +540,7 @@ export default function FournisseurDetailPage() {
             tranches={chantierTranches}
             lockSupplier={supplier.id}
             lockedSupplierName={`${supplier.reference} — ${supplier.companyName}`}
+            hideAdvance
           />
           {purchaseError && <p className="mt-3 text-[11px] text-gic-coral">{purchaseError}</p>}
         </form>
@@ -615,6 +572,7 @@ export default function FournisseurDetailPage() {
       <PrintChoiceModal
         open={printOpen}
         title={supplier.companyName}
+        targets={id ? [{ entity: 'Supplier', id }] : undefined}
         sections={supplierPrintSections()}
         onClose={() => setPrintOpen(false)}
       />
@@ -670,6 +628,23 @@ export default function FournisseurDetailPage() {
         ),
       },
       {
+        id: 'balance',
+        label: t('supplierAccount.balance'),
+        hint: lines(account?.balance?.length || 0),
+        html: printTable(
+          [t('columns.date'), t('supplierAccount.operation'), t('columns.ref'), t('supplierAccount.debit'), t('supplierAccount.credit'), t('supplierAccount.solde')],
+          balanceRows(account).map((row) => [
+            when(row.date),
+            row.kind === 'achat' ? t('supplierAccount.purchaseLine') : t('supplierAccount.paymentLine'),
+            row.purchaseReference,
+            row.debit ? formatMad(row.debit) : '',
+            row.credit ? formatMad(row.credit) : '',
+            formatMad(row.solde),
+          ]),
+          empty,
+        ),
+      },
+      {
         id: 'documents',
         label: t('tabs.documents'),
         hint: lines(docs.length),
@@ -691,6 +666,175 @@ export default function FournisseurDetailPage() {
       },
     ];
   }
+}
+
+function balanceRows(account: SupplierAccount | null) {
+  let solde = 0;
+  return (account?.balance || []).map((row) => {
+    solde = Math.round((solde + Number(row.credit || 0) - Number(row.debit || 0)) * 100) / 100;
+    return { ...row, solde };
+  });
+}
+
+const OPEN_PURCHASE = new Set(['elabore', 'soumis', 'livre', 'valide']);
+
+function SupplierBalance({
+  account,
+  onOpen,
+  onPaid,
+}: {
+  account: SupplierAccount | null;
+  onOpen: (purchaseId: string) => void;
+  onPaid: () => void;
+}) {
+  const { t } = useI18n();
+  const rows = balanceRows(account);
+  const [payRow, setPayRow] = useState<(typeof rows)[number] | null>(null);
+  const [payForm, setPayForm] = useState({ amount: '', date: '', mode: 'virement', cashAccountId: '' });
+  const [payError, setPayError] = useState('');
+  const [paying, setPaying] = useState(false);
+  const debit = account?.debit || 0;
+  const credit = account?.credit || 0;
+  const solde = account?.solde || 0;
+
+  return (
+    <div className="mt-1 space-y-4">
+      <div className="mac-kpi-grid">
+        <KpiCard title={t('supplierAccount.debit')} value={formatMad(debit)} icon={Wallet} tone="coral" compact />
+        <KpiCard title={t('supplierAccount.credit')} value={formatMad(credit)} icon={ShoppingCart} tone="violet" compact />
+        <KpiCard title={t('supplierAccount.solde')} value={formatMad(solde)} icon={Scale} tone={solde > 0 ? 'amber' : 'emerald'} compact />
+      </div>
+      <p className="text-[12px] text-gic-muted">{t('supplierAccount.balanceHint')}</p>
+      {rows.length === 0 ? (
+        <p className="text-[12px] text-gic-muted">{t('supplierAccount.emptyBalance')}</p>
+      ) : (
+        <TableWrap mac>
+          <thead>
+            <tr>
+              <Th mac>{t('columns.date')}</Th>
+              <Th mac>{t('supplierAccount.operation')}</Th>
+              <Th mac>{t('columns.ref')}</Th>
+              <Th mac>{t('columns.designation')}</Th>
+              <Th mac className="text-right">{t('supplierAccount.debit')}</Th>
+              <Th mac className="text-right">{t('supplierAccount.credit')}</Th>
+              <Th mac className="text-right">{t('supplierAccount.solde')}</Th>
+              <Th mac />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => {
+              const final = index === rows.length - 1;
+              return (
+                <tr key={row.id} className="cursor-pointer" onClick={() => onOpen(row.purchaseId)}>
+                  <Td mac>{formatDate(row.date)}</Td>
+                  <Td mac>{row.kind === 'achat' ? t('supplierAccount.purchaseLine') : t('supplierAccount.paymentLine')}</Td>
+                  <Td mac className="text-[#007aff]">{row.purchaseReference}</Td>
+                  <Td mac>
+                    {row.designation}
+                    {row.kind === 'paiement' && row.mode ? ` · ${t(`purchase.mode.${row.mode}`)}` : ''}
+                  </Td>
+                  <Td mac className="text-right">{row.debit ? formatMad(row.debit) : '—'}</Td>
+                  <Td mac className="text-right">{row.credit ? formatMad(row.credit) : '—'}</Td>
+                  <Td mac className="text-right">
+                    {final ? (
+                      <span className="mac-chip mac-chip-blue">{formatMad(row.solde)}</span>
+                    ) : (
+                      formatMad(row.solde)
+                    )}
+                  </Td>
+                  <Td mac>
+                    {row.kind === 'achat' && OPEN_PURCHASE.has(String(row.status || '')) && Number(row.remaining || 0) > 0 && (
+                      <Btn
+                        size="sm"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPayError('');
+                          setPayRow(row);
+                          setPayForm({
+                            amount: String(row.remaining),
+                            date: '',
+                            mode: 'virement',
+                            cashAccountId: '',
+                          });
+                        }}
+                      >
+                        {t('supplierAccount.pay')}
+                      </Btn>
+                    )}
+                  </Td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot>
+            <tr>
+              <Td mac colSpan={4} className="font-medium">{t('supplierAccount.finalBalance')}</Td>
+              <Td mac className="text-right">{formatMad(debit)}</Td>
+              <Td mac className="text-right">{formatMad(credit)}</Td>
+              <Td mac className="text-right">
+                <span className="mac-chip mac-chip-blue">{formatMad(solde)}</span>
+              </Td>
+              <Td mac />
+            </tr>
+          </tfoot>
+        </TableWrap>
+      )}
+      <Modal
+        open={!!payRow}
+        title={payRow ? `${t('supplierAccount.payTitle')} — ${payRow.purchaseReference}` : t('supplierAccount.payTitle')}
+        onClose={() => setPayRow(null)}
+        footer={<><Btn variant="secondary" onClick={() => setPayRow(null)}>{t('common.cancel')}</Btn><Btn form="supplier-pay-form" type="submit" disabled={paying}>{t('supplierAccount.pay')}</Btn></>}
+      >
+        {payRow && (
+          <form id="supplier-pay-form" className="grid gap-3 sm:grid-cols-2" onSubmit={async (e) => {
+            e.preventDefault();
+            const amount = Number(payForm.amount);
+            if (!(amount > 0)) return;
+            if (!payForm.date) {
+              setPayError('La date du paiement est obligatoire');
+              return;
+            }
+            if (!payForm.cashAccountId) {
+              setPayError(t('fields.selectBankAccount'));
+              return;
+            }
+            setPaying(true);
+            setPayError('');
+            try {
+              await api(`/achats/purchases/${payRow.purchaseId}/payments`, {
+                method: 'POST',
+                body: JSON.stringify({
+                  amount,
+                  date: payForm.date,
+                  mode: payForm.mode,
+                  cashAccountId: payForm.cashAccountId,
+                  kind: Math.abs(amount - Number(payRow.remaining || 0)) <= 0.01 ? 'solde' : 'complement',
+                }),
+              });
+              setPayRow(null);
+              onPaid();
+            } catch (err) {
+              setPayError(err instanceof Error ? err.message : t('common.error'));
+            } finally {
+              setPaying(false);
+            }
+          }}
+          >
+            <Input label={`${t('common.amount')} *`} type="number" min="0.01" step="0.01" max={payRow.remaining} value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} required />
+            <Input label={`${t('fields.paymentDate')} *`} required type="date" value={payForm.date} onChange={(e) => setPayForm({ ...payForm, date: e.target.value })} />
+            <BankAccountField value={payForm.cashAccountId} onChange={(cashAccountId) => setPayForm({ ...payForm, cashAccountId })} />
+            <Select label={`${t('fields.mode')} *`} value={payForm.mode} onChange={(e) => setPayForm({ ...payForm, mode: e.target.value })}>
+              {PURCHASE_PAYMENT_MODES.map((mode) => (
+                <option key={mode} value={mode}>{t(`purchase.mode.${mode}`)}</option>
+              ))}
+            </Select>
+            <p className="sm:col-span-2 text-[11px] text-gic-muted">{t('purchase.payments.remainingHint', { amount: formatMad(payRow.remaining || 0) })}</p>
+            {payError && <p className="sm:col-span-2 text-[11px] text-gic-coral">{payError}</p>}
+          </form>
+        )}
+      </Modal>
+    </div>
+  );
 }
 
 function Info({

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, clearToken, getToken, setToken } from '../lib/api';
+import { setPrintAccount } from '../lib/printAccount';
 import type { SidebarPrefs } from '../lib/sidebarPrefs';
 
 export type User = {
@@ -53,6 +54,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser((prev) => (prev ? { ...prev, ...updates } : prev));
     if (updates.photo) setPhotoBust(Date.now());
   }, []);
+
+  useEffect(() => {
+    setPrintAccount(user);
+  }, [user]);
 
   useEffect(() => {
     const token = getToken();

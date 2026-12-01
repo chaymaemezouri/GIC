@@ -2,16 +2,20 @@ import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { requirePermission } from '../middleware/permissions.js';
 import { audit } from '../lib/audit.js';
+import { sendExcel } from '../lib/exportExcel.js';
 import { parseRib } from '../lib/rib.js';
+import { uploadExcel } from '../lib/upload.js';
 import {
   backfillEntreprisesFromSubcontracts,
   createEntreprise,
   deleteEntreprise,
+  engagementCountsByCompany,
   getEntreprise,
   listEntreprises,
   listSubcontractsForCompany,
   updateEntreprise,
 } from '../lib/entreprises.js';
+import { importEntrepriseRows, parseCsvEntrepriseRows, parseExcelEntrepriseRows } from '../lib/importEntreprises.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -19,11 +23,107 @@ router.use(requirePermission);
 
 backfillEntreprisesFromSubcontracts().catch(() => {});
 
+type ListedEntreprise = Awaited<ReturnType<typeof listEntreprises>>[number] & { engagements: number; finished: number };
+
+async function listedEntreprises(query: Record<string, unknown>) {
+  const q = String(query.q || '').trim();
+  const active = String(query.active || '');
+  const engaged = String(query.engaged || '');
+  const sort = String(query.sort || 'companyName');
+  const order = query.order === 'desc' ? -1 : 1;
+  const [rows, counts] = await Promise.all([listEntreprises(q, active), engagementCountsByCompany()]);
+  let items: ListedEntreprise[] = rows.map((item) => {
+    const bucket = counts.get(item.companyName.trim().toLowerCase());
+    return { ...item, engagements: bucket?.engagements || 0, finished: bucket?.finished || 0 };
+  });
+  if (engaged === 'true') items = items.filter((item) => item.engagements > 0);
+  else if (engaged === 'false') items = items.filter((item) => item.engagements === 0);
+  else if (engaged === 'finished') items = items.filter((item) => item.finished > 0);
+  else if (engaged === 'open') items = items.filter((item) => item.engagements > item.finished);
+  items.sort((a, b) => {
+    if (sort === 'reference') return a.reference.localeCompare(b.reference, 'fr') * order;
+    if (sort === 'engagements') return (a.engagements - b.engagements) * order;
+    if (sort === 'finished') return (a.finished - b.finished) * order;
+    return a.companyName.localeCompare(b.companyName, 'fr', { sensitivity: 'base' }) * order;
+  });
+  return items;
+}
+
+function statsOf(items: ListedEntreprise[]) {
+  let engaged = 0;
+  let finished = 0;
+  let open = 0;
+  for (const item of items) {
+    if (!item.engagements) continue;
+    engaged += 1;
+    finished += item.finished;
+    open += item.engagements - item.finished;
+  }
+  return {
+    total: items.length,
+    active: items.filter((item) => item.isActive).length,
+    engaged,
+    finished,
+    open,
+  };
+}
+
 router.get('/', async (req, res) => {
-  const q = String(req.query.q || '').trim();
-  const active = String(req.query.active || '');
-  const items = await listEntreprises(q, active);
+  const items = await listedEntreprises(req.query);
   res.json({ items, total: items.length, page: 1, pages: 1 });
+});
+
+router.get('/stats', async (req, res) => {
+  res.json(statsOf(await listedEntreprises(req.query)));
+});
+
+function exportRows(items: ListedEntreprise[]) {
+  return items.map((item) => ({
+    Référence: item.reference,
+    Entreprise: item.companyName,
+    Téléphone: item.phone || '',
+    Email: item.email || '',
+    Adresse: item.address || '',
+    ICE: item.ice || '',
+    Banque: item.bankName || '',
+    RIB: item.rib || '',
+    Remarque: item.remark || '',
+    Engagements: item.engagements,
+    Terminés: item.finished,
+    Actif: item.isActive ? 'Oui' : 'Non',
+  }));
+}
+
+router.get('/export/csv', async (req, res) => {
+  const rows = exportRows(await listedEntreprises(req.query));
+  const header = Object.keys(rows[0] || {
+    Référence: '', Entreprise: '', Téléphone: '', Email: '', Adresse: '', ICE: '', Banque: '', RIB: '', Remarque: '', Engagements: '', Terminés: '', Actif: '',
+  }).join(';');
+  const body = rows.map((row) => Object.values(row).map((value) => String(value).replace(/;/g, ',')).join(';'));
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename=entreprises-gic.csv');
+  res.send(`\uFEFF${[header, ...body].join('\n')}`);
+});
+
+router.get('/export/xlsx', async (req, res) => {
+  sendExcel(res, 'entreprises-gic.xlsx', 'Entreprises', exportRows(await listedEntreprises(req.query)));
+});
+
+router.post('/import/csv', async (req, res) => {
+  const csv = req.body?.csv;
+  if (!csv || typeof csv !== 'string') return res.status(400).json({ message: 'Contenu CSV requis' });
+  const result = await importEntrepriseRows(parseCsvEntrepriseRows(csv));
+  await audit(req, 'import_csv', 'Entreprise', undefined, `${result.created} créés`);
+  res.json(result);
+});
+
+router.post('/import/xlsx', uploadExcel.single('file'), async (req, res) => {
+  if (!req.file?.buffer) return res.status(400).json({ message: 'Fichier Excel (.xlsx) requis' });
+  const rows = parseExcelEntrepriseRows(req.file.buffer);
+  if (!rows.length) return res.status(400).json({ message: 'Fichier vide ou format non reconnu' });
+  const result = await importEntrepriseRows(rows);
+  await audit(req, 'import_xlsx', 'Entreprise', undefined, `${result.created} créés`);
+  res.json(result);
 });
 
 router.post('/', async (req, res) => {

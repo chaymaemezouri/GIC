@@ -1128,7 +1128,7 @@ html[dir="rtl"] .shell-dropdown-right {
 }
 
 @media (min-width: 1024px) {
-  .mac-stat-bar { grid-template-columns: repeat(4, 1fr); }
+  .mac-stat-bar { grid-template-columns: repeat(5, 1fr); }
 }
 
 .mac-stat-bar > a {
@@ -1426,6 +1426,88 @@ html[dir="rtl"] .shell-dropdown-right {
   min-width: 0;
 }
 
+.mac-select-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px -4px 4px;
+  padding: 6px;
+  background: rgba(246, 246, 248, 0.98);
+  color: #86868b;
+}
+
+.mac-select-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0.5px solid rgba(0, 0, 0, 0.12);
+  border-radius: 6px;
+  background: #fff;
+  padding: 5px 8px;
+  font-size: 12px;
+  color: #1d1d1f;
+  outline: none;
+}
+
+.mac-select-search input:focus {
+  border-color: #007aff;
+  box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.18);
+}
+
+.mac-select-empty {
+  margin: 0;
+  padding: 6px 8px 8px;
+  font-size: 11px;
+  color: #86868b;
+}
+
+.mac-select-trigger-empty .mac-select-value {
+  color: #86868b;
+}
+
+.mac-select-compact .mac-select-trigger {
+  height: 26px;
+  min-height: 0;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 11px;
+}
+
+.mac-select-field .mac-select-label {
+  margin-bottom: 4px;
+}
+
+.mac-select-field .mac-select-trigger {
+  height: auto;
+  min-height: 30px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: rgba(0, 0, 0, 0.02);
+  box-shadow: none;
+}
+
+.mac-select-required {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mac-select-option:disabled,
+.mac-select-option-disabled {
+  color: #86868b;
+  cursor: default;
+}
+
+.mac-select-trigger:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .mac-select-option {
   display: flex;
   align-items: center;
@@ -1678,7 +1760,7 @@ html[dir="rtl"] .shell-dropdown-right {
 
 .mac-table thead th {
   text-align: left;
-  padding: 10px 14px;
+  padding: 10px 4px;
   font-size: 11px;
   font-weight: 500;
   color: #86868b;
@@ -1691,8 +1773,8 @@ html[dir="rtl"] .shell-dropdown-right {
 .mac-table tbody td.mac-td-actions,
 .mac-table tfoot td.mac-td-actions {
   text-align: right;
-  padding-right: 14px;
-  padding-left: 8px;
+  padding-right: 8px;
+  padding-left: 4px;
   width: 1%;
   white-space: nowrap;
   vertical-align: middle;
@@ -1721,7 +1803,7 @@ html[dir="rtl"] .shell-dropdown-right {
 
 .mac-table tbody td,
 .mac-table tfoot td {
-  padding: 11px 14px;
+  padding: 11px 4px;
   border-bottom: 0.5px solid rgba(60, 60, 67, 0.1);
   vertical-align: middle;
   color: #1d1d1f;
@@ -3497,16 +3579,19 @@ button.mac-avatar img {
   color: var(--color-gic-muted);
   box-shadow: var(--shadow-panel);
 }
-.tranche-switcher select {
+.tranche-switcher select,
+.tranche-switcher .mac-select {
+  max-width: 220px;
+}
+.tranche-switcher .mac-select-trigger {
+  height: 28px;
+  min-height: 0;
+  padding: 0 4px 0 0;
   border: 0;
   background: transparent;
+  box-shadow: none;
   font-size: 12px;
   font-weight: 500;
-  color: var(--color-gic-ink);
-  padding: 0 6px 0 0;
-  outline: none;
-  cursor: pointer;
-  max-width: 220px;
 }
 
 .pointage-nav {
@@ -5586,7 +5671,7 @@ html[dir="rtl"] .shell-mobile-drawer {
   .mac-table thead th,
   .mac-table tbody td,
   .mac-table tfoot td {
-    padding: 8px 10px;
+    padding: 8px 4px;
     font-size: 11px;
   }
 
@@ -5765,9 +5850,9 @@ html[dir="rtl"] .shell-mobile-drawer {
 /* ─── Sélection de lignes (impression de la sélection) ─── */
 th.mac-th-select,
 td.mac-td-select {
-  width: 34px;
-  padding-left: 14px !important;
-  padding-right: 4px !important;
+  width: 28px;
+  padding-left: 8px !important;
+  padding-right: 2px !important;
 }
 
 .mac-row-check {
@@ -7021,7 +7106,8 @@ td.mac-td-select {
   vertical-align: middle;
 }
 .purchase-lines-table input,
-.purchase-lines-table select {
+.purchase-lines-table select,
+.purchase-lines-table .mac-select-trigger {
   width: 100%;
   border: 1px solid rgba(0, 0, 0, 0.1);
   background: rgba(0, 0, 0, 0.02);
@@ -7029,6 +7115,9 @@ td.mac-td-select {
   padding: 4px 6px;
   font-size: 12px;
   outline: none;
+  min-height: 28px;
+  height: auto;
+  box-shadow: none;
 }
 .purchase-lines-table input:focus,
 .purchase-lines-table select:focus {

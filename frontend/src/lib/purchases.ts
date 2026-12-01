@@ -7,11 +7,11 @@ export function parsePurchaseType(value: unknown): PurchaseType {
   return 'marchandise';
 }
 
-export const PURCHASE_STATUSES = ['elabore', 'soumis', 'livre', 'valide', 'facture', 'paye', 'archive'] as const;
+export const PURCHASE_STATUSES = ['elabore', 'soumis', 'livre', 'valide', 'paye', 'facture', 'archive'] as const;
 export type PurchaseStatus = (typeof PURCHASE_STATUSES)[number];
 
-export const OPEN_PURCHASE_STATUSES: PurchaseStatus[] = ['elabore', 'soumis', 'livre', 'valide', 'facture'];
-export const ENGAGED_PURCHASE_STATUSES: PurchaseStatus[] = ['soumis', 'livre', 'valide', 'facture', 'paye', 'archive'];
+export const OPEN_PURCHASE_STATUSES: PurchaseStatus[] = ['elabore', 'soumis', 'livre', 'valide', 'paye'];
+export const ENGAGED_PURCHASE_STATUSES: PurchaseStatus[] = ['soumis', 'livre', 'valide', 'paye', 'facture', 'archive'];
 
 export const PURCHASE_DOC_TYPES = [
   'bon_commande',

@@ -165,6 +165,8 @@ export default function ChantiersPage() {
     return {
       name: f.name,
       address: f.address || null,
+      coordX: f.coordX || null,
+      coordY: f.coordY || null,
       startDate: f.startDate || null,
       endDate: f.endDate || null,
       managerName: f.managerName || null,
@@ -230,7 +232,7 @@ export default function ChantiersPage() {
         { label: t('columns.address'), value: (c) => c.address },
         { label: t('columns.start'), value: (c) => (c.startDate ? formatDate(c.startDate) : '') },
         { label: t('columns.chef'), value: (c) => c.managerName },
-        { label: t('columns.staff'), value: (c) => `${c._count?.assignments ?? 0} / ${c.workerCount}`, align: 'center' },
+        { label: t('columns.staff'), value: (c) => c._count?.assignments ?? 0, align: 'center' },
         { label: t('columns.purchases'), value: (c) => c._count?.purchases ?? 0, align: 'center' },
         { label: t('columns.progress'), value: (c) => `${Math.min(100, Math.round(c.progressPct || 0))}%`, align: 'right' },
         { label: t('columns.status'), value: (c) => (c.status ?? '').replace(/_/g, ' ') },
@@ -277,7 +279,7 @@ export default function ChantiersPage() {
           deltaTone="muted"
         />
         <KpiCard
-          title={t('kpi.declaredStaff')}
+          title={t('tabs.personnel')}
           value={stats.workers}
           icon={Users}
           tone="amber"
@@ -322,6 +324,7 @@ export default function ChantiersPage() {
               onClick={() => setOrder((o) => (o === 'asc' ? 'desc' : 'asc'))}
             />
             <MacSelect
+              searchable={false}
               value={projectFilter}
               onChange={setProjectFilter}
               options={[
@@ -448,7 +451,7 @@ export default function ChantiersPage() {
                     <Td mac className="mac-table-muted text-[11px]">{c.startDate ? formatDate(c.startDate) : '—'}</Td>
                     <Td mac>{c.managerName || '—'}</Td>
                     <Td mac className="mac-table-muted">
-                      {c._count?.assignments ?? 0} / {c.workerCount}
+                      {c._count?.assignments ?? 0}
                     </Td>
                     <Td mac className="mac-table-muted">{c._count?.purchases ?? 0}</Td>
                     <Td mac>

@@ -1,5 +1,6 @@
 import { escHtml } from './companyPrint';
 import { requestPrintChoice } from '../components/PrintChoiceModal';
+import type { PrintTarget } from './printLog';
 import type { PrintSection } from './printBlocks';
 
 export function standardTableHtml(intro: string, headers: string[], rows: string[][]) {
@@ -13,7 +14,7 @@ export function signatureSlotsHtml() {
   return `<div class="sign-slots"><div class="sign-slot">Établi par<div class="sign-line"></div></div><div class="sign-slot">Cachet et signature<div class="sign-line"></div></div><div class="sign-slot">Reçu par<div class="sign-line"></div></div></div>`;
 }
 
-export function printStandardTable(title: string, intro: string, headers: string[], rows: string[][]) {
+export function printStandardTable(title: string, intro: string, headers: string[], rows: string[][], targets?: PrintTarget[]) {
   const sections: PrintSection[] = [
     { id: 'intro', label: intro.trim().slice(0, 80) || title, html: `<p>${escHtml(intro)}</p>` },
     ...headers.map((header, index) => ({ id: `col-${index}`, label: header, html: '' })),
@@ -21,6 +22,7 @@ export function printStandardTable(title: string, intro: string, headers: string
   ];
   requestPrintChoice({
     title,
+    targets,
     sections,
     compose: (chosen) => {
       const ids = new Set(chosen.map((section) => section.id));

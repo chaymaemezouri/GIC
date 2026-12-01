@@ -1,4 +1,5 @@
 import { PrintChoiceModal } from '../components/PrintChoiceModal';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { printFieldGrid, printTable, type PrintSection } from '../lib/printBlocks';
 import { printPaymentReceipt, printPaymentsReceipt } from '../lib/printPayment';
 import { alertCinDuplicate, appAlert } from '../lib/dialog';
@@ -29,7 +30,7 @@ import {
   type PaymentFormData,
 } from '../components/PaymentFormFields';
 import { fileUrl } from '../lib/documentDisplay';
-import { isBankPaymentMode, paymentModeLabel } from '../lib/paymentMode';
+import { displayPayerName, isBankPaymentMode, paymentModeLabel } from '../lib/paymentMode';
 
 export default function ClientDetailPage() {
   const { t } = useI18n();
@@ -883,14 +884,19 @@ export default function ClientDetailPage() {
                     icon={Printer}
                     onClick={() => printPaymentsReceipt({
                       clientName: `${client.firstName || ''} ${client.lastName || ''}`.trim(),
+                      targets: id ? [{ entity: 'Client', id }] : undefined,
                       lines: payments.map((p: any) => ({
                         receiptNo: p.receiptNo || p.reference,
                         date: p.date,
                         amount: p.amount,
                         operationType: p.mode || p.operationType,
                         nature: p.nature,
+                        operationNo: p.operationNo,
+                        internalRef: p.internalRef,
+                        payerName: p.payerName,
                         ref: p.ref,
-                        propertyName: p.propertyName,
+                        propertyName: [p.propertyReference, p.propertyName].filter(Boolean).join(' — '),
+                        projectName: p.projectName,
                         type: p.type,
                       })),
                     })}
@@ -919,6 +925,9 @@ export default function ClientDetailPage() {
                   <Th mac>{t('columns.propertyRef')}</Th>
                   <Th mac>{t('columns.amount')}</Th>
                   <Th mac>{t('columns.mode')}</Th>
+                  <Th mac>{t('fields.operationNo')}</Th>
+                  <Th mac>{t('fields.internalRef')}</Th>
+                  <Th mac>{t('fields.payer')}</Th>
                   <Th mac>{t('columns.bank')}</Th>
                   <Th mac>{t('columns.proof')}</Th>
                   <Th mac>{t('columns.receipt')}</Th>
@@ -937,6 +946,9 @@ export default function ClientDetailPage() {
                     </Td>
                     <Td mac className="font-medium">{formatMad(p.amount)}</Td>
                     <Td mac>{paymentModeLabel(p.mode || p.operationType)}</Td>
+                    <Td mac className="mac-table-muted">{p.operationNo || '—'}</Td>
+                    <Td mac className="mac-table-muted">{p.internalRef || '—'}</Td>
+                    <Td mac className="mac-table-muted">{displayPayerName(p.payerName)}</Td>
                     <Td mac className="mac-table-muted">
                       {isBankPaymentMode(p.mode || p.operationType) ? (p.bank || '—') : '—'}
                     </Td>
@@ -958,7 +970,8 @@ export default function ClientDetailPage() {
                         onClick={() => printPaymentReceipt({
                           ...p,
                           receiptNo: p.receiptNo || p.reference,
-                          propertyName: p.propertyName,
+                          propertyName: [p.propertyReference, p.propertyName].filter(Boolean).join(' — '),
+                          projectName: p.projectName,
                           sale: p.type === 'vente' ? { reference: p.ref, client } : null,
                           rental: p.type === 'location' ? { reference: p.ref, client } : null,
                         })}
@@ -1043,9 +1056,11 @@ export default function ClientDetailPage() {
         )}
 
         {tab === 'historique' && (
-          history.length === 0 ? <p className="text-[12px] text-gic-muted py-6 text-center">{t('msg.emptyHistory')}</p> : (
+          <>
+            <PrintHistory rows={history} entity="Client" entityId={id} onRefresh={load} />
+          {history.filter((h) => !isPrintLog(h)).length === 0 ? <p className="text-[12px] text-gic-muted py-6 text-center">{t('msg.emptyHistory')}</p> : (
             <div className="mac-section-card !p-0 overflow-hidden">
-              {history.map((h) => (
+              {history.filter((h) => !isPrintLog(h)).map((h) => (
                 <div key={h.id} className="mac-row">
                   <div className="min-w-0">
                     <p className="mac-row-title capitalize">{h.action}</p>
@@ -1058,7 +1073,8 @@ export default function ClientDetailPage() {
                 </div>
               ))}
             </div>
-          )
+          )}
+          </>
         )}
 
         {tab === 'echanges' && id && (
@@ -1163,6 +1179,7 @@ export default function ClientDetailPage() {
         open={printOpen}
         title={`${client.firstName} ${client.lastName}`}
         sections={clientPrintSections()}
+        targets={id ? [{ entity: 'Client', id }] : undefined}
         onClose={() => setPrintOpen(false)}
       />
     </div>
@@ -1257,14 +1274,18 @@ export default function ClientDetailPage() {
         label: t('tabs.payments'),
         hint: lines(payments.length),
         html: printTable(
-          [t('columns.date'), t('columns.type'), t('columns.ref'), t('columns.property'), t('columns.amount'), t('columns.mode'), t('columns.bank'), t('columns.receipt')],
+          [t('columns.date'), t('columns.type'), t('columns.ref'), t('columns.property'), t('fields.project'), t('columns.amount'), t('columns.mode'), t('fields.operationNo'), t('fields.internalRef'), t('fields.payer'), t('columns.bank'), t('columns.receipt')],
           payments.map((p: any) => [
             when(p.date),
             p.type,
             p.ref,
-            p.propertyName,
+            [p.propertyReference, p.propertyName].filter(Boolean).join(' — '),
+            p.projectName,
             formatMad(p.amount),
             paymentModeLabel(p.mode || p.operationType),
+            p.operationNo,
+            p.internalRef,
+            displayPayerName(p.payerName),
             p.bank,
             p.receiptNo || p.reference,
           ]),

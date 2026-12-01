@@ -34,6 +34,7 @@ const FleetDashboardPage = lazy(() => import('./pages/engins/FleetDashboardPage'
 const MaterielStockPage = lazy(() => import('./pages/engins/MaterielStockPage'));
 const FleetLayout = lazy(() => import('./components/engins/FleetLayout'));
 const DocumentsPage = lazy(() => import('./pages/DocumentsPage'));
+const ArchivesPage = lazy(() => import('./pages/ArchivesPage'));
 const DocumentDetailPage = lazy(() => import('./pages/DocumentDetailPage'));
 const ArchiveDetailPage = lazy(() => import('./pages/ArchiveDetailPage'));
 const NotificationsPage = lazy(() => import('./pages/NotificationsPage'));
@@ -42,7 +43,6 @@ const MandantDetailPage = lazy(() => import('./pages/MandantDetailPage'));
 const LocationsPage = lazy(() => import('./pages/LocationsPage'));
 const LocationDetailPage = lazy(() => import('./pages/LocationDetailPage'));
 const FournisseursPage = lazy(() => import('./pages/FournisseursPage'));
-const FournisseursComptesPage = lazy(() => import('./pages/FournisseursComptesPage'));
 const FournisseurDetailPage = lazy(() => import('./pages/FournisseurDetailPage'));
 const WorkforcePage = lazy(() => import('./pages/WorkforcePage'));
 const WorkforceDetailPage = lazy(() => import('./pages/WorkforceDetailPage'));
@@ -171,7 +171,6 @@ export default function App() {
               <Route path="achats" element={<AchatsPage />} />
               <Route path="achats/:id" element={<AchatDetailPage />} />
               <Route path="fournisseurs" element={<FournisseursPage />} />
-              <Route path="fournisseurs/comptes" element={<FournisseursComptesPage />} />
               <Route path="fournisseurs/:id" element={<FournisseurDetailPage />} />
               <Route path="chantiers" element={<ChantiersPage />} />
               <Route path="chantiers/:id" element={<ChantierDetailPage />} />
@@ -205,6 +204,7 @@ export default function App() {
               </Route>
               <Route path="engins/:id" element={<EnginDetailPage />} />
               <Route path="documents" element={<DocumentsPage />} />
+              <Route path="archives" element={<ArchivesPage />} />
               <Route path="documents/:id" element={<DocumentDetailPage />} />
               <Route path="archives/:id" element={<ArchiveDetailPage />} />
               <Route path="notifications" element={<NotificationsPage />} />

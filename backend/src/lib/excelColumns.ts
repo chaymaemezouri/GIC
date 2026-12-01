@@ -20,7 +20,7 @@ export function normHeader(value: unknown) {
     .trim();
 }
 
-const HEADER_HINTS = ['prenom', 'nom', 'email', 'mail', 'telephone', 'tel', 'cin', 'projet', 'ville', 'categorie', 'salaire', 'groupe'];
+const HEADER_HINTS = ['prenom', 'nom', 'email', 'mail', 'telephone', 'tel', 'cin', 'projet', 'ville', 'categorie', 'salaire', 'groupe', 'entreprise', 'societe', 'ice', 'raison', 'banque'];
 
 function headerScore(row: unknown[]) {
   const cells = row.map((c) => normHeader(c).replace(/ /g, '')).filter((h) => h.length > 0 && h.length < 40);

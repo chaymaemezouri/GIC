@@ -57,6 +57,8 @@ export type CnssPerson = {
   scope: 'main_oeuvre' | 'chauffeur' | 'staff';
   firstName: string;
   lastName: string;
+  phone1: string | null;
+  phone2: string | null;
   reference: string | null;
   cnssNumber: string | null;
   jobTitle: string | null;
@@ -219,7 +221,7 @@ export async function cnssBoard(raw: { year: unknown; month: unknown; scope: str
       where: { declared: true },
       select: {
         id: true, firstName: true, lastName: true, reference: true,
-        cnssNumber: true, category: true, isActive: true,
+        cnssNumber: true, category: true, isActive: true, phone1: true, phone2: true,
       },
       orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
     }),
@@ -227,7 +229,7 @@ export async function cnssBoard(raw: { year: unknown; month: unknown; scope: str
       where: { declared: true },
       select: {
         id: true, firstName: true, lastName: true, reference: true,
-        cnssNumber: true, isActive: true, jobTitle: true,
+        cnssNumber: true, isActive: true, jobTitle: true, phone1: true, phone2: true,
       },
       orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
     }),
@@ -282,6 +284,8 @@ export async function cnssBoard(raw: { year: unknown; month: unknown; scope: str
       scope: personScope,
       firstName: worker.firstName,
       lastName: worker.lastName,
+      phone1: worker.phone1,
+      phone2: worker.phone2,
       reference: worker.reference,
       cnssNumber: worker.cnssNumber,
       jobTitle: worker.category,
@@ -305,6 +309,8 @@ export async function cnssBoard(raw: { year: unknown; month: unknown; scope: str
       scope: 'staff',
       firstName: member.firstName,
       lastName: member.lastName,
+      phone1: member.phone1,
+      phone2: member.phone2,
       reference: member.reference,
       cnssNumber: member.cnssNumber,
       jobTitle: member.jobTitle,
@@ -338,15 +344,23 @@ export async function cnssBoard(raw: { year: unknown; month: unknown; scope: str
     };
   });
 
-  const monthLines = lines.filter((row) => row.month === month);
   const visibleIds = new Set(people.map((person) => `${person.personKind}:${person.personId}`));
   let totalCnss = 0;
   let totalIgr = 0;
-  for (const row of monthLines) {
+  let yearCnss = 0;
+  let yearIgr = 0;
+  for (const row of lines) {
+    if (row.year !== year) continue;
     if (!visibleIds.has(`${row.personKind}:${row.personId}`)) continue;
     if (!flag(row.validated)) continue;
-    totalCnss += Number(row.cnssAmount) || 0;
-    totalIgr += Number(row.igrAmount) || 0;
+    const cnssAmount = Number(row.cnssAmount) || 0;
+    const igrAmount = Number(row.igrAmount) || 0;
+    yearCnss += cnssAmount;
+    yearIgr += igrAmount;
+    if (row.month === month) {
+      totalCnss += cnssAmount;
+      totalIgr += igrAmount;
+    }
   }
 
   return {
@@ -359,6 +373,11 @@ export async function cnssBoard(raw: { year: unknown; month: unknown; scope: str
     totals: {
       cnss: Math.round(totalCnss * 100) / 100,
       igr: Math.round(totalIgr * 100) / 100,
+    },
+    yearTotals: {
+      cnss: Math.round(yearCnss * 100) / 100,
+      igr: Math.round(yearIgr * 100) / 100,
+      total: Math.round((yearCnss + yearIgr) * 100) / 100,
     },
     items: people,
   };

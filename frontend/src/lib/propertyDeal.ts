@@ -41,3 +41,28 @@ export function occupancyForDeal(deal: PropertyDeal | string | null | undefined,
 export function occupancyStatusOf(p: { type?: string | null; status?: string | null }) {
   return occupancyForDeal(propertyDealOf(p), p.status);
 }
+
+const CLOSED_DEAL = new Set(['annulee', 'resiliee', 'terminee']);
+
+export function openDealStatus(status: unknown) {
+  return !CLOSED_DEAL.has(fold(status));
+}
+
+function dealStatus(row: object) {
+  if (!('status' in row)) return undefined;
+  const status = (row as { status?: string | null }).status;
+  return status == null || status === '' ? undefined : status;
+}
+
+/** Bien déjà engagé dans une vente ou une location encore ouverte. */
+export function propertyDealLocked(p: {
+  sales?: readonly object[] | null;
+  rentals?: readonly object[] | null;
+}) {
+  const open = (rows?: readonly object[] | null) =>
+    (rows || []).some((row) => {
+      const status = dealStatus(row);
+      return status != null && openDealStatus(status);
+    });
+  return open(p.sales) || open(p.rentals);
+}

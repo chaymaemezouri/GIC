@@ -40,6 +40,7 @@ type Movement = {
   accountId: string;
   account: CashAccountOption;
   sourceType?: string | null;
+  sourceHref?: string | null;
   isAutomatic?: boolean;
 };
 
@@ -51,6 +52,7 @@ const SOURCE_LABEL_KEYS: Record<string, string> = {
   main_oeuvre: 'msg.sourceWorkforce',
   equipe_interne: 'msg.sourceInternalTeam',
   manuel: 'msg.sourceManual',
+  sous_traitance: 'msg.sourceEnterprise',
 };
 
 type Stats = { total: number; withProof: number; accounts: number; debit: number; credit: number; solde: number };
@@ -737,7 +739,13 @@ export default function FinancePage() {
                   </Td>
                   <Td mac>
                     {m.sourceType ? (
-                      <span className="mac-chip mac-chip-blue text-[10px]">{SOURCE_LABEL_KEYS[m.sourceType] ? t(SOURCE_LABEL_KEYS[m.sourceType]) : m.sourceType}</span>
+                      m.sourceHref ? (
+                        <Link to={m.sourceHref} className="mac-chip mac-chip-blue text-[10px]" onClick={(e) => e.stopPropagation()}>
+                          {SOURCE_LABEL_KEYS[m.sourceType] ? t(SOURCE_LABEL_KEYS[m.sourceType]) : m.sourceType}
+                        </Link>
+                      ) : (
+                        <span className="mac-chip mac-chip-blue text-[10px]">{SOURCE_LABEL_KEYS[m.sourceType] ? t(SOURCE_LABEL_KEYS[m.sourceType]) : m.sourceType}</span>
+                      )
                     ) : (
                       <span className="mac-table-muted">—</span>
                     )}

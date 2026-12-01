@@ -29,6 +29,8 @@ type StaffRow = {
   firstName: string;
   lastName: string;
   email?: string | null;
+  phone1?: string | null;
+  phone2?: string | null;
   jobTitle?: string | null;
   department?: string | null;
   monthlySalary?: number;
@@ -203,6 +205,8 @@ export default function EquipeInternePage() {
       columns: [
         { label: t('columns.ref'), value: (s) => s.reference || s.email },
         { label: t('columns.collaborator'), value: (s) => `${s.firstName} ${s.lastName}` },
+        { label: t('fields.phone1'), value: (s) => s.phone1, optional: true },
+        { label: t('fields.phone2'), value: (s) => s.phone2, optional: true },
         { label: t('columns.function'), value: (s) => s.jobTitle },
         { label: t('columns.service'), value: (s) => s.department },
         {
@@ -256,7 +260,7 @@ export default function EquipeInternePage() {
       />
 
       <div className="mac-kpi-grid mac-kpi-grid-4">
-        <KpiCard title={t('kpi.collaborators')} value={stats.total} icon={Users} tone="violet" />
+        <KpiCard title={t('kpi.members')} value={stats.total} icon={Users} tone="violet" />
         <KpiCard title={t('kpi.active')} value={stats.actifs} icon={UserCheck} tone="emerald" />
         <KpiCard title={t('kpi.payroll')} value={formatMad(stats.payrollTotal)} icon={Wallet} tone="amber" delta={`Moy. ${formatMad(stats.avgSalary)}`} deltaTone="muted" compact />
         <KpiCard title={t('kpi.platformAccounts')} value={stats.withAccount ?? 0} icon={Link2} tone="teal" delta={`${stats.declared ?? 0} CNSS`} deltaTone="muted" compact />

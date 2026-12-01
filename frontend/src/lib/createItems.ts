@@ -1,7 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import {
   Users, UserCircle, UserCog, MapPin, Building2, Handshake, Home,
-  HardHat, ShoppingCart, Truck, FolderOpen, CreditCard, ClipboardList, Cog, Shield,
+  HardHat, ShoppingCart, Truck, FolderOpen, Inbox, FileText, Reply, CreditCard, ClipboardList, Cog, Shield, Tags, Package,
 } from 'lucide-react';
 import { canAccessRoute } from './permissions';
 
@@ -49,6 +49,8 @@ export const CREATE_GROUPS: CreateNavGroup[] = [
     items: [
       { to: '/chantiers?create=1', label: 'create.site', icon: HardHat },
       { to: '/achats?create=1', label: 'create.purchase', icon: ShoppingCart },
+      { to: '/achats?create=famille', label: 'create.family', icon: Tags },
+      { to: '/achats?create=produit', label: 'create.product', icon: Package },
       { to: '/fournisseurs?create=1', label: 'create.supplier', icon: Truck },
     ],
   },
@@ -66,6 +68,9 @@ export const CREATE_GROUPS: CreateNavGroup[] = [
     label: 'create.group.documents',
     items: [
       { to: '/documents?create=1', label: 'create.document', icon: FolderOpen },
+      { to: '/archives?tab=papier&create=1', label: 'create.archivePaper', icon: FileText },
+      { to: '/archives?tab=bureau&create=1', label: 'create.bureauEntry', icon: Inbox },
+      { to: '/archives?tab=reponse&create=1', label: 'create.archiveReply', icon: Reply },
     ],
   },
 ];

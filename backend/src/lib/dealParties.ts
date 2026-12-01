@@ -5,9 +5,51 @@ export type PartyClient = {
   reference: string;
   firstName: string;
   lastName: string;
+  phone1?: string | null;
+  phone2?: string | null;
 };
 
 type DealTable = 'Sale' | 'Rental';
+
+/** Bien + projet (direct ou via la tranche) pour les reçus. */
+export const propertyReceiptInclude = {
+  include: {
+    project: { select: { id: true, name: true } },
+    floor: {
+      select: {
+        lot: {
+          select: {
+            bloc: {
+              select: {
+                tranche: { select: { project: { select: { id: true, name: true } } } },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
+export const propertyReceiptSelect = {
+  id: true,
+  reference: true,
+  name: true,
+  project: { select: { id: true, name: true } },
+  floor: {
+    select: {
+      lot: {
+        select: {
+          bloc: {
+            select: {
+              tranche: { select: { project: { select: { id: true, name: true } } } },
+            },
+          },
+        },
+      },
+    },
+  },
+} as const;
 
 export function formatPartyNames(
   client: { firstName?: string | null; lastName?: string | null } | null | undefined,
@@ -146,7 +188,7 @@ export async function attachCoClients<T extends { id: string }>(table: DealTable
   const clients = ids.length
     ? await prisma.client.findMany({
         where: { id: { in: ids } },
-        select: { id: true, reference: true, firstName: true, lastName: true },
+        select: { id: true, reference: true, firstName: true, lastName: true, phone1: true, phone2: true },
       })
     : [];
   const byId = new Map(clients.map((client) => [client.id, client]));
@@ -154,7 +196,7 @@ export async function attachCoClients<T extends { id: string }>(table: DealTable
     ...row,
     coClients: (map.get(row.id) || [])
       .map((id) => byId.get(id))
-      .filter((client): client is PartyClient => !!client),
+      .filter((client): client is NonNullable<typeof client> => !!client),
   }));
 }
 
@@ -180,11 +222,11 @@ export async function extraDealsForClient(table: DealTable, clientId: string) {
   if (table === 'Sale') {
     return prisma.sale.findMany({
       where: { id: { in: ids }, NOT: { clientId } },
-      include: { property: true, payments: true },
+      include: { property: propertyReceiptInclude, payments: true },
     });
   }
   return prisma.rental.findMany({
     where: { id: { in: ids }, NOT: { clientId } },
-    include: { property: true, payments: true },
+    include: { property: propertyReceiptInclude, payments: true },
   });
 }

@@ -9,9 +9,9 @@ import { sendExcel } from '../lib/exportExcel.js';
 import { upload } from '../lib/upload.js';
 import { nextReference } from '../lib/references.js';
 import { staffDocHtml, computeStaffNet, monthLabel } from '../lib/staffPrint.js';
-import { roundSalaryAmount } from '../lib/salaryAmount.js';
+import { roundMoneyAmount } from '../lib/salaryAmount.js';
 import { getOrCreateCompanySettings } from '../lib/companySettings.js';
-import { syncStaffSalaryMovement } from '../lib/cashSync.js';
+import { assertBankAccount, syncStaffSalaryMovement } from '../lib/cashSync.js';
 import { ensureOfficeCashColumns } from '../lib/officeCashSync.js';
 import { parseRib } from '../lib/rib.js';
 import { parseCnss } from '../lib/cnss.js';
@@ -94,7 +94,7 @@ function applyStaffFields(data: Record<string, unknown>, body: Record<string, un
   if (body.department !== undefined) data.department = body.department ? String(body.department).trim() : null;
   if (body.hireDate !== undefined) data.hireDate = parseOptionalDate(body.hireDate);
   if (body.contractType !== undefined) data.contractType = body.contractType ? String(body.contractType).trim() : null;
-  if (body.monthlySalary !== undefined) data.monthlySalary = roundSalaryAmount(Number(body.monthlySalary) || 0);
+  if (body.monthlySalary !== undefined) data.monthlySalary = roundMoneyAmount(Number(body.monthlySalary) || 0);
   if (body.salaryPeriod !== undefined) data.salaryPeriod = normalizeSalaryPeriod(body.salaryPeriod);
   if (body.declared !== undefined) data.declared = Boolean(body.declared);
   if (body.cnssNumber !== undefined) {
@@ -404,10 +404,12 @@ router.get('/salaires', requireRole(...STAFF_ROLES), async (req, res) => {
       reference: s.reference,
       firstName: s.firstName,
       lastName: s.lastName,
+      phone1: s.phone1,
+      phone2: s.phone2,
       jobTitle: s.jobTitle,
       department: s.department,
       isActive: s.isActive,
-      monthlySalary: roundSalaryAmount(s.monthlySalary),
+      monthlySalary: roundMoneyAmount(s.monthlySalary),
       salaryPeriod: period,
       salaryPeriodLabel: SALARY_PERIOD_LABELS[period],
       salary: {
@@ -623,6 +625,8 @@ router.post('/salaires/:staffId/pay', requireRole(...STAFF_ROLES), async (req, r
   const periodMonth = Number(req.body.periodMonth) || new Date().getMonth() + 1;
   const periodWeek = Number(req.body.periodWeek) || 0;
   const paymentMode = String(req.body.paymentMode || 'virement');
+  const bankAccount = await assertBankAccount(req.body.cashAccountId);
+  if ('error' in bankAccount && bankAccount.error) return res.status(400).json({ message: bankAccount.error });
 
   const staff = await prisma.internalStaff.findUnique({ where: { id: staffId } });
   if (!staff) return res.status(404).json({ message: 'Collaborateur introuvable' });
@@ -650,8 +654,9 @@ router.post('/salaires/:staffId/pay', requireRole(...STAFF_ROLES), async (req, r
 
   await ensureOfficeCashColumns();
   await prisma.$executeRawUnsafe(
-    `UPDATE InternalStaffSalaryRecord SET paymentMode = ? WHERE id = ?`,
+    `UPDATE InternalStaffSalaryRecord SET paymentMode = ?, cashAccountId = ? WHERE id = ?`,
     paymentMode,
+    bankAccount.accountId,
     updated.id,
   );
   await syncStaffSalaryMovement(updated, req, paymentMode);
@@ -880,7 +885,7 @@ router.get('/:id/print/:docType', requireRole(...STAFF_ROLES), async (req, res) 
     jobTitle: staff.jobTitle,
     department: staff.department,
     contractType: staff.contractType,
-    monthlySalary: roundSalaryAmount(staff.monthlySalary),
+    monthlySalary: roundMoneyAmount(staff.monthlySalary),
     declared: staff.declared,
     cnssNumber: staff.cnssNumber,
     hireDate: staff.hireDate ? staff.hireDate.toISOString().slice(0, 10) : undefined,

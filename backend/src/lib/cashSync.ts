@@ -14,6 +14,8 @@ export const MOVEMENT_TAGS = {
   CARBURANT: 'GIC_CARBURANT:',
   ENGIN_DEPENSE: 'GIC_ENGIN_DEPENSE:',
   CNSS: 'GIC_CNSS:',
+  SOUS_TRAITANCE: 'GIC_SOUS_TRAITANCE:',
+  CAISSE: 'GIC_CAISSE:',
 } as const;
 
 export type CashSourceType =
@@ -25,7 +27,9 @@ export type CashSourceType =
   | 'maintenance'
   | 'carburant'
   | 'engin_depense'
-  | 'cnss';
+  | 'cnss'
+  | 'sous_traitance'
+  | 'caisse';
 
 export function accountIdForPaymentMode(mode: string | null | undefined) {
   if (mode === 'especes') return 'caisse-principale';
@@ -66,8 +70,30 @@ function movementTag(sourceType: CashSourceType, sourceId: string) {
     carburant: MOVEMENT_TAGS.CARBURANT,
     engin_depense: MOVEMENT_TAGS.ENGIN_DEPENSE,
     cnss: MOVEMENT_TAGS.CNSS,
+    sous_traitance: MOVEMENT_TAGS.SOUS_TRAITANCE,
+    caisse: MOVEMENT_TAGS.CAISSE,
   };
   return `${map[sourceType]}${sourceId}`;
+}
+
+export async function assertBankAccount(id: unknown) {
+  const accountId = String(id || '').trim();
+  if (!accountId) return { error: 'Le compte bancaire est obligatoire' as const };
+  const account = await prisma.cashAccount.findFirst({ where: { id: accountId, isActive: true } });
+  if (!account || account.type !== 'banque') return { error: 'Choisissez un compte bancaire' as const };
+  return { accountId };
+}
+
+async function readStoredAccount(table: string, id: string) {
+  try {
+    const rows = await prisma.$queryRawUnsafe<{ cashAccountId: string | null }[]>(
+      `SELECT cashAccountId FROM "${table}" WHERE id = ? LIMIT 1`,
+      id,
+    );
+    return rows[0]?.cashAccountId || null;
+  } catch {
+    return null;
+  }
 }
 
 async function upsertAutomaticMovement(opts: {
@@ -80,9 +106,13 @@ async function upsertAutomaticMovement(opts: {
   credit: number;
   remarkExtra?: string;
   proofFile?: string | null;
+  accountId?: string | null;
   req?: Request;
 }) {
-  const account = await resolveAccount(opts.mode);
+  const chosen = opts.accountId
+    ? await prisma.cashAccount.findFirst({ where: { id: opts.accountId, isActive: true } })
+    : null;
+  const account = chosen || await resolveAccount(opts.mode);
   const tag = movementTag(opts.sourceType, opts.sourceId);
   const remark = [tag, opts.remarkExtra].filter(Boolean).join(' · ');
   const proofFile = opts.proofFile || null;
@@ -133,6 +163,84 @@ async function upsertAutomaticMovement(opts: {
   return { movement, created: true };
 }
 
+export function subcontractPhaseLabel(remark?: string | null) {
+  const match = String(remark || '').match(/\[phase:(.*?)\]/);
+  return match?.[1]?.trim() || '';
+}
+
+/** Le paiement d'une phase sous-traitée entre en balance, lié à l'entreprise. */
+export async function syncSubcontractPaymentMovement(
+  payment: {
+    id: string;
+    amount: number;
+    date: Date;
+    paymentMode?: string | null;
+    remark?: string | null;
+    workspaceId?: string | null;
+    reference?: string | null;
+  },
+  sub: { companyName: string; chantierId?: string | null },
+  req?: Request,
+) {
+  const phase = subcontractPhaseLabel(payment.remark);
+  const company = sub.companyName.trim() || 'Entreprise';
+  const designation = phase ? `Sous-traitance ${company} — ${phase}` : `Sous-traitance ${company}`;
+  const reference = String(payment.reference || '').trim();
+  await upsertAutomaticMovement({
+    sourceType: 'sous_traitance',
+    sourceId: payment.id,
+    date: payment.date,
+    designation,
+    mode: payment.paymentMode,
+    accountId: await readStoredAccount('SubcontractorPayment', payment.id),
+    debit: payment.amount,
+    credit: 0,
+    remarkExtra: [phase ? `Phase : ${phase}` : '', reference ? `Réf. ${reference}` : ''].filter(Boolean).join(' · ') || undefined,
+    req,
+  });
+  await syncOfficeCash({
+    sourceType: 'sous_traitance',
+    sourceId: payment.id,
+    workspaceId: payment.workspaceId,
+    mode: payment.paymentMode,
+    direction: 'sortie',
+    amount: payment.amount,
+    date: payment.date,
+    designation,
+    purpose: 'chantier',
+    chantierId: sub.chantierId,
+    remark: [phase ? `Phase : ${phase}` : '', reference ? `Réf. ${reference}` : ''].filter(Boolean).join(' · ') || null,
+    createdBy: req?.user?.email || null,
+  });
+}
+
+/** Entrée et sortie de caisse apparaissent dans la balance, sur le compte bancaire choisi. */
+export async function syncCaisseBalanceEntry(row: {
+  id: string;
+  direction: string;
+  amount: number;
+  date: Date;
+  designation: string;
+  mode: string | null;
+  accountName: string;
+  balanceAccountId?: string | null;
+  proofFile?: string | null;
+}) {
+  const mode = row.mode === 'cheque' ? 'cheque' : 'especes';
+  const entry = row.direction === 'entree';
+  await upsertAutomaticMovement({
+    sourceType: 'caisse',
+    sourceId: row.id,
+    date: row.date,
+    designation: `${entry ? 'Entrée caisse' : 'Sortie caisse'} — ${row.accountName} — ${row.designation}`,
+    mode,
+    debit: entry ? 0 : row.amount,
+    credit: entry ? row.amount : 0,
+    accountId: row.balanceAccountId,
+    proofFile: row.proofFile,
+  });
+}
+
 export async function removeAutomaticMovement(sourceType: CashSourceType, sourceId: string) {
   const existing = await findMovementBySource(sourceType, sourceId);
   if (existing) {
@@ -159,6 +267,7 @@ export async function syncEncaissementMovement(
     date: payment.date,
     designation: label,
     mode: payment.operationType,
+    accountId: await readStoredAccount('Payment', payment.id),
     debit: 0,
     credit: payment.amount,
     remarkExtra: payment.payerName ? `Payeur: ${payment.payerName}` : payment.receiptNo,
@@ -224,6 +333,7 @@ export async function syncPurchasePaymentMovement(
     date: payment.date,
     designation,
     mode: payment.mode,
+    accountId: await readStoredAccount('PurchasePayment', payment.id),
     debit: payment.amount,
     credit: 0,
     remarkExtra: [purchase.reference + supplierLabel, payment.reference].filter(Boolean).join(' · '),
@@ -268,6 +378,7 @@ export async function syncWorkforcePayrollMovement(
     date: record.paidAt || new Date(),
     designation: `Main-d'œuvre ${name} — ${period}`,
     mode: record.paymentMode,
+    accountId: await readStoredAccount('WorkforcePayrollRecord', record.id),
     debit: record.amountPaid,
     credit: 0,
     remarkExtra: record.reference || period,
@@ -408,6 +519,7 @@ export async function syncStaffSalaryMovement(
     date: record.paidAt || new Date(),
     designation,
     mode: paymentMode,
+    accountId: await readStoredAccount('InternalStaffSalaryRecord', record.id),
     debit: record.netSalary,
     credit: 0,
     remarkExtra: period,
@@ -553,23 +665,21 @@ export async function backfillOfficeCashFromPayments() {
   for (const record of payroll) await syncWorkforcePayrollMovement(record);
 
   const subs = await prisma.subcontractorPayment.findMany({
-    where: { paymentMode: 'especes', amount: { gt: 0 } },
+    where: { amount: { gt: 0 } },
     include: { subcontractor: { select: { companyName: true, chantierId: true } } },
   });
   for (const payment of subs) {
-    await syncOfficeCash({
-      sourceType: 'sous_traitance',
-      sourceId: payment.id,
-      workspaceId: payment.workspaceId,
-      mode: payment.paymentMode,
-      direction: 'sortie',
-      amount: payment.amount,
-      date: payment.date,
-      designation: `Sous-traitance ${payment.subcontractor.companyName}`,
-      purpose: 'chantier',
-      chantierId: payment.subcontractor.chantierId,
-      remark: payment.remark,
-    });
+    let reference: string | null = null;
+    try {
+      const rows = await prisma.$queryRawUnsafe<Array<{ reference: string | null }>>(
+        'SELECT reference FROM "SubcontractorPayment" WHERE id = ? LIMIT 1',
+        payment.id,
+      );
+      reference = rows[0]?.reference || null;
+    } catch {
+      reference = null;
+    }
+    await syncSubcontractPaymentMovement({ ...payment, reference }, payment.subcontractor);
     count += 1;
   }
 

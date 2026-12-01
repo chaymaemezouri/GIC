@@ -360,7 +360,7 @@ export function EnginFormFields({
         </FormSection>
       ) : (
         <FormSection title={t('fleet.sections.rental')}>
-          <Select label={t('fleet.fields.supplier')} value={form.rentalSupplierId} onChange={(e) => set({ rentalSupplierId: e.target.value })}>
+          <Select searchable label={t('fleet.fields.supplier')} value={form.rentalSupplierId} onChange={(e) => set({ rentalSupplierId: e.target.value })}>
             <option value="">{t('fleet.hints.supplierFree')}</option>
             {suppliers.map((s) => <option key={s.id} value={s.id}>{s.companyName}</option>)}
           </Select>

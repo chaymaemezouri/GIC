@@ -71,6 +71,7 @@ export default function DocumentsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab: TabId = searchParams.get('tab') === 'bureau' ? 'bureau' : 'documents';
   const [tab, setTab] = useState<TabId>(initialTab);
+  const tabRef = useRef(initialTab);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [archives, setArchives] = useState<Archive[]>([]);
   const [page, setPage] = useState(Number(searchParams.get('page') || 1));
@@ -109,7 +110,7 @@ export default function DocumentsPage() {
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiveForm, setArchiveForm] = useState({
     registerNo: '', subject: '', sender: '', recipient: '', category: '', direction: 'entrant',
-    date: new Date().toISOString().slice(0, 10), remark: '',
+    date: new Date().toISOString().slice(0, 10), remark: '', accessCode: '', kind: 'bureau',
   });
   const [archiveFile, setArchiveFile] = useState<File | null>(null);
   const docSelection = useRowSelection<Doc>();
@@ -157,6 +158,7 @@ export default function DocumentsPage() {
     const sortVal = overrides?.sort !== undefined ? overrides.sort : sort;
     const orderVal = overrides?.order !== undefined ? overrides.order : order;
     const qs = new URLSearchParams();
+    qs.set('kind', 'bureau');
     if (qVal) qs.set('q', qVal);
     if (direction) qs.set('direction', direction);
     if (from) qs.set('dateFrom', from);
@@ -170,9 +172,9 @@ export default function DocumentsPage() {
 
   function syncUrl(pageNum = page) {
     const qs = new URLSearchParams();
-    if (tab === 'bureau') qs.set('tab', 'bureau');
+    if (tabRef.current === 'bureau') qs.set('tab', 'bureau');
     if (q) qs.set('q', q);
-    if (tab === 'documents') {
+    if (tabRef.current === 'documents') {
       if (categoryFilter) qs.set('category', categoryFilter);
       if (alertFilter) qs.set('alert', alertFilter);
       const docDefaultSort = 'createdAt';
@@ -238,8 +240,14 @@ export default function DocumentsPage() {
   }, []);
 
   useEffect(() => {
+    const next: TabId = searchParams.get('tab') === 'bureau' ? 'bureau' : 'documents';
+    if (next !== tab) switchTab(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
+  useEffect(() => {
     if (searchParams.get('create') !== '1') return;
-    if (tab === 'bureau') openArchiveCreate();
+    if (searchParams.get('tab') === 'bureau') openArchiveCreate();
     else setUploadOpen(true);
     const qs = new URLSearchParams(searchParams);
     qs.delete('create');
@@ -292,7 +300,7 @@ export default function DocumentsPage() {
   function openArchiveCreate() {
     setArchiveForm({
       registerNo: '', subject: '', sender: '', recipient: '', category: '', direction: 'entrant',
-      date: new Date().toISOString().slice(0, 10), remark: '',
+      date: new Date().toISOString().slice(0, 10), remark: '', accessCode: '', kind: 'bureau',
     });
     setArchiveFile(null);
     setArchiveOpen(true);
@@ -300,6 +308,10 @@ export default function DocumentsPage() {
 
   async function saveArchive(e: React.FormEvent) {
     e.preventDefault();
+    if (archiveForm.accessCode && !/^\d{6}$/.test(archiveForm.accessCode)) {
+      await appAlert(t('msg.accessCodeInvalid'));
+      return;
+    }
     try {
       const fd = new FormData();
       Object.entries(archiveForm).forEach(([k, v]) => {
@@ -431,6 +443,7 @@ export default function DocumentsPage() {
   }
 
   function switchTab(id: TabId) {
+    tabRef.current = id;
     setTab(id);
     setShowFilters(false);
     const nextSort = id === 'bureau' ? 'date' : 'createdAt';
@@ -458,8 +471,8 @@ export default function DocumentsPage() {
     <div className="space-y-0">
       <PageHeader
         mac
-        title={t('pages.documents')}
-        subtitle={t('pages.documentsSubtitle')}
+        title={tab === 'bureau' ? t('nav.bureauOrdre') : t('pages.documents')}
+        subtitle={tab === 'bureau' ? t('pages.bureauSubtitle') : t('pages.documentsSubtitle')}
         actions={
           <>
             <Btn variant="secondary" icon={Download} onClick={exportCsv}>{t('common.csv')}</Btn>
@@ -495,6 +508,26 @@ export default function DocumentsPage() {
           ]}
         />
       </Card>
+
+      {tab === 'bureau' && (
+        <Card className="mb-4">
+          <Tabs
+            mac
+            active={directionFilter || 'all'}
+            onChange={(id) => {
+              const next = id === 'all' ? '' : id;
+              setDirectionFilter(next);
+              setPage(1);
+              load(1, { direction: next });
+            }}
+            tabs={[
+              { id: 'all', label: t('common.all') },
+              { id: 'entrant', label: t('fields.incomingPlural') },
+              { id: 'sortant', label: t('fields.outgoingPlural') },
+            ]}
+          />
+        </Card>
+      )}
 
       <div className={`mac-filters-panel${showFilters ? ' mac-filters-panel-open' : ''}`}>
         <div className="mac-filters-row">
@@ -867,6 +900,8 @@ export default function DocumentsPage() {
       >
         <form id="archive-form" onSubmit={saveArchive} className="grid gap-3 sm:grid-cols-2">
           <Input label={t('fields.registerNo')} value={archiveForm.registerNo} onChange={(e) => setArchiveForm({ ...archiveForm, registerNo: e.target.value })} />
+          <Input label={t('fields.accessCode')} type="password" value={archiveForm.accessCode} inputMode="numeric" maxLength={6} autoComplete="new-password" onChange={(e) => setArchiveForm({ ...archiveForm, accessCode: e.target.value.replace(/\D/g, '').slice(0, 6) })} />
+          <p className="sm:col-span-2 text-[11px] text-gic-muted">{t('fields.accessCodeHint')}</p>
           <Input label={t('fields.date')} type="date" value={archiveForm.date} onChange={(e) => setArchiveForm({ ...archiveForm, date: e.target.value })} />
           <Select label={t('fields.direction')} value={archiveForm.direction} onChange={(e) => setArchiveForm({ ...archiveForm, direction: e.target.value })}>
             <option value="entrant">{t('fields.incoming')}</option>

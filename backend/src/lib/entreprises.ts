@@ -1,5 +1,11 @@
 import { prisma } from './prisma.js';
 import { nextReference } from './references.js';
+import { phoneKey } from './phone.js';
+import { assertPhoneWrite } from './phoneUnique.js';
+import { assertIceWrite, IceError } from './iceUnique.js';
+import { attachSubcontractPaymentRefs } from './subcontractPaymentRef.js';
+import { parseIce } from './supplierIds.js';
+import { companySettingsId, getWorkspaceId } from './workspace.js';
 
 export type EntrepriseRow = {
   id: string;
@@ -38,10 +44,12 @@ function mapRow(row: Record<string, unknown>): EntrepriseRow {
 export async function listEntreprises(q = '', active = '') {
   const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
     `SELECT * FROM Entreprise
-     WHERE (? = '' OR companyName LIKE '%' || ? || '%' OR reference LIKE '%' || ? || '%' OR IFNULL(phone,'') LIKE '%' || ? || '%')
+     WHERE (? = '' OR companyName LIKE '%' || ? || '%' OR reference LIKE '%' || ? || '%' OR IFNULL(phone,'') LIKE '%' || ? || '%'
+            OR IFNULL(email,'') LIKE '%' || ? || '%' OR IFNULL(ice,'') LIKE '%' || ? || '%'
+            OR IFNULL(address,'') LIKE '%' || ? || '%' OR IFNULL(bankName,'') LIKE '%' || ? || '%')
        AND (? = '' OR isActive = CASE WHEN ? = 'false' THEN 0 ELSE 1 END)
      ORDER BY companyName COLLATE NOCASE ASC`,
-    q, q, q, q, active, active,
+    q, q, q, q, q, q, q, q, active, active,
   );
   return rows.map(mapRow);
 }
@@ -64,11 +72,25 @@ export async function createEntreprise(data: {
   rib?: string | null;
   remark?: string | null;
 }) {
+  const parsedIce = parseIce(data.ice, false);
+  if (parsedIce.error) throw new IceError(parsedIce.error);
   const existing = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
     `SELECT * FROM Entreprise WHERE lower(companyName) = lower(?) LIMIT 1`,
     data.companyName,
   );
   if (existing[0]) return mapRow(existing[0]);
+  await assertPhoneWrite(prisma, {
+    workspaceId: getWorkspaceId(),
+    settingsId: companySettingsId(),
+    model: 'Entreprise',
+    data: { phone: data.phone, companyName: data.companyName },
+  });
+  await assertIceWrite(prisma, {
+    workspaceId: getWorkspaceId(),
+    settingsId: companySettingsId(),
+    model: 'Entreprise',
+    data: { ice: parsedIce.ice },
+  });
   const id = `ent_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   const reference = await nextReference('ENT');
   const now = new Date().toISOString();
@@ -81,7 +103,7 @@ export async function createEntreprise(data: {
     data.phone || null,
     data.email || null,
     data.address || null,
-    data.ice || null,
+    parsedIce.ice,
     data.bankName || null,
     data.rib || null,
     data.remark || null,
@@ -104,6 +126,28 @@ export async function updateEntreprise(id: string, data: Partial<{
 }>) {
   const current = await getEntreprise(id);
   if (!current) return null;
+  if (data.ice !== undefined) {
+    const parsedIce = parseIce(data.ice, false);
+    if (parsedIce.error) throw new IceError(parsedIce.error);
+    data.ice = parsedIce.ice;
+    await assertIceWrite(prisma, {
+      workspaceId: getWorkspaceId(),
+      settingsId: companySettingsId(),
+      model: 'Entreprise',
+      data: { ice: parsedIce.ice },
+      where: { id },
+    });
+  }
+  if (data.phone !== undefined && phoneKey(data.phone) !== phoneKey(current.phone)) {
+    await assertPhoneWrite(prisma, {
+      workspaceId: getWorkspaceId(),
+      settingsId: companySettingsId(),
+      model: 'Entreprise',
+      data: { phone: data.phone, companyName: data.companyName ?? current.companyName },
+      where: { id },
+      current,
+    });
+  }
   const patch = Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined));
   const next = { ...current, ...patch, updatedAt: new Date() };
   await prisma.$executeRawUnsafe(
@@ -127,6 +171,51 @@ export async function deleteEntreprise(id: string) {
   await prisma.$executeRawUnsafe(`DELETE FROM Entreprise WHERE id = ?`, id);
 }
 
+export function engagementIsFinished(status: string | null | undefined, progressPct: number | null | undefined) {
+  return status === 'termine' || Number(progressPct || 0) >= 100;
+}
+
+export async function engagementCountsByCompany(chantierId = '') {
+  const rows = await prisma.chantierSubcontractor.findMany({
+    where: chantierId ? { chantierId } : undefined,
+    select: { companyName: true, status: true, progressPct: true },
+  });
+  const map = new Map<string, { engagements: number; finished: number }>();
+  for (const row of rows) {
+    const key = String(row.companyName || '').trim().toLowerCase();
+    if (!key) continue;
+    const bucket = map.get(key) || { engagements: 0, finished: 0 };
+    bucket.engagements += 1;
+    if (engagementIsFinished(row.status, row.progressPct)) bucket.finished += 1;
+    map.set(key, bucket);
+  }
+  return map;
+}
+
+export async function entrepriseEngagementSummary(chantierId = '') {
+  const [companies, counts] = await Promise.all([
+    listEntreprises(),
+    engagementCountsByCompany(chantierId),
+  ]);
+  let engaged = 0;
+  let finished = 0;
+  let open = 0;
+  for (const company of companies) {
+    const bucket = counts.get(company.companyName.trim().toLowerCase());
+    if (!bucket?.engagements) continue;
+    engaged += 1;
+    finished += bucket.finished;
+    open += bucket.engagements - bucket.finished;
+  }
+  return {
+    total: companies.length,
+    active: companies.filter((company) => company.isActive).length,
+    engaged,
+    finished,
+    open,
+  };
+}
+
 export async function listSubcontractsForCompany(companyName: string) {
   const needle = companyName.trim().toLowerCase();
   if (!needle) return [];
@@ -138,7 +227,8 @@ export async function listSubcontractsForCompany(companyName: string) {
     },
     orderBy: { createdAt: 'desc' },
   });
-  return rows.filter((row) => String(row.companyName || '').trim().toLowerCase() === needle);
+  const matched = rows.filter((row) => String(row.companyName || '').trim().toLowerCase() === needle);
+  return attachSubcontractPaymentRefs(matched);
 }
 
 export async function entrepriseMapByName() {

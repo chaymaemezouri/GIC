@@ -7,6 +7,7 @@ import {
   SlidersHorizontal, Check, ArrowUp, ArrowDown, Layers, BadgeCheck,
 } from 'lucide-react';
 import { api, downloadCsv, downloadExcel, fetchSupplierList, fetchChantierList, formatDate, formatMad, openPrintUrl, type PaginatedResponse } from '../lib/api';
+import { recordPrint } from '../lib/printLog';
 import {
   Btn, Card, EmptyState, Input, KpiCard, MacActionBtn, MacDateInput, MacSearch, MacSelect,
   Modal, PageHeader, Pagination, Select, TableWrap, Td, Th, MacToolbarTabs,
@@ -94,6 +95,7 @@ export default function AchatsPage() {
   const [sort, setSort] = useState('date');
   const [order, setOrder] = useState<SortOrder>('desc');
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const [catalogFocus, setCatalogFocus] = useState<'famille' | 'produit' | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const filtersRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -230,6 +232,16 @@ export default function AchatsPage() {
   }
 
   useCreateQuery(openCreate);
+
+  useEffect(() => {
+    const kind = searchParams.get('create');
+    if (kind !== 'famille' && kind !== 'produit') return;
+    setCatalogFocus(kind);
+    setCatalogOpen(true);
+    const qs = new URLSearchParams(searchParams);
+    qs.delete('create');
+    setSearchParams(qs, { replace: true });
+  }, [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function openEdit(p: Purchase) {
     api<PurchaseDetail>(`/achats/purchases/${p.id}`).then((full) => {
@@ -438,7 +450,7 @@ export default function AchatsPage() {
           <>
             <Btn variant="secondary" icon={Download} onClick={() => downloadCsv(`/achats/purchases/export/csv?${buildQuery(1)}`, 'achats-gic.csv')}>{t('common.csv')}</Btn>
             <Btn variant="secondary" icon={Download} onClick={() => downloadExcel(`/achats/purchases/export/xlsx?${buildQuery(1)}`, 'achats-gic.xlsx')}>{t('common.excel')}</Btn>
-            <Btn variant="secondary" icon={Layers} onClick={() => setCatalogOpen(true)}>{t('purchase.list.catalog')}</Btn>
+            <Btn variant="secondary" icon={Layers} onClick={() => { setCatalogFocus(null); setCatalogOpen(true); }}>{t('purchase.list.catalog')}</Btn>
             <div className="mac-action-group">
               <MacActionBtn icon={Printer} tone="gray" title={t('common.print')} onClick={printList} />
             </div>
@@ -672,7 +684,7 @@ export default function AchatsPage() {
                           {p.status !== 'archive' && (
                             <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => openEdit(p)} />
                           )}
-                          <MacActionBtn icon={Printer} tone="gray" title={t('purchase.actions.printOrder')} onClick={() => openPrintUrl(`/achats/purchases/${p.id}/print/bon_commande`)} />
+                          <MacActionBtn icon={Printer} tone="gray" title={t('purchase.actions.printOrder')} onClick={() => { openPrintUrl(`/achats/purchases/${p.id}/print/bon_commande`); recordPrint('Bon de commande', [{ entity: 'Purchase', id: p.id }]); }} />
                           {p.status === 'elabore' && (
                             <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => { setDeleteId(p.id); setDeleteMotif(''); }} />
                           )}
@@ -723,28 +735,37 @@ export default function AchatsPage() {
             reference={editing?.reference}
             trackingOnly={trackingOnly}
             lockType={!!lockedType && !editing}
+            hideAdvance={!editing}
           />
           {formError && <p className="mt-3 text-[11px] text-gic-coral">{formError}</p>}
         </form>
       </Modal>
 
-      <Modal open={catalogOpen} title={t('actions.catalogFamilies')} onClose={() => setCatalogOpen(false)} size="lg"
-        footer={<Btn variant="secondary" onClick={() => setCatalogOpen(false)}>{t('common.close')}</Btn>}
+      <Modal
+        open={catalogOpen}
+        title={catalogFocus === 'produit' ? t('create.product') : catalogFocus === 'famille' ? t('create.family') : t('actions.catalogFamilies')}
+        onClose={() => { setCatalogOpen(false); setCatalogFocus(null); }}
+        size="lg"
+        footer={<Btn variant="secondary" onClick={() => { setCatalogOpen(false); setCatalogFocus(null); }}>{t('common.close')}</Btn>}
       >
         <div className="grid lg:grid-cols-2 gap-4">
           <div>
-            <form onSubmit={addFamily} className="flex gap-2 mb-3">
-              <Input placeholder={t('actions.newFamily')} value={famName} onChange={(e) => setFamName(e.target.value)} />
-              <Btn type="submit">+</Btn>
-            </form>
-            <form onSubmit={addDesignation} className="flex gap-2">
-              <Select value={desFamilyId} onChange={(e) => setDesFamilyId(e.target.value)}>
-                <option value="">{t('fields.family')}</option>
-                {families.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-              </Select>
-              <Input placeholder={t('fields.designation')} value={desLabel} onChange={(e) => setDesLabel(e.target.value)} />
-              <Btn type="submit">+</Btn>
-            </form>
+            {(catalogFocus !== 'produit') && (
+              <form onSubmit={addFamily} className="flex gap-2 mb-3">
+                <Input placeholder={t('actions.newFamily')} value={famName} onChange={(e) => setFamName(e.target.value)} autoFocus={catalogFocus === 'famille'} />
+                <Btn type="submit">+</Btn>
+              </form>
+            )}
+            {(catalogFocus !== 'famille') && (
+              <form onSubmit={addDesignation} className="flex gap-2">
+                <Select value={desFamilyId} onChange={(e) => setDesFamilyId(e.target.value)}>
+                  <option value="">{t('fields.family')}</option>
+                  {families.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                </Select>
+                <Input placeholder={t('create.product')} value={desLabel} onChange={(e) => setDesLabel(e.target.value)} autoFocus={catalogFocus === 'produit'} />
+                <Btn type="submit">+</Btn>
+              </form>
+            )}
           </div>
           <div className="space-y-2 text-[12px] max-h-64 overflow-y-auto">
             {families.length === 0 ? (

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Banknote, Clock, Gift, Pencil, Trash2, Wallet } from 'lucide-react';
+import { BankAccountField } from './BankAccountField';
 import { api, formatDate, formatMad } from '../lib/api';
 import { appAlert, appConfirm } from '../lib/dialog';
 import { CHAUFFEUR_CATEGORY, workforceDetailPathForCategory } from '../lib/workforceScope';
@@ -141,6 +142,7 @@ export function ChantierPaymentPanel({
   const [detail, setDetail] = useState<PayLine | null>(null);
   const [payOpen, setPayOpen] = useState(false);
   const [payMode, setPayMode] = useState('especes');
+  const [payAccount, setPayAccount] = useState('');
   const [payAmount, setPayAmount] = useState('');
   const [payDate, setPayDate] = useState(localISO(new Date()));
   const [payRemark, setPayRemark] = useState('');
@@ -528,6 +530,7 @@ export function ChantierPaymentPanel({
       return;
     }
     if (payTargets.length > 1 && Math.abs(amount - targetRest) > 0.01) return;
+    if (!payAccount) return;
     setPaying(true);
     const failed: string[] = [];
     for (const row of payTargets) {
@@ -540,6 +543,7 @@ export function ChantierPaymentPanel({
             periodMonth: data.periodMonth,
             amount: lineAmount,
             paymentMode: payMode,
+            cashAccountId: payAccount,
             paidAt: payDate,
             remark: payRemark.trim() || undefined,
             ...(row.monthly ? {} : { chantierId, tranche: row.tranche }),
@@ -880,6 +884,7 @@ export function ChantierPaymentPanel({
             <p className="mb-1 text-[11px] font-medium text-gic-muted">{t('columns.date')}</p>
             <MacDateInput value={payDate} onChange={setPayDate} placeholder={t('columns.date')} />
           </div>
+          <BankAccountField value={payAccount} onChange={setPayAccount} />
           <Select label={t('fields.mode')} value={payMode} onChange={(e) => setPayMode(e.target.value)}>
             <option value="especes">{t('fields.modeCash')}</option>
             <option value="virement">{t('fields.modeTransfer')}</option>

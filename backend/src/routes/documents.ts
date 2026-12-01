@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { prisma } from '../lib/prisma.js';
 import { requireAuth } from '../middleware/auth.js';
 import { requirePermission } from '../middleware/permissions.js';
@@ -133,6 +134,95 @@ function buildDocumentWhere(
       alertFilter,
     ],
   };
+}
+
+const ARCHIVE_KINDS = new Set(['papier', 'bureau', 'reponse']);
+
+function parseAccessCode(raw: unknown): { ok: true; value: string | null } | { ok: false } {
+  const value = String(raw ?? '').trim();
+  if (!value) return { ok: true, value: null };
+  if (!/^\d{6}$/.test(value)) return { ok: false };
+  return { ok: true, value };
+}
+
+function hashArchiveCode(code: string) {
+  return crypto.createHash('sha256').update(`gic-archive-v1:${code}`).digest('hex');
+}
+
+function archiveCodeMatches(stored: string, given: string) {
+  if (!/^\d{6}$/.test(given)) return false;
+  if (stored === given) return true;
+  return stored === hashArchiveCode(given);
+}
+
+function presentArchive<T extends { filePath?: string | null; remark?: string | null }>(
+  item: T,
+  extra?: { kind: string; accessCode: string | null },
+  unlocked = false,
+) {
+  const locked = Boolean(extra?.accessCode);
+  const hidden = locked && !unlocked;
+  return {
+    ...item,
+    kind: extra?.kind || 'bureau',
+    locked,
+    filePath: hidden ? null : item.filePath ?? null,
+    remark: hidden ? null : item.remark ?? null,
+  };
+}
+
+async function archiveExtraByIds(ids: string[]) {
+  const map = new Map<string, { kind: string; accessCode: string | null }>();
+  if (!ids.length) return map;
+  const rows = await prisma.$queryRawUnsafe<{ id: string; kind: string | null; accessCode: string | null }[]>(
+    `SELECT id, kind, accessCode FROM ArchiveEntry WHERE id IN (${ids.map(() => '?').join(',')})`,
+    ...ids,
+  );
+  for (const row of rows) map.set(row.id, { kind: row.kind || 'bureau', accessCode: row.accessCode || null });
+  return map;
+}
+
+function withArchiveExtra<T extends { id: string; filePath?: string | null; remark?: string | null }>(
+  item: T,
+  extra?: { kind: string; accessCode: string | null },
+  unlocked = false,
+) {
+  return presentArchive(item, extra, unlocked);
+}
+
+async function saveArchiveExtra(id: string, kind: string, accessCode: string | null) {
+  await prisma.$executeRawUnsafe(
+    'UPDATE ArchiveEntry SET kind = ?, accessCode = ? WHERE id = ?',
+    kind,
+    accessCode,
+    id,
+  );
+}
+
+async function archiveIdsForKind(kind: string) {
+  const rows = await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT id FROM ArchiveEntry WHERE COALESCE(kind, 'bureau') = ?`,
+    kind,
+  );
+  return rows.map((row) => row.id);
+}
+
+async function requireArchivePassword(id: string, given: unknown) {
+  const extra = await archiveExtraByIds([id]);
+  const row = extra.get(id) || { kind: 'bureau', accessCode: null as string | null };
+  if (!row.accessCode) return row;
+  const code = String(given ?? '').trim();
+  if (!archiveCodeMatches(row.accessCode, code)) {
+    const error = new Error('Mot de passe incorrect') as Error & { status?: number };
+    error.status = 403;
+    throw error;
+  }
+  if (/^\d{6}$/.test(row.accessCode)) {
+    const hashed = hashArchiveCode(code);
+    await saveArchiveExtra(id, row.kind, hashed);
+    row.accessCode = hashed;
+  }
+  return row;
 }
 
 function buildArchiveWhere(q: string, direction: string, category: string, dateFrom: string, dateTo: string) {
@@ -349,6 +439,11 @@ router.get('/archives', async (req, res) => {
   const limit = Math.min(100, Math.max(5, Number(req.query.limit) || 20));
   const skip = (page - 1) * limit;
   const where = buildArchiveWhere(q, direction, category, dateFrom, dateTo);
+  const kind = String(req.query.kind || '').trim();
+  if (ARCHIVE_KINDS.has(kind)) {
+    const ids = await archiveIdsForKind(kind);
+    (where.AND as Array<{ id?: { in: string[] } }>).push({ id: { in: ids.length ? ids : ['__none__'] } });
+  }
 
   const orderBy =
     sort === 'subject'
@@ -357,14 +452,19 @@ router.get('/archives', async (req, res) => {
         ? { registerNo: order as 'asc' | 'desc' }
         : { date: order as 'asc' | 'desc' };
 
-  const [items, total] = await Promise.all([
+  const [found, total] = await Promise.all([
     prisma.archiveEntry.findMany({ where, orderBy, skip, take: limit }),
     prisma.archiveEntry.count({ where }),
   ]);
+  const extra = await archiveExtraByIds(found.map((item) => item.id));
+  const items = found.map((item) => withArchiveExtra(item, extra.get(item.id)));
   res.json({ items, total, page, limit, pages: Math.ceil(total / limit) || 1 });
 });
 
 router.post('/archives', upload.single('file'), async (req, res) => {
+  const code = parseAccessCode(req.body.accessCode);
+  if (!code.ok) return res.status(400).json({ message: 'Le code doit contenir exactement 6 chiffres' });
+  const kind = ARCHIVE_KINDS.has(String(req.body.kind || '')) ? String(req.body.kind) : 'bureau';
   const entry = await prisma.archiveEntry.create({
     data: {
       registerNo: req.body.registerNo || null,
@@ -378,8 +478,10 @@ router.post('/archives', upload.single('file'), async (req, res) => {
       filePath: req.file ? `/uploads/${req.file.filename}` : null,
     },
   });
+  await saveArchiveExtra(entry.id, kind, code.value ? hashArchiveCode(code.value) : null);
   await audit(req, 'création', 'ArchiveEntry', entry.id, entry.subject);
-  res.status(201).json(entry);
+  const extra = await archiveExtraByIds([entry.id]);
+  res.status(201).json(withArchiveExtra(entry, extra.get(entry.id), true));
 });
 
 router.get('/archives/:id/history', async (req, res) => {
@@ -398,10 +500,25 @@ router.get('/archives/:id/history', async (req, res) => {
   res.json(logs);
 });
 
+router.post('/archives/:id/unlock', async (req, res) => {
+  const id = String(req.params.id);
+  const entry = await prisma.archiveEntry.findUnique({ where: { id } });
+  if (!entry) return res.status(404).json({ message: 'Entrée introuvable' });
+  try {
+    const row = await requireArchivePassword(id, req.body?.accessCode ?? req.body?.currentCode);
+    res.json(withArchiveExtra(entry, row, true));
+  } catch (err) {
+    const status = err && typeof err === 'object' && 'status' in err ? Number((err as { status?: number }).status) : 500;
+    if (status === 403) return res.status(403).json({ message: 'Mot de passe incorrect' });
+    throw err;
+  }
+});
+
 router.get('/archives/:id', async (req, res) => {
   const entry = await prisma.archiveEntry.findUnique({ where: { id: String(req.params.id) } });
   if (!entry) return res.status(404).json({ message: 'Entrée introuvable' });
-  res.json(entry);
+  const extra = await archiveExtraByIds([entry.id]);
+  res.json(withArchiveExtra(entry, extra.get(entry.id)));
 });
 
 router.put('/archives/:id', upload.single('file'), async (req, res) => {
@@ -416,16 +533,41 @@ router.put('/archives/:id', upload.single('file'), async (req, res) => {
   if (req.body.remark != null) data.remark = req.body.remark || null;
   if (req.body.date) data.date = new Date(req.body.date);
   if (req.file) data.filePath = `/uploads/${req.file.filename}`;
+  const hasCode = Object.prototype.hasOwnProperty.call(req.body, 'accessCode');
+  const code = hasCode ? parseAccessCode(req.body.accessCode) : null;
+  if (code && !code.ok) return res.status(400).json({ message: 'Le code doit contenir exactement 6 chiffres' });
+  const kind = ARCHIVE_KINDS.has(String(req.body.kind || '')) ? String(req.body.kind) : '';
+  let row;
+  try {
+    row = await requireArchivePassword(id, req.body.currentCode);
+  } catch (err) {
+    const status = err && typeof err === 'object' && 'status' in err ? Number((err as { status?: number }).status) : 500;
+    if (status === 403) return res.status(403).json({ message: 'Mot de passe incorrect' });
+    throw err;
+  }
 
   const entry = await prisma.archiveEntry.update({ where: { id }, data });
+  const clear = req.body.clearPassword === '1' || req.body.clearPassword === true;
+  const nextCode = clear ? null : (code?.ok && code.value ? hashArchiveCode(code.value) : row.accessCode);
+  if (clear || (code?.ok && code.value) || kind) {
+    await saveArchiveExtra(id, kind || row.kind, nextCode);
+  }
+  const extra = await archiveExtraByIds([id]);
   await audit(req, 'modification', 'ArchiveEntry', id, entry.subject);
-  res.json(entry);
+  res.json(withArchiveExtra(entry, extra.get(id), true));
 });
 
 router.delete('/archives/:id', async (req, res) => {
   const id = String(req.params.id);
   const entry = await prisma.archiveEntry.findUnique({ where: { id } });
   if (!entry) return res.status(404).json({ message: 'Entrée introuvable' });
+  try {
+    await requireArchivePassword(id, req.body?.currentCode ?? req.body?.accessCode);
+  } catch (err) {
+    const status = err && typeof err === 'object' && 'status' in err ? Number((err as { status?: number }).status) : 500;
+    if (status === 403) return res.status(403).json({ message: 'Mot de passe incorrect' });
+    throw err;
+  }
   await prisma.archiveEntry.delete({ where: { id } });
   await audit(req, 'suppression', 'ArchiveEntry', id, entry.subject);
   res.json({ ok: true });

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useI18n } from '../i18n/I18nContext';
-import { fetchDropdownOptions } from '../lib/api';
+import { api, fetchDropdownOptions, fetchProjectList, type PaginatedResponse } from '../lib/api';
 import { DocumentFileActions } from './DocumentScanner';
 import { PaymentModeFields } from './PaymentModeFields';
 import { Input, Select } from './ui';
@@ -14,6 +14,7 @@ export type PaymentFormData = {
   amount: string;
   date: string;
   operationType: string;
+  cashAccountId: string;
   payerName: string;
   bank: string;
   nature: string;
@@ -29,8 +30,8 @@ export function emptyPaymentForm(): PaymentFormData {
     saleId: '',
     rentalId: '',
     amount: '',
-    date: new Date().toISOString().slice(0, 10),
-    operationType: 'especes',
+    date: '',
+    operationType: 'especes', cashAccountId: '',
     payerName: '',
     bank: '',
     nature: '',
@@ -49,8 +50,9 @@ export function paymentToForm(p: Record<string, unknown>): PaymentFormData {
     saleId,
     rentalId,
     amount: p.amount != null ? String(p.amount) : '',
-    date: p.date ? String(p.date).slice(0, 10) : new Date().toISOString().slice(0, 10),
+    date: p.date ? String(p.date).slice(0, 10) : '',
     operationType: String(p.operationType || 'especes'),
+    cashAccountId: String(p.cashAccountId || ''),
     payerName: String(p.payerName || ''),
     bank: String(p.bank || ''),
     nature: String(p.nature || ''),
@@ -68,6 +70,7 @@ export function paymentFormToCreateBody(f: PaymentFormData) {
     amount: f.amount,
     date: f.date || null,
     operationType: f.operationType,
+    cashAccountId: f.cashAccountId || null,
     payerName: f.payerName || null,
     bank: f.bank || null,
     nature: f.nature || null,
@@ -81,6 +84,7 @@ export function paymentFormToUpdateBody(f: PaymentFormData) {
     amount: f.amount,
     date: f.date || null,
     operationType: f.operationType,
+    cashAccountId: f.cashAccountId || null,
     payerName: f.payerName || null,
     bank: f.bank || null,
     nature: f.nature || null,
@@ -104,6 +108,8 @@ type SaleOption = {
   id: string;
   reference: string;
   remaining: number;
+  projectId?: string | null;
+  property?: { projectId?: string | null } | null;
   client?: { firstName: string; lastName: string };
 };
 
@@ -111,8 +117,14 @@ type RentalOption = {
   id: string;
   reference: string;
   remaining: number;
+  projectId?: string | null;
+  property?: { projectId?: string | null } | null;
   client?: { firstName: string; lastName: string };
 };
+
+function optionProjectId(row: { projectId?: string | null; property?: { projectId?: string | null } | null }) {
+  return row.projectId || row.property?.projectId || '';
+}
 
 export function PaymentFormFields({
   form,
@@ -120,21 +132,52 @@ export function PaymentFormFields({
   sales,
   rentals,
   editMode,
+  loadByProject = false,
 }: {
   form: PaymentFormData;
   setForm: (f: PaymentFormData) => void;
   sales: SaleOption[];
   rentals: RentalOption[];
   editMode?: boolean;
+  /** Recharge les ventes et locations du projet choisi (liste des encaissements). */
+  loadByProject?: boolean;
 }) {
   const { t } = useI18n();
-  const payableSales = sales.filter((s) => s.remaining > 0);
-  const payableRentals = rentals.filter((r) => r.remaining > 0);
+  const [projectId, setProjectId] = useState('');
+  const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
+  const [projectSales, setProjectSales] = useState<SaleOption[] | null>(null);
+  const [projectRentals, setProjectRentals] = useState<RentalOption[] | null>(null);
+  const sourceSales = projectId && projectSales ? projectSales : sales;
+  const sourceRentals = projectId && projectRentals ? projectRentals : rentals;
+  const payableSales = sourceSales.filter((s) => s.remaining > 0 && (!projectId || optionProjectId(s) === projectId));
+  const payableRentals = sourceRentals.filter((r) => r.remaining > 0 && (!projectId || optionProjectId(r) === projectId));
   const [natures, setNatures] = useState<{ value: string; label?: string }[]>([]);
 
   useEffect(() => {
     fetchDropdownOptions('payment_nature').then(setNatures).catch(() => setNatures([]));
-  }, []);
+    if (!editMode) fetchProjectList<{ id: string; name: string }>().then(setProjects).catch(() => setProjects([]));
+  }, [editMode]);
+
+  useEffect(() => {
+    if (!loadByProject || !projectId) {
+      setProjectSales(null);
+      setProjectRentals(null);
+      return;
+    }
+    let cancelled = false;
+    api<PaginatedResponse<SaleOption>>(`/transactions/sales?limit=100&projectId=${encodeURIComponent(projectId)}&sort=reference&order=asc`)
+      .then((res) => { if (!cancelled) setProjectSales(res.items || []); })
+      .catch(() => { if (!cancelled) setProjectSales([]); });
+    api<PaginatedResponse<RentalOption>>(`/transactions/rentals?limit=100&projectId=${encodeURIComponent(projectId)}&sort=reference&order=asc`)
+      .then((res) => { if (!cancelled) setProjectRentals(res.items || []); })
+      .catch(() => { if (!cancelled) setProjectRentals([]); });
+    return () => { cancelled = true; };
+  }, [loadByProject, projectId]);
+
+  function chooseProject(next: string) {
+    setProjectId(next);
+    setForm({ ...form, saleId: '', rentalId: '' });
+  }
 
   return (
     <div className="grid gap-3 sm:grid-cols-2">
@@ -154,9 +197,22 @@ export function PaymentFormFields({
             <option value="vente">{t('fields.sale')}</option>
             <option value="location">{t('fields.rental')}</option>
           </Select>
+          <Select
+            className="sm:col-span-2"
+            label={t('fields.project')}
+            searchable={false}
+            value={projectId}
+            onChange={(e) => chooseProject(e.target.value)}
+          >
+            <option value="">{t('fields.allProjects')}</option>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>{project.name}</option>
+            ))}
+          </Select>
           {form.txType === 'vente' ? (
             <Select
               className="sm:col-span-2"
+              searchable
               label={`${t('fields.sale')} *`}
               required
               value={form.saleId}
@@ -174,6 +230,7 @@ export function PaymentFormFields({
           ) : (
             <Select
               className="sm:col-span-2"
+              searchable
               label={`${t('fields.rental')} *`}
               required
               value={form.rentalId}
@@ -192,7 +249,7 @@ export function PaymentFormFields({
         </>
       )}
       <Input label={`${t('fields.amountMad')} *`} required type="number" min="0" step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
-      <Input label={t('fields.date')} type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
+      <Input label={`${t('fields.paymentDate')} *`} required type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
       <PaymentModeFields
         values={form}
         onChange={(patch) => setForm({ ...form, ...patch })}

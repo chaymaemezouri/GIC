@@ -15,6 +15,25 @@ const router = Router();
 router.use(requireAuth);
 router.use(requirePermission);
 
+router.post('/prints', async (req, res) => {
+  const title = String(req.body?.title || '').trim().slice(0, 180) || 'Impression';
+  const targets = Array.isArray(req.body?.targets) ? req.body.targets : [];
+  const seen = new Set<string>();
+  let count = 0;
+  for (const raw of targets.slice(0, 8)) {
+    const entity = String(raw?.entity || '').trim();
+    const id = String(raw?.id || '').trim();
+    if (!/^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(entity) || !id || id.length > 80) continue;
+    const key = `${entity}:${id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    await audit(req, 'impression', entity, id, title);
+    count += 1;
+  }
+  if (!count) return res.status(400).json({ message: 'Impression sans cible' });
+  res.json({ ok: true });
+});
+
 const CATEGORY_LABELS: Record<string, string> = {
   identity_type: "Types d'identité",
   payment_mode: 'Modes de paiement',

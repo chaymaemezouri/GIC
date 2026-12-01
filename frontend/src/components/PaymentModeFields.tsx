@@ -5,7 +5,9 @@ import {
   composePayerName,
   isBankPaymentMode,
   parsePayerName,
+  requiresOperationNo,
 } from '../lib/paymentMode';
+import { BankAccountField } from './BankAccountField';
 import { Input, Select } from './ui';
 
 type Values = {
@@ -14,6 +16,7 @@ type Values = {
   operationNo?: string;
   internalRef?: string;
   payerName?: string;
+  cashAccountId?: string;
 };
 
 export function PaymentModeFields({
@@ -29,6 +32,7 @@ export function PaymentModeFields({
   const parsed = parsePayerName(values.payerName);
   const relation = parsed.relation || 'client';
   const bank = isBankPaymentMode(values.operationType);
+  const operationRequired = requiresOperationNo(values.operationType);
 
   function setRelationAndName(nextRelation: string, name: string) {
     onChange({ payerName: composePayerName(nextRelation, name) });
@@ -36,15 +40,19 @@ export function PaymentModeFields({
 
   return (
     <>
+      <BankAccountField
+        value={values.cashAccountId || ''}
+        onChange={(cashAccountId) => onChange({ cashAccountId })}
+      />
       <Select
         label={t('fields.mode')}
         value={values.operationType}
         onChange={(e) => {
           const operationType = e.target.value;
-          onChange({
-            operationType,
-            ...(isBankPaymentMode(operationType) ? {} : { bank: '', operationNo: '' }),
-          });
+          const patch: Partial<Values> = { operationType };
+          if (!isBankPaymentMode(operationType)) patch.bank = '';
+          if (!isBankPaymentMode(operationType) && !requiresOperationNo(operationType)) patch.operationNo = '';
+          onChange(patch);
         }}
       >
         {PAYMENT_MODE_OPTIONS.map((opt) => (
@@ -75,15 +83,14 @@ export function PaymentModeFields({
           onChange={(e) => onChange({ bank: e.target.value })}
         />
       )}
-      {bank && (
-        <div>
-          <Input
-            label={t('fields.operationNo')}
-            value={values.operationNo || ''}
-            onChange={(e) => onChange({ operationNo: e.target.value })}
-            onBlur={(e) => onChange({ operationNo: e.target.value.trim().replace(/\s+/g, ' ') })}
-          />
-        </div>
+      {(bank || operationRequired) && (
+        <Input
+          label={operationRequired ? `${t('fields.operationNo')} *` : t('fields.operationNo')}
+          required={operationRequired}
+          value={values.operationNo || ''}
+          onChange={(e) => onChange({ operationNo: e.target.value })}
+          onBlur={(e) => onChange({ operationNo: e.target.value.trim().replace(/\s+/g, ' ') })}
+        />
       )}
       {showInternalRef && (
         <Input

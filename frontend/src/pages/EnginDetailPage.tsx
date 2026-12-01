@@ -1,5 +1,6 @@
 import { printFieldGrid, printTable } from '../lib/printBlocks';
 import { requestPrintChoice } from '../components/PrintChoiceModal';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { printStandardTable } from '../lib/standardPrint';
 import { appAlert } from '../lib/dialog';
 import { useEffect, useState } from 'react';
@@ -116,8 +117,13 @@ export default function EnginDetailPage() {
     api(`/engins/${id}/gps`).then(setGpsData).catch(() => setGpsData({ latest: null, history: [] }));
   }
 
+  function loadHistory() {
+    if (!id) return;
+    api(`/engins/${id}/history`).then(setHistory).catch(() => setHistory([]));
+  }
+
   useEffect(() => {
-    if (tab === 'historique' && id) api(`/engins/${id}/history`).then(setHistory).catch(() => setHistory([]));
+    if (tab === 'historique') loadHistory();
     if (tab === 'gps') {
       loadGps();
       const timer = setInterval(loadGps, 30000);
@@ -196,6 +202,7 @@ export default function EnginDetailPage() {
     const docs = engin.documents || [];
     requestPrintChoice({
       title: `${kindLabel(engin.kind, t)} — ${enginLabel(engin)}`,
+      targets: id ? [{ entity: 'Engin', id }] : undefined,
       sections: [
         {
           id: 'infos',
@@ -279,6 +286,7 @@ export default function EnginDetailPage() {
       enginLabel(engin),
       [t('fleet.fields.matricule'), t('fleet.fields.status'), t('fields.chantier'), t('fields.tranche')],
       [[engin.matricule || engin.code || '—', fleetStatusLabel(engin.status, t), current.chantierName || '—', current.tranche || '—']],
+      id ? [{ entity: 'Engin', id }] : undefined,
     );
   }
   const analytics = costs?.analytics;
@@ -811,11 +819,13 @@ export default function EnginDetailPage() {
         )}
 
         {tab === 'historique' && (
-          history.length === 0 ? (
+          <>
+            <PrintHistory rows={history} entity="Engin" entityId={id} onRefresh={loadHistory} />
+          {history.filter((h) => !isPrintLog(h)).length === 0 ? (
             <p className="text-[12px] text-gic-muted mt-1">{t('msg.emptyHistoryShort')}</p>
           ) : (
             <div className="space-y-2 mt-1">
-              {history.map((h) => (
+              {history.filter((h) => !isPrintLog(h)).map((h) => (
                 <div key={h.id} className="rounded-xl border border-gic-border px-3 py-2 text-[11px]">
                   <p className="font-medium capitalize">{h.action} — {h.entity}</p>
                   <p className="text-gic-muted">{h.details || '—'}</p>
@@ -825,7 +835,8 @@ export default function EnginDetailPage() {
                 </div>
               ))}
             </div>
-          )
+          )}
+          </>
         )}
       </DetailShell>
 

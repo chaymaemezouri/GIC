@@ -1,5 +1,6 @@
 import { printFieldGrid, printTable } from '../lib/printBlocks';
 import { requestPrintChoice } from '../components/PrintChoiceModal';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { appAlert, appConfirm } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 
@@ -291,6 +292,7 @@ export default function MaintenanceDetailPage() {
     const docs = item.documents || [];
     requestPrintChoice({
       title: `Maintenance — ${item.designation}`,
+      targets: id ? [{ entity: 'Maintenance', id }] : undefined,
       sections: [
         {
           id: 'infos',
@@ -591,8 +593,10 @@ export default function MaintenanceDetailPage() {
 
 
         {tab === 'historique' && (
+          <>
+            <PrintHistory rows={history} entity="Maintenance" entityId={id} onRefresh={loadHistory} />
 
-          history.length === 0 ? (
+          {history.filter((h) => !isPrintLog(h)).length === 0 ? (
 
             <p className="text-[12px] text-gic-muted mt-1">{t('msg.emptyHistoryShort')}</p>
 
@@ -600,7 +604,7 @@ export default function MaintenanceDetailPage() {
 
             <div className="space-y-2 mt-1">
 
-              {history.map((h) => (
+              {history.filter((h) => !isPrintLog(h)).map((h) => (
 
                 <div key={h.id} className="rounded-xl border border-gic-border px-3 py-2 text-[11px]">
 
@@ -620,7 +624,9 @@ export default function MaintenanceDetailPage() {
 
             </div>
 
-          )
+          )}
+
+          </>
 
         )}
 

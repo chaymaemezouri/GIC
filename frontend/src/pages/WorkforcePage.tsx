@@ -34,6 +34,7 @@ type Worker = {
   lastName: string;
   cin?: string;
   phone1?: string;
+  phone2?: string | null;
   category?: string;
   groupe?: string;
   dailySalary: number;
@@ -89,7 +90,10 @@ export default function WorkforcePage({ mode = 'main_oeuvre' }: { mode?: Workfor
   const [activeFilter, setActiveFilter] = useState(searchParams.get('active') || '');
   const [declaredFilter, setDeclaredFilter] = useState(searchParams.get('declared') || '');
   const [chantierFilter, setChantierFilter] = useState(searchParams.get('chantierId') || '');
-  const [driverMode, setDriverMode] = useState<'jour' | 'mois'>(searchParams.get('salaryPeriod') === 'mois' ? 'mois' : 'jour');
+  const periodParam = searchParams.get('salaryPeriod');
+  const [driverMode, setDriverMode] = useState<'tous' | 'jour' | 'mois'>(
+    periodParam === 'mois' || periodParam === 'jour' ? periodParam : 'tous',
+  );
   const [sort, setSort] = useState(searchParams.get('sort') || 'lastName');
   const [order, setOrder] = useState<SortOrder>((searchParams.get('order') === 'desc' ? 'desc' : 'asc'));
   const [showFilters, setShowFilters] = useState(false);
@@ -128,7 +132,7 @@ export default function WorkforcePage({ mode = 'main_oeuvre' }: { mode?: Workfor
     if (activeFilter) qs.set('active', activeFilter);
     if (declaredFilter) qs.set('declared', declaredFilter);
     if (chantierFilter) qs.set('chantierId', chantierFilter);
-    if (isChauffeur) qs.set('salaryPeriod', driverMode);
+    if (isChauffeur && driverMode !== 'tous') qs.set('salaryPeriod', driverMode);
     qs.set('sort', sort);
     qs.set('order', order);
     qs.set('page', String(pageNum));
@@ -155,7 +159,7 @@ export default function WorkforcePage({ mode = 'main_oeuvre' }: { mode?: Workfor
     if (act) qs.set('active', act);
     if (decl) qs.set('declared', decl);
     if (ch) qs.set('chantierId', ch);
-    if (isChauffeur) qs.set('salaryPeriod', driverMode);
+    if (isChauffeur && driverMode !== 'tous') qs.set('salaryPeriod', driverMode);
     qs.set('sort', sortVal);
     qs.set('order', orderVal);
     qs.set('page', String(pageNum));
@@ -215,7 +219,7 @@ export default function WorkforcePage({ mode = 'main_oeuvre' }: { mode?: Workfor
 
   function openCreate() {
     setEditId(null);
-    setForm(isChauffeur ? { ...emptyWorkforceForm(), category: CHAUFFEUR_CATEGORY, salaryPeriod: driverMode } : emptyWorkforceForm());
+    setForm(isChauffeur ? { ...emptyWorkforceForm(), category: CHAUFFEUR_CATEGORY, salaryPeriod: driverMode === 'mois' ? 'mois' : 'jour' } : emptyWorkforceForm());
     setError('');
     setOpen(true);
   }
@@ -336,6 +340,8 @@ export default function WorkforcePage({ mode = 'main_oeuvre' }: { mode?: Workfor
     const columns: PrintColumn<Worker>[] = [
       { label: t('columns.ref'), value: (w) => w.reference },
       { label: t('columns.name'), value: (w) => `${w.firstName} ${w.lastName}` },
+      { label: t('fields.phone1'), value: (w) => w.phone1, optional: true },
+      { label: t('fields.phone2'), value: (w) => w.phone2, optional: true },
       { label: t('columns.cin'), value: (w) => w.cin },
       ...(isChauffeur ? [] : [{ label: t('columns.category'), value: (w: Worker) => w.category }]),
       { label: t('columns.group'), value: (w) => w.groupe },
@@ -417,10 +423,11 @@ export default function WorkforcePage({ mode = 'main_oeuvre' }: { mode?: Workfor
             mac
             active={driverMode}
             onChange={(id) => {
-              setDriverMode(id === 'mois' ? 'mois' : 'jour');
+              setDriverMode(id === 'mois' || id === 'jour' ? id : 'tous');
               setPage(1);
             }}
             tabs={[
+              { id: 'tous', label: t('common.all') },
               { id: 'jour', label: t('fields.driverPointage') },
               { id: 'mois', label: t('fields.driverMonthly') },
             ]}

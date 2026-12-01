@@ -100,6 +100,11 @@ export async function printSaleReceipt(sale: Record<string, unknown>, _opts?: { 
   requestPrintChoice({
     title: 'Dossier vente',
     subtitle: `Réf. ${String(sale.reference || '—')}`,
+    projectId: String(property.projectId || project.id || '') || undefined,
+    targets: [
+      ...(sale.id ? [{ entity: 'Sale', id: String(sale.id) }] : []),
+      ...(property.id ? [{ entity: 'Property', id: String(property.id) }] : []),
+    ],
     sections: sectionsFromHeadings(bodyHtml),
   });
 }

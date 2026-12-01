@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Banknote, CheckCircle, Clock, Lock, Printer, Save, Trash2, Users, Wallet } from 'lucide-react';
+import { BankAccountField } from './BankAccountField';
 import { api, formatDate, formatMad, type PaginatedResponse } from '../lib/api';
 import { escHtml } from '../lib/companyPrint';
 import { appAlert, appConfirm } from '../lib/dialog';
@@ -23,6 +24,8 @@ type SummaryItem = {
     lastName: string;
     category?: string | null;
     dailySalary: number;
+    phone1?: string | null;
+    phone2?: string | null;
   };
   lines: number;
   validatedLines: number;
@@ -122,6 +125,7 @@ export default function PointageWorkerSummary({
   const [payTarget, setPayTarget] = useState<SummaryItem | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payMode, setPayMode] = useState('especes');
+  const [payAccount, setPayAccount] = useState('');
   const [payDate, setPayDate] = useState('');
   const [payRemark, setPayRemark] = useState('');
   const [paying, setPaying] = useState(false);
@@ -252,6 +256,7 @@ export default function PointageWorkerSummary({
     setPayTarget(row);
     setPayAmount(String(due));
     setPayMode('especes');
+    setPayAccount('');
     setPayRemark('');
     setPayDate(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
   }
@@ -262,6 +267,7 @@ export default function PointageWorkerSummary({
     const due = payableOf(payTarget);
     const amount = Number(payAmount);
     if (!Number.isFinite(amount) || amount <= 0 || amount > due + 0.01) return;
+    if (!payAccount) return;
     const d = payDate ? new Date(`${payDate}T12:00:00`) : new Date();
     setPaying(true);
     try {
@@ -272,6 +278,7 @@ export default function PointageWorkerSummary({
           periodMonth: d.getMonth() + 1,
           amount,
           paymentMode: payMode,
+          cashAccountId: payAccount,
           paidAt: payDate,
           remark: payRemark.trim() || undefined,
           ...(chantierId ? { chantierId } : {}),
@@ -446,6 +453,8 @@ export default function PointageWorkerSummary({
       ],
       columns: [
         { label: t('columns.worker'), value: (i) => `${workerLabel(i.workforce)}${i.workforce.category ? ` (${i.workforce.category})` : ''}` },
+        { label: t('fields.phone1'), value: (i) => i.workforce.phone1, optional: true },
+        { label: t('fields.phone2'), value: (i) => i.workforce.phone2, optional: true },
         {
           label: t('pointageMgmt.pointagesCount'),
           value: (i) => `${i.lines}${i.validatedLines < i.lines ? ` (${t('msg.pendingCount', { count: i.lines - i.validatedLines })})` : ''}`,
@@ -453,7 +462,6 @@ export default function PointageWorkerSummary({
           total: (list) => String(sum(list, (i) => i.lines)),
         },
         { label: t('pointageMgmt.totalDaysWorked'), value: (i) => fmtDays(i.totalDays), align: 'right', total: (list) => fmtDays(sum(list, (i) => i.totalDays)) },
-        { label: t('columns.brut'), value: (i) => formatMad(i.brut), align: 'right', total: (list) => formatMad(sum(list, (i) => i.brut)) },
         { label: t('columns.bonus'), value: (i) => formatMad(i.bonuses), align: 'right', total: (list) => formatMad(sum(list, (i) => i.bonuses)) },
         { label: t('pointageMgmt.totalAdvances'), value: (i) => formatMad(i.advances), align: 'right', total: (list) => formatMad(sum(list, (i) => i.advances)) },
         { label: t('pointageMgmt.remainingToPay'), value: (i) => formatMad(i.remaining), align: 'right', total: (list) => formatMad(sum(list, (i) => i.remaining)) },
@@ -489,9 +497,8 @@ export default function PointageWorkerSummary({
       rows: picked.length ? picked : lines,
       selectedCount: picked.length,
       extraHtml: (list) => {
-        const brut = sum(list, (l) => days(l) * rate(l));
-        const remaining = brut + sum(list, bonus) - sum(list, advance);
-        return `<p><span class="k">${escHtml(t('columns.brut'))} :</span> ${escHtml(formatMad(brut))} · <span class="k">${escHtml(t('pointageMgmt.remainingToPay'))} :</span> ${escHtml(formatMad(remaining))}</p>`;
+        const remaining = sum(list, (l) => days(l) * rate(l)) + sum(list, bonus) - sum(list, advance);
+        return `<p><span class="k">${escHtml(t('pointageMgmt.remainingToPay'))} :</span> ${escHtml(formatMad(remaining))}</p>`;
       },
     });
   }
@@ -560,8 +567,6 @@ export default function PointageWorkerSummary({
           icon={Wallet}
           tone="emerald"
           compact
-          delta={`${t('columns.brut')} ${formatMad(totals?.brut ?? 0)}`}
-          deltaTone="muted"
         />
         <KpiCard title={t('rental.toPay')} value={formatMad(Math.max(0, totals?.remaining ?? 0))} icon={Wallet} tone="coral" compact />
       </div>
@@ -581,7 +586,6 @@ export default function PointageWorkerSummary({
                 <Th mac>{t('columns.worker')}</Th>
                 <Th mac>{t('pointageMgmt.pointagesCount')}</Th>
                 <Th mac>{t('pointageMgmt.totalDaysWorked')}</Th>
-                <Th mac>{t('columns.brut')}</Th>
                 <Th mac>{t('columns.bonus')}</Th>
                 <Th mac>{t('pointageMgmt.totalAdvances')}</Th>
                 <Th mac>{t('rental.toPay')}</Th>
@@ -609,7 +613,6 @@ export default function PointageWorkerSummary({
                     )}
                   </Td>
                   <Td mac className="font-medium">{fmtDays(i.totalDays)}</Td>
-                  <Td mac className="mac-table-muted">{formatMad(i.brut)}</Td>
                   <Td mac className="mac-table-muted">{formatMad(i.bonuses)}</Td>
                   <Td mac className="text-gic-coral">{formatMad(i.advances)}</Td>
                   <Td mac className="font-medium">{formatMad(Math.max(0, i.remaining))}</Td>
@@ -688,14 +691,10 @@ export default function PointageWorkerSummary({
           <EmptyState title={t('msg.emptyAttendance')} />
         ) : (
           <div className="space-y-3">
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[12px]">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[12px]">
               <div className="rounded-lg bg-black/[0.03] px-3 py-2">
                 <p className="text-[10px] text-gic-muted uppercase">{t('pointageMgmt.totalDaysWorked')}</p>
                 <p className="font-semibold">{fmtDays(lineTotals.days)}</p>
-              </div>
-              <div className="rounded-lg bg-black/[0.03] px-3 py-2">
-                <p className="text-[10px] text-gic-muted uppercase">{t('columns.brut')}</p>
-                <p className="font-semibold">{formatMad(lineTotals.brut)}</p>
               </div>
               <div className="rounded-lg bg-black/[0.03] px-3 py-2">
                 <p className="text-[10px] text-gic-muted uppercase">{t('pointageMgmt.totalAdvances')}</p>
@@ -907,6 +906,7 @@ export default function PointageWorkerSummary({
               <p className="mb-1 text-[11px] font-medium text-gic-muted">{t('columns.date')}</p>
               <MacDateInput value={payDate} onChange={setPayDate} placeholder={t('columns.date')} />
             </div>
+            <BankAccountField value={payAccount} onChange={setPayAccount} />
             <Select label={t('fields.mode')} value={payMode} onChange={(e) => setPayMode(e.target.value)}>
               <option value="especes">{t('fields.modeCash')}</option>
               <option value="virement">{t('fields.modeTransfer')}</option>

@@ -57,6 +57,7 @@ const supplierAccountInclude = {
   reference: true,
   designation: true,
   date: true,
+  status: true,
   totalPrice: true,
   paidAmount: true,
   lines: { select: { id: true, quantity: true, amountTTC: true, product: true } },
@@ -133,6 +134,7 @@ router.get('/suppliers/accounts', async (_req, res) => {
       reference: true,
       companyName: true,
       phone1: true,
+      phone2: true,
       purchases: { select: supplierAccountInclude },
     },
   });
@@ -145,6 +147,7 @@ router.get('/suppliers/accounts', async (_req, res) => {
       reference: supplier.reference,
       companyName: supplier.companyName,
       phone1: supplier.phone1,
+      phone2: supplier.phone2,
       purchases: supplier.purchases.length,
       ordered,
       paid,
@@ -332,6 +335,7 @@ router.get('/suppliers/:id/account', async (req, res) => {
       reference: true,
       companyName: true,
       phone1: true,
+      phone2: true,
       purchases: { orderBy: { date: 'desc' }, select: supplierAccountInclude },
     },
   });
@@ -347,6 +351,57 @@ router.get('/suppliers/:id/account', async (req, res) => {
   }))).sort((a, b) => +new Date(b.date) - +new Date(a.date));
   const deliveries = supplier.purchases.flatMap((purchase) => deliveryRows(purchase))
     .sort((a, b) => +new Date(b.date) - +new Date(a.date));
+  const balance = supplier.purchases.flatMap((purchase) => {
+    const rows: Array<{
+      id: string;
+      date: Date;
+      kind: 'achat' | 'paiement';
+      purchaseId: string;
+      purchaseReference: string;
+      designation: string;
+      mode: string | null;
+      debit: number;
+      credit: number;
+      remaining: number;
+      status: string;
+    }> = [];
+    const total = roundMoney(Number(purchase.totalPrice || 0));
+    const paidOnPurchase = roundMoney(purchase.payments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0));
+    const remaining = roundMoney(Math.max(0, total - paidOnPurchase));
+    if (total > 0) {
+      rows.push({
+        id: `achat-${purchase.id}`,
+        date: purchase.date,
+        kind: 'achat',
+        purchaseId: purchase.id,
+        purchaseReference: purchase.reference,
+        designation: purchase.designation,
+        mode: null,
+        debit: 0,
+        credit: total,
+        remaining,
+        status: purchase.status,
+      });
+    }
+    for (const payment of purchase.payments) {
+      rows.push({
+        id: payment.id,
+        date: payment.date,
+        kind: 'paiement',
+        purchaseId: purchase.id,
+        purchaseReference: purchase.reference,
+        designation: purchase.designation,
+        mode: payment.mode,
+        debit: roundMoney(Number(payment.amount || 0)),
+        credit: 0,
+        remaining: 0,
+        status: purchase.status,
+      });
+    }
+    return rows;
+  }).sort((a, b) => +new Date(a.date) - +new Date(b.date) || (a.kind === 'achat' ? -1 : 1));
+  const debit = roundMoney(balance.reduce((sum, row) => sum + row.debit, 0));
+  const credit = roundMoney(balance.reduce((sum, row) => sum + row.credit, 0));
   res.json({
     ordered,
     paid,
@@ -355,6 +410,10 @@ router.get('/suppliers/:id/account', async (req, res) => {
     toReceive: roundMoney(Math.max(0, ordered - received)),
     payments,
     deliveries,
+    balance,
+    debit,
+    credit,
+    solde: roundMoney(credit - debit),
   });
 });
 

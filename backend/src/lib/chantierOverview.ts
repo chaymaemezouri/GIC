@@ -29,7 +29,7 @@ export function buildChantierOverview(chantier: {
   pointageValidatedToday?: number;
   costMO?: number;
   cnssNonDeclare?: number;
-  /** Ouvriers distincts ayant au moins un pointage sur le chantier */
+  /** Personnes distinctes encore affectées au chantier */
   personnelCount?: number;
   /** Coût réel Engins & Matériels imputé au chantier */
   costEngins?: number;

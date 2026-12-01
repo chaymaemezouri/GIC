@@ -9,12 +9,13 @@ import {
 import { api, downloadCsv, downloadExcel, fetchAgentList, uploadForm, type PaginatedClients } from '../lib/api';
 import {
   Btn, Card, EmptyState, KpiCard, MacActionBtn, MacSearch, MacSelect,
-  Modal, PageHeader, Pagination, StatusPill, TableWrap, Td, Th,
+  Modal, PageHeader, Pagination, TableWrap, Td, Th,
 } from '../components/ui';
-import { ClientFormFields, emptyClientForm, type ClientFormData } from '../components/ClientFormFields';
+import { ClientClassPills, ClientFormFields, clientToForm, emptyClientForm, type ClientFormData } from '../components/ClientFormFields';
 import { ImportDuplicatesModal, type ImportDuplicateItem } from '../components/ImportDuplicatesModal';
 import { omitPhotoFields, uploadEntityPhoto } from '../components/FormPhotoField';
 import MacAvatar from '../components/MacAvatar';
+import { PhonePair } from '../components/PhonePair';
 import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection';
 import { useCreateQuery } from '../hooks/useCreateQuery';
 import { useRowSelection } from '../hooks/useRowSelection';
@@ -28,6 +29,7 @@ type Client = {
   lastName: string;
   email: string;
   phone1: string;
+  phone2?: string | null;
   identityNumber?: string | null;
   isProspect: boolean;
   isBuyer: boolean;
@@ -62,6 +64,7 @@ export default function ClientsPage() {
   const [showFilters, setShowFilters] = useState(false);
   const filtersRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [deleteMotif, setDeleteMotif] = useState('');
   const [importOpen, setImportOpen] = useState(false);
@@ -182,9 +185,22 @@ export default function ClientsPage() {
   }, [showFilters]);
 
   function openCreate() {
+    setEditId(null);
     setForm(emptyClientForm());
     setError('');
     setOpen(true);
+  }
+
+  async function openEdit(id: string) {
+    setError('');
+    try {
+      const client = await api<Record<string, unknown>>(`/clients/${id}`);
+      setEditId(id);
+      setForm(clientToForm(client));
+      setOpen(true);
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    }
   }
 
   useCreateQuery(openCreate);
@@ -193,7 +209,19 @@ export default function ClientsPage() {
     e.preventDefault();
     setError('');
     try {
-      const created = await api<{ id: string }>('/clients', { method: 'POST', body: JSON.stringify(omitPhotoFields(form)) });
+      const fields = omitPhotoFields(form);
+      if (editId) {
+        await api(`/clients/${editId}`, {
+          method: 'PUT',
+          body: JSON.stringify({ ...fields, birthDate: fields.birthDate || null }),
+        });
+        await uploadEntityPhoto(`/clients/${editId}/photo`, form.photoFile);
+        setOpen(false);
+        setEditId(null);
+        load(page);
+        return;
+      }
+      const created = await api<{ id: string }>('/clients', { method: 'POST', body: JSON.stringify(fields) });
       await uploadEntityPhoto(`/clients/${created.id}/photo`, form.photoFile);
       setOpen(false);
       load(1);
@@ -261,7 +289,8 @@ export default function ClientsPage() {
         { label: t('columns.ref'), value: (c) => c.reference },
         { label: t('columns.name'), value: (c) => `${c.firstName} ${c.lastName}` },
         { label: t('columns.email'), value: (c) => c.email },
-        { label: t('columns.phone'), value: (c) => c.phone1 },
+        { label: t('fields.phone1'), value: (c) => c.phone1, optional: true },
+        { label: t('fields.phone2'), value: (c) => c.phone2, optional: true },
         { label: t('columns.cin'), value: (c) => c.identityNumber },
         { label: t('columns.agent'), value: (c) => (c.agent ? `${c.agent.firstName} ${c.agent.lastName}` : '') },
         { label: t('columns.type'), value: (c) => [c.isProspect && t('fields.prospect'), c.isBuyer && t('fields.buyer'), c.isTenant && t('fields.tenant')].filter(Boolean).join(', ') },
@@ -468,7 +497,7 @@ export default function ClientsPage() {
                   </Td>
                   <Td mac className="font-medium">{c.firstName} {c.lastName}</Td>
                   <Td mac className="mac-table-muted">{c.email}</Td>
-                  <Td mac>{c.phone1}</Td>
+                  <Td mac><PhonePair phone1={c.phone1} phone2={c.phone2} /></Td>
                   <Td mac className="text-[12px]">{c.identityNumber || '—'}</Td>
                   <Td mac className="mac-table-muted text-[12px]">
                     {c.agent ? `${c.agent.firstName} ${c.agent.lastName}` : '—'}
@@ -485,16 +514,12 @@ export default function ClientsPage() {
                     )}
                   </Td>
                   <Td mac>
-                    <div className="flex flex-wrap gap-x-2 gap-y-0.5">
-                      {c.isProspect && <StatusPill status="brouillon" quiet />}
-                      {c.isBuyer && <StatusPill status="actif" quiet />}
-                      {c.isTenant && <StatusPill status="loué" quiet />}
-                    </div>
+                    <ClientClassPills isBuyer={c.isBuyer} isProspect={c.isProspect} isTenant={c.isTenant} />
                   </Td>
                   <Td mac className="mac-td-actions" onClick={(e) => e.stopPropagation()}>
                     <div className="mac-actions">
                       <MacActionBtn icon={Eye} tone="blue" title={t('actions.fiche360')} onClick={() => navigate(`/clients/${c.id}`)} />
-                      <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => navigate(`/clients/${c.id}`, { state: { edit: true } })} />
+                      <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => openEdit(c.id)} />
                       <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => { setDeleteId(c.id); setDeleteMotif(''); }} />
                     </div>
                   </Td>
@@ -509,11 +534,11 @@ export default function ClientsPage() {
       <Modal
         open={open}
         size="lg"
-        title={t('actions.newClient')}
-        onClose={() => setOpen(false)}
+        title={editId ? t('actions.editClient') : t('actions.newClient')}
+        onClose={() => { setOpen(false); setEditId(null); }}
         footer={
           <>
-            <Btn variant="secondary" onClick={() => setOpen(false)}>{t('common.cancel')}</Btn>
+            <Btn variant="secondary" onClick={() => { setOpen(false); setEditId(null); }}>{t('common.cancel')}</Btn>
             <Btn form="client-form" type="submit">{t('common.save')}</Btn>
           </>
         }

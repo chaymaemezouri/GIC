@@ -7,7 +7,7 @@ import { printRows } from '../lib/listPrint';
 import { workforceDetailPathForCategory } from '../lib/workforceScope';
 import {
   Btn, Card, EmptyState, KpiCard, MacActionBtn, MacSearch, MacToolbarTabs,
-  Modal, PageHeader, StatusPill, TableWrap, Td, Th,
+  PageHeader, StatusPill, TableWrap, Td, Th, MacSelect,
 } from '../components/ui';
 import { useI18n } from '../i18n/I18nContext';
 
@@ -32,6 +32,8 @@ type Person = {
   scope: 'main_oeuvre' | 'chauffeur' | 'staff';
   firstName: string;
   lastName: string;
+  phone1?: string | null;
+  phone2?: string | null;
   reference: string | null;
   cnssNumber: string | null;
   jobTitle: string | null;
@@ -52,6 +54,7 @@ type Board = {
   monthlyPeople: number;
   months: MonthCard[];
   totals: { cnss: number; igr: number };
+  yearTotals: { cnss: number; igr: number; total: number };
   items: Person[];
 };
 
@@ -103,9 +106,6 @@ export default function CnssPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [picker, setPicker] = useState<Person | null>(null);
-  const [picked, setPicked] = useState<number[]>([]);
-
   async function load(savedKey?: string) {
     setLoading(true);
     setError('');
@@ -226,32 +226,6 @@ export default function CnssPage() {
     }
   }
 
-  function openPicker(person: Person) {
-    setPicker(person);
-    setPicked(person.months || []);
-  }
-
-  async function saveSchedule(person: Person, monthly: boolean, months: number[]) {
-    setBusy(true);
-    try {
-      await api('/finance/cnss/monthly', {
-        method: 'PUT',
-        body: JSON.stringify({
-          personKind: person.personKind,
-          personId: person.personId,
-          monthly,
-          months,
-        }),
-      });
-      setPicker(null);
-      await load(personKey(person));
-    } catch (err) {
-      await appAlert(err instanceof Error ? err.message : t('common.error'));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function validateMonth() {
     const targets = items.filter((person) => {
       if (person.line?.validated) return false;
@@ -292,14 +266,30 @@ export default function CnssPage() {
     printRows({
       title: `${t('nav.cnss')} — ${monthLabel} ${year}`,
       rows: items,
+      extraHtml: (rows) => {
+        const cnss = rows.reduce((sum, person) => sum + Number(person.line?.cnssAmount || 0), 0);
+        const igr = rows.reduce((sum, person) => sum + Number(person.line?.igrAmount || 0), 0);
+        return `<p class="print-count"><strong>Total CNSS :</strong> ${formatMad(cnss)} &nbsp; <strong>Total IGR :</strong> ${formatMad(igr)} &nbsp; <strong>Total :</strong> ${formatMad(cnss + igr)}</p>`;
+      },
       columns: [
         { label: t('columns.name'), value: (person) => `${person.firstName} ${person.lastName}` },
+        { label: t('fields.phone1'), value: (person) => person.phone1 || '', optional: true },
+        { label: t('fields.phone2'), value: (person) => person.phone2 || '', optional: true },
         { label: t('columns.type'), value: (person) => scopeLabel(person) },
         { label: t('fields.cnssNumber'), value: (person) => person.cnssNumber || '' },
-        { label: t('cnss.byMonth'), value: (person) => (person.monthly ? t('cnss.allMonths') : person.months.map((item) => t(`monthsShort.${MONTH_KEYS[item - 1]}`)).join(', ')) },
         { label: t('fields.paymentMode'), value: (person) => person.line?.paymentMode || '' },
-        { label: 'CNSS', align: 'right', value: (person) => formatMad(person.line?.cnssAmount || 0) },
-        { label: 'IGR', align: 'right', value: (person) => formatMad(person.line?.igrAmount || 0) },
+        {
+          label: 'CNSS',
+          align: 'right',
+          value: (person) => formatMad(person.line?.cnssAmount || 0),
+          total: (rows) => formatMad(rows.reduce((sum, person) => sum + Number(person.line?.cnssAmount || 0), 0)),
+        },
+        {
+          label: 'IGR',
+          align: 'right',
+          value: (person) => formatMad(person.line?.igrAmount || 0),
+          total: (rows) => formatMad(rows.reduce((sum, person) => sum + Number(person.line?.igrAmount || 0), 0)),
+        },
         { label: t('columns.status'), value: (person) => (person.line?.validated ? t('pointageMgmt.validated') : person.line ? t('pointageMgmt.draft') : '') },
       ],
     });
@@ -325,11 +315,12 @@ export default function CnssPage() {
 
       {error && <p className="mb-3 text-[12px] text-red-600">{error}</p>}
 
-      <div className="mac-kpi-grid mac-kpi-grid-4 mb-4">
+      <div className="mac-kpi-grid mac-kpi-grid-5 mb-4">
         <KpiCard title={t('cnss.declared')} value={board?.people ?? 0} icon={BadgeCheck} tone="violet" />
         <KpiCard title={t('cnss.dueThisMonth')} value={board?.monthlyPeople ?? 0} icon={BadgeCheck} tone="emerald" />
         <KpiCard title={t('cnss.validatedCnss')} value={formatMad(board?.totals.cnss || 0)} icon={BadgeCheck} tone="coral" compact />
         <KpiCard title={t('cnss.validatedIgr')} value={formatMad(board?.totals.igr || 0)} icon={BadgeCheck} tone="amber" compact />
+        <KpiCard title={`${t('cnss.yearTotal')} ${year}`} value={formatMad(board?.yearTotals.total || 0)} icon={BadgeCheck} tone="violet" compact />
       </div>
 
       <Card className="mb-4">
@@ -405,7 +396,6 @@ export default function CnssPage() {
                 <Th mac>{t('columns.name')}</Th>
                 <Th mac>{t('columns.type')}</Th>
                 <Th mac>{t('fields.cnssNumber')}</Th>
-                <Th mac>{t('cnss.byMonth')}</Th>
                 <Th mac>{t('fields.paymentMode')}</Th>
                 <Th mac>CNSS</Th>
                 <Th mac>IGR</Th>
@@ -431,38 +421,18 @@ export default function CnssPage() {
                     <Td mac>{scopeLabel(person)}</Td>
                     <Td mac>{person.cnssNumber || '—'}</Td>
                     <Td mac>
-                      <select
-                        className="max-w-[130px] rounded-lg border border-gic-border bg-white px-2 py-1 text-[11px]"
-                        value={person.monthly ? 'all' : 'pick'}
-                        disabled={busy}
-                        onChange={(event) => {
-                          if (event.target.value === 'all') saveSchedule(person, true, []);
-                          else openPicker(person);
-                        }}
-                      >
-                        <option value="all">{t('cnss.allMonths')}</option>
-                        <option value="pick">{t('cnss.pickedMonths')}</option>
-                      </select>
-                      {!person.monthly && (
-                        <button type="button" className="mt-1 block text-left text-[10px] text-gic-violet" onClick={() => openPicker(person)}>
-                          {person.months.length
-                            ? person.months.map((item) => t(`monthsShort.${MONTH_KEYS[item - 1]}`)).join(' · ')
-                            : t('cnss.chooseMonths')}
-                        </button>
-                      )}
-                    </Td>
-                    <Td mac>
-                      <select
-                        className={cellClass(locked, 'w-[124px]')}
-                        value={draft.mode}
+                      <MacSelect
+                        className="w-[140px]"
                         disabled={locked}
-                        onChange={(event) => patchDraft(person, { mode: event.target.value })}
-                      >
-                        <option value="virement">{t('fields.modeTransfer')}</option>
-                        <option value="versement">{t('fields.modeVersement')}</option>
-                        <option value="cheque">{t('fields.modeCheck')}</option>
-                        <option value="especes">{t('fields.modeCash')}</option>
-                      </select>
+                        value={draft.mode}
+                        onChange={(mode) => patchDraft(person, { mode })}
+                        options={[
+                          { value: 'virement', label: t('fields.modeTransfer') },
+                          { value: 'versement', label: t('fields.modeVersement') },
+                          { value: 'cheque', label: t('fields.modeCheck') },
+                          { value: 'especes', label: t('fields.modeCash') },
+                        ]}
+                      />
                     </Td>
                     <Td mac>
                       <input
@@ -528,33 +498,6 @@ export default function CnssPage() {
           </TableWrap>
         )}
       </Card>
-
-      <Modal
-        open={!!picker}
-        title={picker ? `${picker.firstName} ${picker.lastName}` : t('cnss.chooseMonths')}
-        onClose={() => setPicker(null)}
-        footer={(
-          <Btn disabled={busy || !picker} onClick={() => picker && saveSchedule(picker, false, picked)}>{t('common.save')}</Btn>
-        )}
-      >
-        <p className="mb-3 text-[12px] text-gic-muted">{t('cnss.chooseMonths')}</p>
-        <div className="grid grid-cols-3 gap-2">
-          {MONTH_KEYS.map((key, index) => {
-            const value = index + 1;
-            const on = picked.includes(value);
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setPicked((prev) => (prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value].sort((a, b) => a - b)))}
-                className={`rounded-lg border px-2 py-2 text-[12px] ${on ? 'border-gic-violet bg-violet-50 text-gic-violet' : 'border-gic-border bg-white'}`}
-              >
-                {t(`months.${key}`)}
-              </button>
-            );
-          })}
-        </div>
-      </Modal>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { printFieldGrid, printTable } from '../lib/printBlocks';
 import { requestPrintChoice } from '../components/PrintChoiceModal';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { appAlert, appConfirm } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -159,6 +160,7 @@ export default function MissionDetailPage() {
     const docs = item.documents || [];
     requestPrintChoice({
       title: `Mission — ${item.mission}`,
+      targets: id ? [{ entity: 'Mission', id }] : undefined,
       sections: [
         {
           id: 'infos',
@@ -345,11 +347,13 @@ export default function MissionDetailPage() {
         )}
 
         {tab === 'historique' && (
-          history.length === 0 ? (
+          <>
+            <PrintHistory rows={history} entity="Mission" entityId={id} onRefresh={loadHistory} />
+          {history.filter((h) => !isPrintLog(h)).length === 0 ? (
             <p className="text-[12px] text-gic-muted mt-1">{t('msg.emptyHistoryShort')}</p>
           ) : (
             <div className="space-y-2 mt-1">
-              {history.map((h) => (
+              {history.filter((h) => !isPrintLog(h)).map((h) => (
                 <div key={h.id} className="rounded-xl border border-gic-border px-3 py-2 text-[11px]">
                   <p className="font-medium capitalize">{h.action} — {h.entity}</p>
                   <p className="text-gic-muted">{h.details || '—'}</p>
@@ -359,7 +363,8 @@ export default function MissionDetailPage() {
                 </div>
               ))}
             </div>
-          )
+          )}
+          </>
         )}
             </DetailShell>
 

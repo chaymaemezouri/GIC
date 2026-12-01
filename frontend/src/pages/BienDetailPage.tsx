@@ -1,9 +1,11 @@
 import { printFieldGrid, printTable } from '../lib/printBlocks';
 import { requestPrintChoice } from '../components/PrintChoiceModal';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { appAlert } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Trash2, Printer, History, ExternalLink, Building2, Home, MapPin, FileText, TrendingUp, User, Info as InfoIcon, CreditCard } from 'lucide-react';
+import { PlaceMapLinks } from '../components/PlaceMapFields';
 import { api, fetchProjectList, formatDate, formatDateTime, formatMad, uploadForm } from '../lib/api';
 import {
   Btn, Card, KpiCard, MacActionBtn, Modal, Select, StatusPill, TableWrap, Td, Th,
@@ -14,11 +16,12 @@ import MacProfilePhoto from '../components/MacProfilePhoto';
 import { useI18n } from '../i18n/I18nContext';import { EntityDocChecklist } from '../components/EntityDocChecklist';
 import { isBankPaymentMode, paymentModeLabel } from '../lib/paymentMode';
 import { fileUrl } from '../lib/documentDisplay';
-import { occupancyForDeal, occupancyStatusOf, propertyDealOf } from '../lib/propertyDeal';
+import { occupancyForDeal, occupancyStatusOf, propertyDealLocked, propertyDealOf } from '../lib/propertyDeal';
 import { partyLabel } from '../components/PartyNames';
+import { phonePairText } from '../components/PhonePair';
 
 import {
-  BienFormFields, bienToForm, emptyBienForm, flattenProjectFloors,
+  BienFormFields, bienFormIssueKey, bienToForm, emptyBienForm, flattenProjectFloors,
   type BienFormData, type FloorOption,
 } from '../components/BienFormFields';
 import { omitPhotoFields, uploadEntityPhoto } from '../components/FormPhotoField';
@@ -78,9 +81,10 @@ export default function BienDetailPage() {
 
   useEffect(() => {
     if (bien && (location.state as { edit?: boolean } | null)?.edit) {
+      navigate(location.pathname, { replace: true, state: null });
+      if (propertyDealLocked(bien)) return;
       setForm(bienToForm(bien));
       setEditOpen(true);
-      navigate(location.pathname, { replace: true, state: null });
     }
   }, [bien, location.state, location.pathname, navigate]);
 
@@ -99,7 +103,7 @@ export default function BienDetailPage() {
 
   async function onUploadPhoto(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file || !id) return;
+    if (!file || !id || (bien && propertyDealLocked(bien))) return;
     const fd = new FormData();
     fd.append('file', file);
     await uploadForm(`/immobilier/properties/${id}/photo`, fd);
@@ -108,21 +112,46 @@ export default function BienDetailPage() {
   }
 
   async function updateType(type: string) {
-    await api(`/immobilier/properties/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify({ type, status: occupancyForDeal(type, bien?.status) }),
-    });
-    load();
+    if (bien && propertyDealLocked(bien)) return;
+    if (type === 'location' && occupancyForDeal('vente', bien?.status) === 'vendu') {
+      await appAlert('Bien vendu — il ne peut pas être loué.');
+      return;
+    }
+    try {
+      await api(`/immobilier/properties/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ type, status: occupancyForDeal(type, bien?.status) }),
+      });
+      load();
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    }
+  }
+
+  async function updateStatus(status: string) {
+    if (bien && propertyDealLocked(bien)) return;
+    const next = occupancyForDeal(propertyDealOf(bien || {}), status);
+    try {
+      await api(`/immobilier/properties/${id}`, { method: 'PUT', body: JSON.stringify({ status: next }) });
+      load();
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    }
   }
 
   function openEdit() {
-    if (!bien) return;
+    if (!bien || propertyDealLocked(bien)) return;
     setForm(bienToForm(bien));
     setEditOpen(true);
   }
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    const issue = bienFormIssueKey(form);
+    if (issue) {
+      await appAlert(t(issue));
+      return;
+    }
     try {
       const fields = omitPhotoFields(form);
       await api(`/immobilier/properties/${id}`, {
@@ -164,6 +193,8 @@ export default function BienDetailPage() {
       : '';
     requestPrintChoice({
       title: bien.name || bien.reference,
+      projectId: bien.project?.id,
+      targets: id ? [{ entity: 'Property', id }] : undefined,
       sections: [
         {
           id: 'infos',
@@ -174,6 +205,8 @@ export default function BienDetailPage() {
             [t('fields.name'), bien.name],
             [t('fields.project'), bien.project?.name],
             [t('fields.hierarchy'), hierarchy],
+            [t('fields.coordX'), bien.coordX],
+            [t('fields.coordY'), bien.coordY],
             [t('fields.propertyCondition'), bien.condition === 'seconde_main' ? t('fields.conditionSecondHand') : bien.condition === 'neuf' ? t('fields.conditionNew') : ''],
             [t('columns.status'), bien.status],
             [t('fields.surface'), bien.surface ? `${bien.surface} m²` : ''],
@@ -241,6 +274,7 @@ export default function BienDetailPage() {
   const activeRental = rentals.find((r: any) => r.status !== 'résiliée' && r.client) || rentals.find((r: any) => r.client);
   const buyer = activeSale?.client || null;
   const tenant = activeRental?.client || null;
+  const dealLocked = propertyDealLocked(bien);
   const isSold = bien.status === 'vendu' || !!buyer;
   const isRented = bien.status === 'loué' || (!buyer && !!tenant);
   const hierarchy = bien.floor
@@ -255,7 +289,7 @@ export default function BienDetailPage() {
           <MacProfilePhoto
             photo={bien.photo}
             firstName={bien.name}
-            editable
+            editable={!dealLocked}
             onFileChange={onUploadPhoto}
           />
           <div className="min-w-0">
@@ -322,7 +356,7 @@ export default function BienDetailPage() {
           )}
           <Btn variant="secondary" icon={Printer} onClick={printFiche}>{t('common.print')}</Btn>
           <div className="mac-action-group ml-0.5">
-            <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={openEdit} />
+            {!dealLocked && <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={openEdit} />}
             <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => { setDeleteOpen(true); setDeleteMotif(''); }} />
           </div>
                  </div>
@@ -362,7 +396,7 @@ export default function BienDetailPage() {
                     </Link>
                     <p className="text-[11px] text-gic-muted mt-0.5">
                       {buyer.reference || '—'}
-                      {buyer.phone1 ? ` · ${buyer.phone1}` : ''}
+                      {phonePairText(buyer.phone1, buyer.phone2) ? ` · ${phonePairText(buyer.phone1, buyer.phone2)}` : ''}
                       {buyer.email ? ` · ${buyer.email}` : ''}
                     </p>
                     {(activeSale?.coClients || []).length > 0 && (
@@ -402,7 +436,7 @@ export default function BienDetailPage() {
                     </Link>
                     <p className="text-[11px] text-gic-muted mt-0.5">
                       {tenant.reference || '—'}
-                      {tenant.phone1 ? ` · ${tenant.phone1}` : ''}
+                      {phonePairText(tenant.phone1, tenant.phone2) ? ` · ${phonePairText(tenant.phone1, tenant.phone2)}` : ''}
                     </p>
                     {(activeRental?.coClients || []).length > 0 && (
                       <p className="text-[12px] mt-1">
@@ -428,20 +462,41 @@ export default function BienDetailPage() {
                 value={bien.condition === 'seconde_main' ? t('fields.conditionSecondHand') : bien.condition === 'neuf' ? t('fields.conditionNew') : '—'}
               />
               <Info label={t('fields.hierarchy')} value={hierarchy} />
+              <div className="sm:col-span-2 lg:col-span-3">
+                <PlaceMapLinks coordX={bien.coordX} coordY={bien.coordY} city={bien.city} name={bien.name} />
+              </div>
               <Info label={t('fields.rooms')} value={bien.rooms ?? '—'} />
               <Info label={t('fields.titleDeedShort')} value={bien.titleNumber || '—'} />
               <Info label={t('fields.createdAt')} value={formatDate(bien.createdAt)} />
               <div>
                 <p className="text-[10px] text-gic-muted uppercase mb-1">{t('columns.type')}</p>
-                <Select value={propertyDealOf(bien)} onChange={(e) => updateType(e.target.value)}>
-                  <option value="vente">{t('status.forSale')}</option>
-                  <option value="location">{t('status.forRent')}</option>
-                </Select>
+                {dealLocked ? (
+                  <StatusPill status={propertyDealOf(bien) === 'location' ? 'à louer' : 'à vendre'} quiet />
+                ) : (
+                  <Select value={propertyDealOf(bien)} onChange={(e) => updateType(e.target.value)}>
+                    <option value="vente">{t('status.forSale')}</option>
+                    <option value="location" disabled={occupancyForDeal('vente', bien.status) === 'vendu'}>{t('status.forRent')}</option>
+                  </Select>
+                )}
               </div>
               <div>
                 <p className="text-[10px] text-gic-muted uppercase mb-1">{t('fields.status')}</p>
-                <StatusPill status={occupancyStatusOf(bien)} quiet />
-                <p className="mt-1 text-[10px] text-gic-muted">{t('fields.propertyStatusHint')}</p>
+                {dealLocked ? (
+                  <StatusPill status={occupancyStatusOf(bien)} quiet />
+                ) : (
+                  <Select
+                    value={occupancyStatusOf(bien)}
+                    onChange={(e) => updateStatus(e.target.value)}
+                  >
+                    <option value="disponible">{t('status.available')}</option>
+                    <option value="réservé">{t('status.reserved')}</option>
+                    {propertyDealOf(bien) === 'location' ? (
+                      <option value="loué">{t('status.rented')}</option>
+                    ) : (
+                      <option value="vendu">{t('status.sold')}</option>
+                    )}
+                  </Select>
+                )}
               </div>
             </div>
             {bien.description && (
@@ -649,7 +704,8 @@ export default function BienDetailPage() {
 
         {tab === 'historique' && (
           <div className="mt-1">
-            {history.length === 0 ? (
+            <PrintHistory rows={history} entity="Property" entityId={id} onRefresh={loadHistory} />
+            {history.filter((h) => !isPrintLog(h)).length === 0 ? (
               <p className="text-[12px] text-gic-muted py-2">{t('msg.emptyHistory')}</p>
             ) : (
               <TableWrap mac>
@@ -662,7 +718,7 @@ export default function BienDetailPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {history.map((h) => (
+                  {history.filter((h) => !isPrintLog(h)).map((h) => (
                     <tr key={h.id}>
                       <Td mac className="mac-table-muted">{formatDateTime(h.createdAt)}</Td>
                       <Td mac className="capitalize">{h.action}</Td>

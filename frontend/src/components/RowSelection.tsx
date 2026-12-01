@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Printer, X } from 'lucide-react';
+import { Banknote, Printer, X } from 'lucide-react';
 import type { RowSelection } from '../hooks/useRowSelection';
 import { useI18n } from '../i18n/I18nContext';
 
@@ -61,9 +61,13 @@ export function SelectTd<T extends { id: string }>({ selection, row }: { selecti
 export function SelectionBar<T extends { id: string }>({
   selection,
   onPrint,
+  onPay,
+  payLabel,
 }: {
   selection: RowSelection<T>;
   onPrint: () => void;
+  onPay?: () => void;
+  payLabel?: string;
 }) {
   const { t } = useI18n();
   if (selection.count === 0) return null;
@@ -74,6 +78,12 @@ export function SelectionBar<T extends { id: string }>({
         <Printer size={14} strokeWidth={2} />
         {t('selection.print')}
       </button>
+      {onPay && (
+        <button type="button" className="mac-selection-btn mac-selection-btn-primary" onClick={onPay}>
+          <Banknote size={14} strokeWidth={2} />
+          {payLabel || t('pages.opsPaySelection')}
+        </button>
+      )}
       <button type="button" className="mac-selection-btn" onClick={selection.clear}>
         <X size={14} strokeWidth={2} />
         {t('selection.clear')}

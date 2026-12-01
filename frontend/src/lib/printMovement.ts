@@ -24,7 +24,11 @@ export async function printMovementReceipt(m: Record<string, unknown>) {
     <p><span class="k">Notation à discuter :</span> ${escHtml(String(m.notation || '').trim() || '—')}</p>
     <p><span class="k">Pièce justificatif :</span> ${m.proofFile ? 'Oui' : 'Non'}</p>
   </div>`;
-  return printWithCompany({ title: 'Pièce de balance', bodyHtml });
+  return printWithCompany({
+    title: 'Pièce de balance',
+    bodyHtml,
+    targets: m.id ? [{ entity: 'CashMovement', id: String(m.id) }] : undefined,
+  });
 }
 
 export async function printMovementList(

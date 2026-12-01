@@ -6,6 +6,8 @@ export type PrintSection = {
   label: string;
   hint?: string;
   html: string;
+  /** Présent dans le choix, non coché tant que l’utilisateur ne le demande pas. */
+  defaultOff?: boolean;
 };
 
 export function printFieldGrid(rows: Array<[string, unknown]>): string {

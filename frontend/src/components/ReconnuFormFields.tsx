@@ -3,11 +3,13 @@ import { clampRib } from '../lib/rib';
 import { RibField } from './RibField';
 import { BankField } from './BankField';
 import { PhoneField } from './PhoneField';
+import { CinField } from './CinField';
 import { Input, Textarea } from './ui';
 
 export type ReconnuFormData = {
   firstName: string;
   lastName: string;
+  identityNumber: string;
   phone1: string;
   phone2: string;
   address: string;
@@ -22,6 +24,7 @@ export function emptyReconnuForm(): ReconnuFormData {
   return {
     firstName: '',
     lastName: '',
+    identityNumber: '',
     phone1: '',
     phone2: '',
     address: '',
@@ -37,6 +40,7 @@ export function reconnuToForm(r: Record<string, unknown>): ReconnuFormData {
   return {
     firstName: String(r.firstName || ''),
     lastName: String(r.lastName || ''),
+    identityNumber: String(r.identityNumber || ''),
     phone1: String(r.phone1 || ''),
     phone2: String(r.phone2 || ''),
     address: String(r.address || ''),
@@ -61,6 +65,12 @@ export function ReconnuFormFields({
       <p className="sm:col-span-2 text-[11px] font-semibold text-gic-violet uppercase tracking-wide">{t('fields.sectionIdentity')}</p>
       <Input label={`${t('fields.firstName')} *`} required value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} />
       <Input label={`${t('fields.lastName')} *`} required value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} />
+      <CinField
+        label={t('fields.cin')}
+        required={false}
+        value={form.identityNumber}
+        onChange={(identityNumber) => setForm({ ...form, identityNumber })}
+      />
       <Input
         className="sm:col-span-2"
         label={t('fields.relationRole')}

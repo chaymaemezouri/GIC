@@ -15,6 +15,7 @@ import { MandantFormFields, emptyMandantForm, mandantToForm, type MandantFormDat
 import { ImportDuplicatesModal, type ImportDuplicateItem } from '../components/ImportDuplicatesModal';
 import { omitPhotoFields, uploadEntityPhoto } from '../components/FormPhotoField';
 import MacAvatar from '../components/MacAvatar';
+import { PhonePair } from '../components/PhonePair';
 import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection';
 import { useCreateQuery } from '../hooks/useCreateQuery';
 import { useRowSelection } from '../hooks/useRowSelection';
@@ -28,6 +29,7 @@ type Mandant = {
   lastName: string;
   email?: string;
   phone1?: string;
+  phone2?: string;
   identityType?: string;
   identityNumber?: string;
   _count?: { clients: number };
@@ -230,7 +232,8 @@ export default function MandantsPage() {
         { label: t('columns.fullName'), value: (m) => `${m.firstName} ${m.lastName}` },
         { label: t('columns.identity'), value: (m) => [m.identityType, m.identityNumber].filter(Boolean).join(' ') },
         { label: t('columns.email'), value: (m) => m.email },
-        { label: t('columns.phoneFull'), value: (m) => m.phone1 },
+        { label: t('fields.phone1'), value: (m) => m.phone1, optional: true },
+        { label: t('fields.phone2'), value: (m) => m.phone2, optional: true },
         { label: t('columns.linkedClients'), value: (m) => m._count?.clients ?? 0, align: 'right' },
       ],
       rows: selection.count ? selection.rows : () => fetchAllRows<Mandant>('/mandants', buildQuery(1)),
@@ -434,9 +437,7 @@ export default function MandantsPage() {
                     ) : '—'}
                   </Td>
                   <Td mac onClick={(e) => e.stopPropagation()}>
-                    {m.phone1 ? (
-                      <a href={`tel:${m.phone1}`} className="hover:text-[#007aff]">{m.phone1}</a>
-                    ) : '—'}
+                    <PhonePair phone1={m.phone1} phone2={m.phone2} />
                   </Td>
                   <Td mac>
                     <span className="mac-chip mac-chip-blue">{m._count?.clients ?? 0}</span>

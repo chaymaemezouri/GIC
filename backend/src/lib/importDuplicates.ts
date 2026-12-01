@@ -32,6 +32,7 @@ export function cinDeletePath(table: CinTable, id: string): string | null {
   if (table === 'mandant') return `/mandants/${id}`;
   if (table === 'supplier') return `/achats/suppliers/${id}`;
   if (table === 'workforce') return `/chantiers/workforce/${id}`;
+  if (table === 'reconnu') return `/reconnus/${id}`;
   return null;
 }
 

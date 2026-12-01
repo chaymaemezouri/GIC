@@ -34,6 +34,7 @@ import {
   userDisplayName,
   type PurchaseStatus,
 } from '../lib/purchaseWorkflow.js';
+import { assertBankAccount } from '../lib/cashSync.js';
 
 const router = Router();
 
@@ -477,29 +478,47 @@ router.post('/', async (req, res) => {
   }
 
   const chantierId = optionalText(req.body.chantierId);
-  const reference = await nextReference('ACH');
   const date = parseDate(req.body.date) || new Date();
-  const purchase = await prisma.purchase.create({
-    data: {
-      reference,
-      date,
-      ...summary,
-      supplierId: optionalText(req.body.supplierId),
-      author: optionalText(req.body.author) || (await userDisplayName(req)),
-      requester: optionalText(req.body.requester),
-      responsible: optionalText(req.body.responsible),
-      paymentMode: advanceMode || validPaymentMode(req.body.paymentMode),
-      advanceMode,
-      chantierId,
-      tranche: optionalText(req.body.tranche),
-      projectId: optionalText(req.body.projectId) || (await resolveProjectId(chantierId)),
-      expectedDeliveryDate: parseDate(req.body.expectedDeliveryDate),
-      remark: optionalText(req.body.remark),
-      status: 'elabore',
-      purchaseType: parsePurchaseType(req.body.purchaseType),
-      lines: { create: lines },
-    },
-  });
+  const purchaseData = {
+    date,
+    ...summary,
+    supplierId: optionalText(req.body.supplierId),
+    author: optionalText(req.body.author) || (await userDisplayName(req)),
+    requester: optionalText(req.body.requester),
+    responsible: optionalText(req.body.responsible),
+    paymentMode: advanceMode || validPaymentMode(req.body.paymentMode),
+    advanceMode,
+    chantierId,
+    tranche: optionalText(req.body.tranche),
+    projectId: optionalText(req.body.projectId) || (await resolveProjectId(chantierId)),
+    expectedDeliveryDate: parseDate(req.body.expectedDeliveryDate),
+    remark: optionalText(req.body.remark),
+    status: 'elabore' as const,
+    purchaseType: parsePurchaseType(req.body.purchaseType),
+    lines: { create: lines },
+  };
+  let purchase: Awaited<ReturnType<typeof prisma.purchase.create>> | null = null;
+  let reference = '';
+  for (let attempt = 0; attempt < 5; attempt++) {
+    reference = await nextReference('ACH');
+    try {
+      purchase = await prisma.purchase.create({ data: { ...purchaseData, reference } });
+      break;
+    } catch (err) {
+      const target = err && typeof err === 'object' && 'meta' in err
+        ? (err as { code?: string; meta?: { target?: unknown } }).meta?.target
+        : undefined;
+      const fields = Array.isArray(target) ? target.join(',') : String(target || '');
+      const clash = err && typeof err === 'object' && 'code' in err
+        && (err as { code?: string }).code === 'P2002'
+        && (fields.includes('reference') || !fields);
+      if (!clash || attempt === 4) {
+        if (clash) return res.status(400).json({ message: "La référence d'achat est déjà utilisée. Réessayez." });
+        throw err;
+      }
+    }
+  }
+  if (!purchase) return res.status(400).json({ message: "La référence d'achat est déjà utilisée. Réessayez." });
 
   await createCatalogFromPurchase(purchase, lines);
 
@@ -711,8 +730,8 @@ router.patch('/:id/status', async (req, res) => {
 
   if (toIdx < fromIdx) {
     if (!comment) return res.status(400).json({ message: 'Motif obligatoire pour revenir à une étape précédente' });
-    if (from === 'archive' && target !== 'paye') {
-      return res.status(400).json({ message: 'Un achat archivé ne peut revenir qu’à l’étape Payé' });
+    if (from === 'archive' && target !== 'facture') {
+      return res.status(400).json({ message: 'Un achat archivé ne peut revenir qu’à l’étape Facturé' });
     }
     if (toIdx < statusIndex('livre') && detail.deliveries.length > 0) {
       return res.status(400).json({ message: 'Supprimez d’abord les livraisons enregistrées' });
@@ -890,7 +909,7 @@ router.delete('/:id/documents/:docId', async (req, res) => {
       where: { entityType: 'purchase', entityId: id, category: { in: INVOICE_DOC_CATEGORIES }, id: { not: doc.id } },
     });
     if (!otherInvoices) {
-      return res.status(400).json({ message: 'Facture requise à ce stade — revenez à l’étape Validé pour la retirer' });
+      return res.status(400).json({ message: 'Facture requise à ce stade — revenez à l’étape Payé pour la retirer' });
     }
   }
   await prisma.document.delete({ where: { id: doc.id } });
@@ -908,7 +927,7 @@ router.post('/:id/payments', async (req, res) => {
   const id = String(req.params.id);
   const purchase = await prisma.purchase.findUnique({ where: { id }, include: { supplier: true } });
   if (!purchase) return res.status(404).json({ message: 'Achat introuvable' });
-  if (['paye', 'archive'].includes(purchase.status)) {
+  if (statusIndex(purchase.status) >= statusIndex('paye')) {
     return res.status(400).json({ message: 'Achat déjà soldé' });
   }
   const amount = round2(Number(req.body.amount) || 0);
@@ -919,6 +938,8 @@ router.post('/:id/payments', async (req, res) => {
   }
   const mode = validPaymentMode(req.body.mode);
   if (!mode) return res.status(400).json({ message: 'Mode de paiement obligatoire' });
+  const bankAccount = await assertBankAccount(req.body.cashAccountId);
+  if ('error' in bankAccount && bankAccount.error) return res.status(400).json({ message: bankAccount.error });
   const kindRaw = String(req.body.kind || '');
   const kind = (PURCHASE_PAYMENT_KINDS as readonly string[]).includes(kindRaw)
     ? kindRaw
@@ -926,11 +947,19 @@ router.post('/:id/payments', async (req, res) => {
       ? 'solde'
       : 'complement';
 
+  const paymentDay = String(req.body.date ?? '').trim();
+  const paymentMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(paymentDay);
+  const paymentDate = paymentMatch
+    ? new Date(Number(paymentMatch[1]), Number(paymentMatch[2]) - 1, Number(paymentMatch[3]), 12, 0, 0)
+    : parseDate(req.body.date);
+  if (!paymentDate || Number.isNaN(paymentDate.getTime())) {
+    return res.status(400).json({ message: 'La date du paiement est obligatoire' });
+  }
   const payment = await prisma.purchasePayment.create({
     data: {
       purchaseId: id,
       kind,
-      date: parseDate(req.body.date) || new Date(),
+      date: paymentDate,
       amount,
       mode,
       reference: optionalText(req.body.reference),
@@ -938,13 +967,18 @@ router.post('/:id/payments', async (req, res) => {
       createdBy: await userDisplayName(req),
     },
   });
+  await prisma.$executeRawUnsafe(
+    `UPDATE PurchasePayment SET cashAccountId = ? WHERE id = ?`,
+    bankAccount.accountId,
+    payment.id,
+  );
   const movement = await syncPaymentMovement(payment.id, req);
   const updated = await recomputePurchase(id);
   if (!purchase.paymentMode) await prisma.purchase.update({ where: { id }, data: { paymentMode: mode } });
 
-  if (updated?.paymentStatus === 'paye' && purchase.status === 'facture') {
+  if (updated?.paymentStatus === 'paye' && statusIndex(purchase.status) < statusIndex('paye')) {
     await prisma.purchase.update({ where: { id }, data: { status: 'paye' } });
-    await addHistory(id, req, 'paye', 'facture', 'Paiement intégral');
+    await addHistory(id, req, 'paye', purchase.status, 'Paiement intégral');
   }
   await audit(req, 'paiement achat', 'Purchase', id, `${purchase.reference} — ${formatMad(amount)} (${kind})`);
   if (movement) {
@@ -960,8 +994,8 @@ router.delete('/:id/payments/:paymentId', async (req, res) => {
   const id = String(req.params.id);
   const purchase = await prisma.purchase.findUnique({ where: { id } });
   if (!purchase) return res.status(404).json({ message: 'Achat introuvable' });
-  if (['paye', 'archive'].includes(purchase.status)) {
-    return res.status(400).json({ message: 'Achat soldé — revenez à l’étape Facturé pour corriger un paiement' });
+  if (statusIndex(purchase.status) >= statusIndex('paye')) {
+    return res.status(400).json({ message: 'Achat soldé — revenez à l’étape Validé pour corriger un paiement' });
   }
   const payment = await prisma.purchasePayment.findFirst({ where: { id: String(req.params.paymentId), purchaseId: id } });
   if (!payment) return res.status(404).json({ message: 'Paiement introuvable' });

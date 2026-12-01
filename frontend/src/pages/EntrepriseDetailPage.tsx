@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Building2, Hash, Mail, MapPin, Pencil, Phone, Trash2, Wallet } from 'lucide-react';
+import { Building2, Hash, Mail, MapPin, Pencil, Phone, Printer, Trash2, Wallet } from 'lucide-react';
 import { api, formatMad } from '../lib/api';
+import { printRows } from '../lib/listPrint';
 import { appAlert, appConfirm } from '../lib/dialog';
 import {
   Btn, Card, Input, KpiCard, MacActionBtn, Modal, PageBackLink, TableWrap, Td, Textarea, Th,
@@ -13,6 +14,7 @@ import {
 } from '../components/ChantierExtraPanels';
 import { useI18n } from '../i18n/I18nContext';
 import { BankField } from '../components/BankField';
+import { IceField } from '../components/IceField';
 import { PhoneField } from '../components/PhoneField';
 import { RibField } from '../components/RibField';
 import { clampRib } from '../lib/rib';
@@ -108,7 +110,7 @@ export default function EntrepriseDetailPage() {
     }
   }
 
-  async function addPayment(payload: { amount: number; kind: string; paymentMode: string; phaseLabel: string | null }) {
+  async function addPayment(payload: { amount: number; kind: string; paymentMode: string; reference: string; cashAccountId: string; phaseLabel: string | null }) {
     if (!detail) return;
     const chantierId = detail.chantierId || detail.chantier?.id;
     if (!chantierId) return;
@@ -201,6 +203,30 @@ export default function EntrepriseDetailPage() {
         </div>
         <div className="mac-page-actions">
           <div className="mac-action-group ml-0.5">
+            <MacActionBtn
+              icon={Printer}
+              tone="gray"
+              title={t('common.print')}
+              onClick={() => printRows<Subcontractor>({
+                title: item.companyName,
+                subtitle: item.reference,
+                filters: [
+                  [t('fields.phone'), item.phone],
+                  [t('fields.email'), item.email],
+                  [t('fields.ice'), item.ice],
+                  [t('fields.address'), item.address],
+                ],
+                columns: [
+                  { label: t('fields.chantier'), value: (row) => row.chantier?.name },
+                  { label: t('detail.stDetail'), value: (row) => stScopeLine(row, t('msg.wholeSite'), t('detail.subcontractWhole')) },
+                  { label: t('fields.amount'), value: (row) => formatMad(row.amount || 0), align: 'right' },
+                  { label: t('siteOps.paid'), value: (row) => formatMad(row.paidAmount || 0), align: 'right' },
+                  { label: t('siteOps.moneyLeft'), value: (row) => formatMad(Math.max(0, Number(row.amount || 0) - Number(row.paidAmount || 0))), align: 'right' },
+                  { label: t('columns.status'), value: (row) => (isStOpen(row) ? t('detail.stOpen') : t('detail.stDone')) },
+                ],
+                rows,
+              })}
+            />
             <MacActionBtn
               icon={Pencil}
               tone="orange"
@@ -379,7 +405,7 @@ export default function EntrepriseDetailPage() {
           <Input label={t('fields.companyRequired')} required value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} />
           <PhoneField label={`${t('fields.phone')} *`} required value={form.phone} onChange={(phone) => setForm({ ...form, phone })} />
           <Input label={t('fields.email')} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-          <Input label={t('fields.ice')} value={form.ice} onChange={(e) => setForm({ ...form, ice: e.target.value })} />
+          <IceField label={t('fields.ice')} required={false} value={form.ice} onChange={(ice) => setForm({ ...form, ice })} />
           <BankField label={t('fields.bank')} value={form.bankName} onChange={(bankName) => setForm({ ...form, bankName })} />
           <RibField label={t('fields.rib')} value={form.rib} onChange={(rib) => setForm({ ...form, rib })} />
           <Input label={t('fields.address')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />

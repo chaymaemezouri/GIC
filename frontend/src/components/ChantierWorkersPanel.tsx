@@ -4,10 +4,11 @@ import { Link } from 'react-router-dom';
 import { PauseCircle, Plus, Trash2, UserPlus, Users } from 'lucide-react';
 import { api, formatDate } from '../lib/api';
 import { CHAUFFEUR_CATEGORY, workforceDetailPathForCategory } from '../lib/workforceScope';
-import { Btn, Input, MacActionBtn, MacSearch, Modal, Select, TableWrap, Td, Th } from './ui';
+import { Btn, Input, MacActionBtn, MacSearch, MacSelect, Modal, Select, TableWrap, Td, Th } from './ui';
 import { EntityPickerPanel, workforceToPickerItem } from './EntityPickerPanel';
 import { WorkforceFormFields, emptyWorkforceForm, type WorkforceFormData } from './WorkforceFormFields';
 import { uploadEntityPhoto } from './FormPhotoField';
+import { phonePairText } from './PhonePair';
 import { useI18n } from '../i18n/I18nContext';
 
 export type SiteAssignment = {
@@ -24,6 +25,7 @@ export type SiteAssignment = {
     lastName: string;
     category?: string | null;
     phone1?: string | null;
+    phone2?: string | null;
     groupe?: string | null;
   };
 };
@@ -373,7 +375,9 @@ export function ChantierWorkersPanel({ chantierId, assignments, tranches, fixedT
                       </span>
                     )}
                   </span>
-                  {a.workforce.phone1 && <span className="block text-[10px] text-gic-muted">{a.workforce.phone1}</span>}
+                  {phonePairText(a.workforce.phone1, a.workforce.phone2) && (
+                    <span className="block text-[10px] text-gic-muted">{phonePairText(a.workforce.phone1, a.workforce.phone2)}</span>
+                  )}
                 </Td>
                 <Td mac className="mac-table-muted">{a.workforce.category || '—'}</Td>
                 <Td mac className="mac-table-muted">{a.functionRole || '—'}</Td>
@@ -381,16 +385,17 @@ export function ChantierWorkersPanel({ chantierId, assignments, tranches, fixedT
                   {fixedTranche || tranches.length === 0 ? (
                     <span className="mac-table-muted">{a.tranche || t('msg.wholeSite')}</span>
                   ) : (
-                    <select
-                      className="w-full max-w-[180px] rounded-md border border-black/[0.1] bg-black/[0.02] px-2 py-1 text-[12px] outline-none focus:border-gic-violet"
+                    <MacSelect
+                      className="w-full max-w-[180px]"
+                      ariaLabel={t('columns.tranche')}
                       value={a.tranche || ''}
-                      aria-label={t('columns.tranche')}
-                      onChange={(e) => changeTranche(a, e.target.value)}
-                    >
-                      <option value="">{t('msg.wholeSite')}</option>
-                      {a.tranche && !tranches.includes(a.tranche) && <option value={a.tranche}>{a.tranche}</option>}
-                      {tranches.map((name) => <option key={name} value={name}>{name}</option>)}
-                    </select>
+                      onChange={(next) => changeTranche(a, next)}
+                      options={[
+                        { value: '', label: t('msg.wholeSite') },
+                        ...(a.tranche && !tranches.includes(a.tranche) ? [{ value: a.tranche, label: a.tranche }] : []),
+                        ...tranches.map((name) => ({ value: name, label: name })),
+                      ]}
+                    />
                   )}
                 </Td>
                 <Td mac className="mac-table-muted">{a.startDate ? formatDate(a.startDate) : '—'}</Td>

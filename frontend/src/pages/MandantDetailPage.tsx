@@ -1,4 +1,5 @@
 import { PrintChoiceModal } from '../components/PrintChoiceModal';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { printFieldGrid, printTable, type PrintSection } from '../lib/printBlocks';
 import { alertCinDuplicate, appAlert } from '../lib/dialog';
 import { useEffect, useState } from 'react';
@@ -6,7 +7,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Trash2, Users, Printer, Mail, Phone, FileText, Hash, Calendar, MapPin, Info as InfoIcon, MessageCircle, History } from 'lucide-react';
 import { api, formatDate, formatDateTime, uploadForm } from '../lib/api';
 import {
-  Btn, Card, KpiCard, MacActionBtn, Modal, StatusPill, TableWrap, Td, Th,
+  Btn, Card, KpiCard, MacActionBtn, Modal, TableWrap, Td, Th,
   PageBackLink,
 } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
@@ -15,8 +16,10 @@ import { useI18n } from '../i18n/I18nContext';import { EntityDocChecklist } fro
 import { MandantFormFields, emptyMandantForm, mandantToForm, type MandantFormData } from '../components/MandantFormFields';
 import { omitPhotoFields, uploadEntityPhoto } from '../components/FormPhotoField';
 import MacProfilePhoto from '../components/MacProfilePhoto';
+import { PhonePair, phonePairText } from '../components/PhonePair';
 import ConversationsPanel from '../components/ConversationsPanel';
 import { ClientLinkPicker } from '../components/ClientLinkPicker';
+import { ClientClassPills } from '../components/ClientFormFields';
 
 type Tab = 'infos' | 'clients' | 'documents' | 'echanges' | 'historique';
 
@@ -269,14 +272,10 @@ export default function MandantDetailPage() {
                         {c.email ? <a href={`mailto:${c.email}`} className="hover:text-[#007aff]">{c.email}</a> : '—'}
                       </Td>
                       <Td mac onClick={(e) => e.stopPropagation()}>
-                        {c.phone1 ? <a href={`tel:${c.phone1}`} className="hover:text-[#007aff]">{c.phone1}</a> : '—'}
+                        <PhonePair phone1={c.phone1} phone2={c.phone2} />
                       </Td>
                       <Td mac>
-                        <div className="flex flex-wrap gap-1">
-                          {c.isProspect && <StatusPill status="brouillon" quiet />}
-                          {c.isBuyer && <StatusPill status="actif" quiet />}
-                          {c.isTenant && <StatusPill status="loué" quiet />}
-                        </div>
+                        <ClientClassPills isBuyer={c.isBuyer} isProspect={c.isProspect} isTenant={c.isTenant} />
                       </Td>
                       <Td mac className="mac-td-actions" onClick={(e) => e.stopPropagation()}>
                         <div className="mac-actions">
@@ -314,7 +313,9 @@ export default function MandantDetailPage() {
         )}
 
         {tab === 'historique' && (
-          history.length === 0 ? (
+          <>
+            <PrintHistory rows={history} entity="Mandant" entityId={id} onRefresh={loadHistory} />
+          {history.filter((h) => !isPrintLog(h)).length === 0 ? (
             <p className="text-[12px] text-gic-muted py-6 text-center">{t('msg.emptyHistory')}</p>
           ) : (
             <TableWrap mac className="mt-1">
@@ -327,7 +328,7 @@ export default function MandantDetailPage() {
                 </tr>
               </thead>
               <tbody>
-                {history.map((h) => (
+                {history.filter((h) => !isPrintLog(h)).map((h) => (
                   <tr key={h.id}>
                     <Td mac className="text-[11px]">{formatDateTime(h.createdAt)}</Td>
                     <Td mac className="capitalize">{h.action}</Td>
@@ -339,7 +340,8 @@ export default function MandantDetailPage() {
                 ))}
               </tbody>
             </TableWrap>
-          )
+          )}
+          </>
         )}
       </DetailShell>
 
@@ -384,6 +386,7 @@ export default function MandantDetailPage() {
       <PrintChoiceModal
         open={printOpen}
         title={`${mandant.firstName} ${mandant.lastName}`}
+        targets={id ? [{ entity: 'Mandant', id }] : undefined}
         sections={mandantPrintSections()}
         onClose={() => setPrintOpen(false)}
       />
@@ -424,7 +427,7 @@ export default function MandantDetailPage() {
         hint: lines(clients.length),
         html: printTable(
           [t('columns.ref'), t('columns.name'), t('fields.phone1'), t('fields.email'), t('columns.cin')],
-          clients.map((c: any) => [c.reference, `${c.firstName || ''} ${c.lastName || ''}`.trim(), c.phone1, c.email, c.identityNumber]),
+          clients.map((c: any) => [c.reference, `${c.firstName || ''} ${c.lastName || ''}`.trim(), phonePairText(c.phone1, c.phone2), c.email, c.identityNumber]),
           empty,
         ),
       },

@@ -1,11 +1,13 @@
 import { escHtml } from '../lib/companyPrint';
+import { appAlert } from '../lib/dialog';
 import { fetchAllRows, printRows, type PrintColumn } from '../lib/listPrint';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  Download, Printer, Eye, Wallet, Users, TrendingUp, Clock, Banknote,
+  Download, Printer, Eye, Wallet, Users, Clock, Banknote,
   SlidersHorizontal, Check, ArrowUp, ArrowDown,
 } from 'lucide-react';
+import { BankAccountField } from '../components/BankAccountField';
 import { api, downloadCsv, fetchChantierList, formatDate, formatMad, type PaginatedResponse } from '../lib/api';
 import {
   Btn, Card, EmptyState, Input, KpiCard, MacActionBtn, MacDateInput, MacSearch, MacSelect,
@@ -26,6 +28,8 @@ type SalaryRow = {
   id: string;
   firstName: string;
   lastName: string;
+  phone1?: string | null;
+  phone2?: string | null;
   category?: string;
   groupe?: string;
   dailySalary: number;
@@ -101,7 +105,6 @@ export default function SalairesPage({
   ];
   const isChauffeur = mode === 'chauffeur';
   const isAll = mode === 'all';
-  const showBrut = mode !== 'main_oeuvre';
   const showCategory = isAll || mode === 'main_oeuvre';
   const scopeParams = scopeQueryParams(mode);
   const navigate = useNavigate();
@@ -131,8 +134,11 @@ export default function SalairesPage({
   const [payOpen, setPayOpen] = useState<SalaryRow | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payMode, setPayMode] = useState('especes');
+  const [payAccount, setPayAccount] = useState('');
   const [payLoading, setPayLoading] = useState(false);
   const [payError, setPayError] = useState('');
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkLines, setBulkLines] = useState<{ id: string; name: string; max: number; amount: string }[]>([]);
   const selection = useRowSelection<SalaryRow>();
 
   function buildQuery(pageNum = page, overrides?: {
@@ -240,6 +246,78 @@ export default function SalairesPage({
     setPayError('');
     setPayAmount(String(row.salary.remaining > 0 ? row.salary.remaining : row.salary.netDue));
     setPayMode('especes');
+    setPayAccount('');
+  }
+
+  function payableOf(row: SalaryRow) {
+    return row.salary.netDue > 0 && row.salary.remaining > 0 ? row.salary.remaining : 0;
+  }
+
+  function openBulkPay() {
+    const lines = selection.rows
+      .filter((row) => payableOf(row) > 0)
+      .map((row) => ({
+        id: row.id,
+        name: `${row.firstName} ${row.lastName}`,
+        max: payableOf(row),
+        amount: String(payableOf(row)),
+      }));
+    if (!lines.length) {
+      void appAlert(t('pages.salaryPayNone'));
+      return;
+    }
+    setBulkLines(lines);
+    setPayMode('especes');
+    setPayAccount('');
+    setPayError('');
+    setBulkOpen(true);
+  }
+
+  function bulkTotal() {
+    return bulkLines.reduce((sum, line) => sum + (Number(line.amount) || 0), 0);
+  }
+
+  async function confirmBulkPay(e: React.FormEvent) {
+    e.preventDefault();
+    const ready = bulkLines.filter((line) => Number(line.amount) > 0);
+    if (!ready.length) return;
+    if (ready.some((line) => Number(line.amount) > line.max + 0.001)) {
+      setPayError(t('msg.paymentError'));
+      return;
+    }
+    if (!payAccount) {
+      setPayError(t('fields.selectBankAccount'));
+      return;
+    }
+    setPayLoading(true);
+    setPayError('');
+    const d = new Date(dateFrom);
+    const paid = new Set<string>();
+    try {
+      for (const line of ready) {
+        await api(`/chantiers/salaries/${line.id}/pay`, {
+          method: 'POST',
+          body: JSON.stringify({
+            periodYear: d.getFullYear(),
+            periodMonth: d.getMonth() + 1,
+            amount: Number(line.amount),
+            paymentMode: payMode,
+            cashAccountId: payAccount,
+            ...(lockChantierId ? { chantierId: lockChantierId } : {}),
+          }),
+        });
+        paid.add(line.id);
+      }
+      setBulkOpen(false);
+      selection.clear();
+      load(page);
+    } catch (err) {
+      setBulkLines((current) => current.filter((line) => !paid.has(line.id)));
+      setPayError(err instanceof Error ? err.message : t('msg.paymentError'));
+      if (paid.size) load(page);
+    } finally {
+      setPayLoading(false);
+    }
   }
 
   async function confirmPay(e: React.FormEvent) {
@@ -247,6 +325,10 @@ export default function SalairesPage({
     if (!payOpen) return;
     const amount = Number(payAmount);
     if (!Number.isFinite(amount) || amount <= 0) return;
+    if (!payAccount) {
+      setPayError(t('fields.selectBankAccount'));
+      return;
+    }
     setPayLoading(true);
     try {
       const d = new Date(dateFrom);
@@ -257,6 +339,7 @@ export default function SalairesPage({
           periodMonth: d.getMonth() + 1,
           amount,
           paymentMode: payMode,
+          cashAccountId: payAccount,
           ...(lockChantierId ? { chantierId: lockChantierId } : {}),
         }),
       });
@@ -322,11 +405,12 @@ export default function SalairesPage({
             isMonthly(r) && r.bankName ? `${r.bankName}${r.rib ? ` · ${r.rib}` : ''}` : '',
           ].filter(Boolean).join(' — '),
         },
+        { label: t('fields.phone1'), value: (r) => r.phone1, optional: true },
+        { label: t('fields.phone2'), value: (r) => r.phone2, optional: true },
         ...(showCategory ? [{ label: t('columns.category'), value: (r: SalaryRow) => r.category }] : []),
         { label: t('columns.mode'), value: (r) => (isMonthly(r) ? t('columns.month') : t('msg.periodDay')) },
         { label: t('columns.salary'), value: (r) => formatMad(isMonthly(r) ? (r.monthlySalary || r.salary.brut) : r.dailySalary), align: 'right' },
         { label: t('columns.workDays'), value: (r) => (isMonthly(r) ? '' : r.salary.totalDays.toFixed(2)), align: 'right' },
-        ...(showBrut ? [money(t('columns.brut'), (r) => r.salary.brut)] : []),
         money(t('columns.bonuses'), (r) => r.salary.bonuses),
         money(t('columns.advances'), (r) => r.salary.advances),
         money(t('columns.netDue'), (r) => r.salary.netDue),
@@ -349,7 +433,6 @@ export default function SalairesPage({
   const sortOptions = [
     { value: 'lastName', label: t('columns.name') },
     { value: 'net', label: t('columns.netDue') },
-    ...(showBrut ? [{ value: 'brut', label: t('columns.brut') }] : []),
     { value: 'totalDays', label: t('fields.daysCount') },
     { value: 'dailySalary', label: t('fields.dailySalaryShort') },
   ];
@@ -406,19 +489,8 @@ export default function SalairesPage({
 
       <div className="mac-kpi-grid mac-kpi-grid-4">
         <KpiCard title={isAll ? t('tabs.personnel') : isChauffeur ? t('pages.drivers') : t('tabs.workers')} value={stats.totalWorkers} icon={Users} tone="violet" delta={t('msg.withPointage', { count: stats.withPointage })} deltaTone="muted" />
-        {showBrut && (
         <KpiCard
-          title={t('kpi.grossPayroll')}
-          value={formatMadCompact(stats.totalBrut)}
-          icon={TrendingUp}
-          tone="emerald"
-          compact
-          delta={t('msg.bonusesDelta', { amount: formatMadCompact(stats.totalBonuses) })}
-          deltaTone="muted"
-        />
-        )}
-        <KpiCard
-          title={showBrut ? t('kpi.netPayroll') : t('columns.netDue')}
+          title={t('columns.netDue')}
           value={formatMadCompact(stats.totalNet)}
           icon={Wallet}
           tone="coral"
@@ -600,7 +672,7 @@ export default function SalairesPage({
         </Card>
       )}
 
-      <SelectionBar selection={selection} onPrint={printList} />
+      <SelectionBar selection={selection} onPrint={printList} onPay={openBulkPay} />
 
       <Card padding={false}>
         {loading ? (
@@ -617,7 +689,6 @@ export default function SalairesPage({
                 <Th mac>{t('columns.mode')}</Th>
                 <Th mac>{t('columns.salary')}</Th>
                 <Th mac>{t('columns.workDays')}</Th>
-                {showBrut && <Th mac>{t('columns.brut')}</Th>}
                 <Th mac>{t('columns.bonuses')}</Th>
                 <Th mac>{t('columns.advances')}</Th>
                 <Th mac>{t('columns.netDue')}</Th>
@@ -651,7 +722,6 @@ export default function SalairesPage({
                   </Td>
                   <Td mac>{formatMad(isMois ? (r.monthlySalary || r.salary.brut) : r.dailySalary)}</Td>
                   <Td mac>{isMois ? '—' : r.salary.totalDays.toFixed(2)}</Td>
-                  {showBrut && <Td mac className="text-gic-emerald">{formatMad(r.salary.brut)}</Td>}
                   <Td mac>{formatMad(r.salary.bonuses)}</Td>
                   <Td mac className="text-gic-coral">{formatMad(r.salary.advances)}</Td>
                   <Td mac className="font-semibold">{formatMad(r.salary.netDue)}</Td>
@@ -707,6 +777,7 @@ export default function SalairesPage({
               {t('msg.netDuePerson', { name: `${payOpen.firstName} ${payOpen.lastName}`, amount: formatMad(payOpen.salary.netDue) })}
               {payOpen.salary.amountPaid > 0 && ` · ${t('msg.alreadyPaid', { amount: formatMad(payOpen.salary.amountPaid) })}`}
             </p>
+            <BankAccountField value={payAccount} onChange={setPayAccount} />
             <Input label={t('fields.amountMad')} type="number" min="0" step="0.01" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} required />
             <Select label={t('fields.mode')} value={payMode} onChange={(e) => setPayMode(e.target.value)}>
               <option value="especes">{t('fields.modeCash')}</option>
@@ -718,6 +789,68 @@ export default function SalairesPage({
             {payError && <p className="text-[12px] text-gic-coral">{payError}</p>}
           </form>
         )}
+      </Modal>
+
+      <Modal
+        open={bulkOpen}
+        size="xl"
+        title={t('pages.salaryPayTitle')}
+        onClose={() => { if (!payLoading) setBulkOpen(false); }}
+        footer={
+          <>
+            <Btn variant="secondary" onClick={() => setBulkOpen(false)} disabled={payLoading}>{t('common.cancel')}</Btn>
+            <Btn form="pay-mo-bulk" type="submit" disabled={payLoading || bulkTotal() <= 0}>
+              {payLoading ? t('common.inProgress') : `${t('actions.pay')} · ${formatMad(bulkTotal())}`}
+            </Btn>
+          </>
+        }
+      >
+        <form id="pay-mo-bulk" onSubmit={confirmBulkPay} className="space-y-3">
+          <p className="text-[12px] text-gic-muted">{t('pages.salaryPayHint')}</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <BankAccountField value={payAccount} onChange={setPayAccount} />
+            <Select label={t('fields.mode')} value={payMode} onChange={(e) => setPayMode(e.target.value)}>
+              <option value="especes">{t('fields.modeCash')}</option>
+              <option value="virement">{t('fields.modeTransfer')}</option>
+              <option value="cheque">{t('fields.modeCheck')}</option>
+              <option value="versement">{t('fields.modeVersement')}</option>
+            </Select>
+          </div>
+          <TableWrap mac>
+            <thead>
+              <tr>
+                <Th mac>{t('columns.name')}</Th>
+                <Th mac>{t('columns.remaining')}</Th>
+                <Th mac>{t('fields.amountMad')}</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {bulkLines.map((line) => (
+                <tr key={line.id}>
+                  <Td mac className="font-medium">{line.name}</Td>
+                  <Td mac className="mac-table-muted">{formatMad(line.max)}</Td>
+                  <Td mac>
+                    <Input
+                      type="number"
+                      min="0"
+                      max={line.max}
+                      step="0.01"
+                      value={line.amount}
+                      onChange={(ev) => {
+                        const next = ev.target.value;
+                        setBulkLines((current) => current.map((item) => (item.id === line.id ? { ...item, amount: next } : item)));
+                      }}
+                      required
+                    />
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </TableWrap>
+          <p className="text-[13px] font-semibold text-right">{t('listPrint.total')} {formatMad(bulkTotal())}</p>
+          <p className="text-[11px] text-gic-muted">{t('msg.debitBalanceHint')}</p>
+          {payError && <p className="text-[12px] text-gic-coral">{payError}</p>}
+        </form>
       </Modal>
     </div>
   );

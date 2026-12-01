@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../i18n/I18nContext';
 import { printWithCompany } from '../lib/companyPrint';
+import type { PrintTarget } from '../lib/printLog';
 import { joinPrintSections, type PrintSection } from '../lib/printBlocks';
 import { Btn, Modal } from './ui';
 
@@ -9,6 +10,10 @@ export type PrintChoiceRequest = {
   subtitle?: string;
   landscape?: boolean;
   metaRight?: string;
+  /** Projet auquel rattacher l’impression dans son historique. */
+  projectId?: string;
+  /** Fiches dont l’historique doit recevoir cette impression. */
+  targets?: PrintTarget[];
   sections: PrintSection[];
   /** Remplace le découpage en feuilles. Sert aux listes (une seule table, colonnes cochées). */
   compose?: (chosen: PrintSection[]) => string;
@@ -37,6 +42,8 @@ export function PrintChoiceHost() {
       subtitle={request.subtitle}
       landscape={request.landscape}
       metaRight={request.metaRight}
+      projectId={request.projectId}
+      targets={request.targets}
       sections={request.sections}
       compose={request.compose}
       onClose={() => setRequest(null)}
@@ -50,6 +57,8 @@ export function PrintChoiceModal({
   subtitle,
   landscape,
   metaRight,
+  projectId,
+  targets,
   sections,
   compose,
   onClose,
@@ -59,14 +68,16 @@ export function PrintChoiceModal({
   subtitle?: string;
   landscape?: boolean;
   metaRight?: string;
+  projectId?: string;
+  targets?: PrintTarget[];
   sections: PrintSection[];
   compose?: (chosen: PrintSection[]) => string;
   onClose: () => void;
 }) {
   const { t } = useI18n();
   const [selected, setSelected] = useState<string[] | null>(null);
-  const ids = sections.map((section) => section.id).join('|');
-  const picked = selected ?? sections.map((section) => section.id);
+  const ids = sections.map((section) => `${section.id}:${section.defaultOff ? 1 : 0}`).join('|');
+  const picked = selected ?? sections.filter((section) => !section.defaultOff).map((section) => section.id);
 
   useEffect(() => {
     if (open) setSelected(null);
@@ -89,6 +100,8 @@ export function PrintChoiceModal({
       subtitle,
       landscape,
       metaRight,
+      projectId,
+      targets,
       bodyHtml: compose ? compose(chosen) : joinPrintSections(chosen),
     });
     onClose();

@@ -74,6 +74,7 @@ const PATH_RULES: { prefix: string; module: PermissionModule }[] = [
   { prefix: '/maintenance', module: 'logistique' },
   { prefix: '/missions', module: 'logistique' },
   { prefix: '/documents', module: 'documents' },
+  { prefix: '/archives', module: 'documents' },
   { prefix: '/notifications', module: 'notifications' },
   { prefix: '/parametres', module: 'shared' },
 ];

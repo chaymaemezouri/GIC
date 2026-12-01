@@ -15,6 +15,7 @@ import { AgentFormFields, emptyAgentForm, agentToForm, type AgentFormData } from
 import { ImportDuplicatesModal, type ImportDuplicateItem } from '../components/ImportDuplicatesModal';
 import { omitPhotoFields, uploadEntityPhoto } from '../components/FormPhotoField';
 import MacAvatar from '../components/MacAvatar';
+import { PhonePair } from '../components/PhonePair';
 import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection';
 import { useCreateQuery } from '../hooks/useCreateQuery';
 import { useRowSelection } from '../hooks/useRowSelection';
@@ -28,6 +29,7 @@ type Agent = {
   lastName: string;
   email?: string;
   phone1?: string;
+  phone2?: string;
   isActive?: boolean;
   _count?: { clients: number };
 };
@@ -229,7 +231,8 @@ export default function AgentsPage() {
         { label: t('columns.ref'), value: (a) => a.reference },
         { label: t('columns.agent'), value: (a) => `${a.firstName} ${a.lastName}` },
         { label: t('columns.email'), value: (a) => a.email },
-        { label: t('columns.phoneFull'), value: (a) => a.phone1 },
+        { label: t('fields.phone1'), value: (a) => a.phone1, optional: true },
+        { label: t('fields.phone2'), value: (a) => a.phone2, optional: true },
         { label: t('columns.clients'), value: (a) => a._count?.clients ?? 0, align: 'right' },
         { label: t('columns.status'), value: (a) => (a.isActive === false ? t('status.inactive') : t('status.active')) },
       ],
@@ -279,7 +282,7 @@ export default function AgentsPage() {
 
       <div className="mac-kpi-grid mac-kpi-grid-4">
         <KpiCard title={t('pages.agents')} value={stats.total} icon={Users} tone="violet" delta={`${stats.active} actifs`} deltaTone="muted" />
-        <KpiCard title={t('columns.clients')} value={stats.linked} icon={UserCheck} tone="emerald" />
+        <KpiCard title={t('common.liaison')} value={stats.linked} icon={UserCheck} tone="emerald" />
         <KpiCard title={t('common.email')} value={stats.withEmail} icon={Mail} tone="amber" />
         <KpiCard title={t('columns.phoneFull')} value={stats.withPhone} icon={Phone} tone="coral" />
       </div>
@@ -423,7 +426,7 @@ export default function AgentsPage() {
                     {a.email ? <a href={`mailto:${a.email}`} className="hover:text-[#007aff]">{a.email}</a> : '—'}
                   </Td>
                   <Td mac onClick={(e) => e.stopPropagation()}>
-                    {a.phone1 ? <a href={`tel:${a.phone1}`} className="hover:text-[#007aff]">{a.phone1}</a> : '—'}
+                    <PhonePair phone1={a.phone1} phone2={a.phone2} />
                   </Td>
                   <Td mac>
                     <span className="mac-chip mac-chip-blue">{a._count?.clients ?? 0}</span>

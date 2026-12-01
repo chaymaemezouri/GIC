@@ -16,8 +16,6 @@ import { printRentalReceipt } from '../lib/printRental';
 import { useCreateQuery } from '../hooks/useCreateQuery';
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useI18n } from '../i18n/I18nContext';
-import { propertyDealOf } from '../lib/propertyDeal';
-
 type Rental = {
   id: string;
   reference: string;
@@ -28,49 +26,10 @@ type Rental = {
   pending?: boolean;
   rentPayStatus?: 'paye' | 'retard' | 'a_payer';
   rentDueLabel?: string | null;
-  client: { id: string; firstName: string; lastName: string; reference: string };
+  client: { id: string; firstName: string; lastName: string; reference: string; phone1?: string | null; phone2?: string | null };
   coClients?: PartyPerson[];
   property: { id: string; name: string; reference: string };
 };
-
-type CatalogProperty = {
-  id: string;
-  reference: string;
-  name: string;
-  status: string;
-  type?: string;
-  price?: number | null;
-};
-
-function withUnrentedProperties(rentals: Rental[], props: CatalogProperty[]): Rental[] {
-  const byProperty = new Map(rentals.map((r) => [r.property.id, r]));
-  const seen = new Set<string>();
-  const rows: Rental[] = [];
-  for (const p of props.filter((row) => propertyDealOf(row) === 'location')) {
-    seen.add(p.id);
-    const rental = byProperty.get(p.id);
-    if (rental) {
-      rows.push(rental);
-      continue;
-    }
-    const rent = Number(p.price || 0);
-    rows.push({
-      id: `bien:${p.id}`,
-      reference: '',
-      status: p.status || 'disponible',
-      monthlyRent: rent,
-      totalPaid: 0,
-      remaining: rent,
-      pending: true,
-      client: { id: '', firstName: '', lastName: '', reference: '' },
-      property: { id: p.id, name: p.name, reference: p.reference },
-    });
-  }
-  for (const r of rentals) {
-    if (!seen.has(r.property.id)) rows.push(r);
-  }
-  return rows;
-}
 
 type Stats = { total: number; actives: number; terminees: number; enRetard?: number; encaisse: number; reste: number; mensualites: number };
 
@@ -127,7 +86,8 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
   const [form, setForm] = useState<RentalFormData>(emptyRentalForm());
   const [payForm, setPayForm] = useState({
     amount: '',
-    operationType: 'especes',
+    date: '',
+    operationType: 'especes', cashAccountId: '',
     payerName: '',
     bank: '',
     operationNo: '',
@@ -192,16 +152,12 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
     Promise.all([
       api<PaginatedResponse<Rental>>(`/transactions/rentals?${buildListQuery(pageNum, { q: qVal, status, clientId, pay, propertyId })}`),
       api<Stats>(`/transactions/rentals/stats?${statsQs}`),
-      projectId
-        ? fetchPropertyList<CatalogProperty>({ projectId, limit: 100 })
-        : Promise.resolve(null),
     ])
-      .then(([res, st, catalog]) => {
-        const rows = catalog ? withUnrentedProperties(res.items, catalog) : res.items;
-        setItems(rows);
-        setPage(catalog ? 1 : res.page);
-        setPages(catalog ? 1 : res.pages);
-        setTotal(catalog ? rows.length : res.total);
+      .then(([res, st]) => {
+        setItems(res.items);
+        setPage(res.page);
+        setPages(res.pages);
+        setTotal(res.total);
         setStats(st);
       })
       .catch((err) => setError(err instanceof Error ? err.message : t('msg.serverError')))
@@ -311,7 +267,7 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
         body: JSON.stringify({ rentalId: payOpen, ...payForm }),
       });
       setPayOpen(null);
-      setPayForm({ amount: '', operationType: 'especes', payerName: '', bank: '', operationNo: '', internalRef: '' });
+      setPayForm({ amount: '', date: '', operationType: 'especes', cashAccountId: '', payerName: '', bank: '', operationNo: '', internalRef: '' });
       load(page);
       onChanged?.();
     } catch (err) {
@@ -349,6 +305,8 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
       columns: [
         { label: t('columns.ref'), value: (r) => r.reference },
         { label: t('columns.tenant'), value: (r) => partyLabel(r.client, r.coClients) },
+        { label: t('fields.phone1'), value: (r) => [r.client.phone1, ...(r.coClients || []).map((c) => c.phone1)].filter(Boolean).join(' / '), optional: true },
+        { label: t('fields.phone2'), value: (r) => [r.client.phone2, ...(r.coClients || []).map((c) => c.phone2)].filter(Boolean).join(' / '), optional: true },
         { label: t('columns.property'), value: (r) => r.property.name },
         { label: t('columns.monthly'), value: (r) => formatMad(r.monthlyRent), align: 'right', total: (rows) => formatMad(rows.reduce((s, r) => s + Number(r.monthlyRent || 0), 0)) },
         { label: t('columns.paid'), value: (r) => formatMad(r.totalPaid), align: 'right', total: (rows) => formatMad(rows.reduce((s, r) => s + Number(r.totalPaid || 0), 0)) },
@@ -741,6 +699,7 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
       >
         <form id="rental-pay-form" onSubmit={addPayment} className="grid gap-3">
           <Input label={t('fields.amountMadRequired')} required type="number" min="0" step="0.01" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} />
+          <Input label={`${t('fields.paymentDate')} *`} required type="date" value={payForm.date} onChange={(e) => setPayForm({ ...payForm, date: e.target.value })} />
           <PaymentModeFields
             values={payForm}
             onChange={(patch) => setPayForm({ ...payForm, ...patch })}

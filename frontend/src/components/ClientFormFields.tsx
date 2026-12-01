@@ -170,7 +170,7 @@ export function ClientFormFields({
         <input type="checkbox" checked={form.isTenant} onChange={(e) => setForm({ ...form, isTenant: e.target.checked })} />
         {t('fields.tenant')}
       </label>
-      <Select label={t('fields.associatedAgent')} value={form.agentId} onChange={(e) => setForm({ ...form, agentId: e.target.value })}>
+      <Select searchable label={t('fields.associatedAgent')} value={form.agentId} onChange={(e) => setForm({ ...form, agentId: e.target.value })}>
         <option value="">{t('fields.noneOption')}</option>
         {agents.map((a) => (
           <option key={a.id} value={a.id}>{a.firstName} {a.lastName}</option>
@@ -195,5 +195,31 @@ export function ClientFormFields({
 
       <Input className="sm:col-span-2" label={t('fields.remark')} value={form.remark} onChange={(e) => setForm({ ...form, remark: e.target.value })} />
     </div>
+  );
+}
+
+/** Acheteur, Prospect, Locataire — une, deux ou les trois. */
+export function ClientClassPills({
+  isBuyer,
+  isProspect,
+  isTenant,
+}: {
+  isBuyer?: boolean;
+  isProspect?: boolean;
+  isTenant?: boolean;
+}) {
+  const { t } = useI18n();
+  const items = [
+    isBuyer ? { key: 'buyer', label: t('fields.buyer'), className: 'mac-chip mac-chip-green' } : null,
+    isProspect ? { key: 'prospect', label: t('fields.prospect'), className: 'mac-chip mac-chip-orange' } : null,
+    isTenant ? { key: 'tenant', label: t('fields.tenant'), className: 'mac-chip mac-chip-blue' } : null,
+  ].filter((item): item is { key: string; label: string; className: string } => !!item);
+  if (!items.length) return <span className="mac-table-muted">—</span>;
+  return (
+    <span className="flex flex-wrap gap-1">
+      {items.map((item) => (
+        <span key={item.key} className={item.className}>{item.label}</span>
+      ))}
+    </span>
   );
 }

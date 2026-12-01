@@ -17,6 +17,7 @@ import {
 } from '../components/PaymentFormFields';
 import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection';
 import { printPaymentReceipt } from '../lib/printPayment';
+import { displayPayerName } from '../lib/paymentMode';
 import { useCreateQuery } from '../hooks/useCreateQuery';
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useI18n } from '../i18n/I18nContext';
@@ -29,9 +30,11 @@ type Payment = {
   nature?: string;
   operationType?: string;
   payerName?: string;
+  operationNo?: string | null;
+  internalRef?: string | null;
   proofFile?: string | null;
-  sale?: { id: string; reference: string; client?: { id: string; firstName: string; lastName: string } } | null;
-  rental?: { id: string; reference: string; client?: { id: string; firstName: string; lastName: string } } | null;
+  sale?: { id: string; reference: string; client?: { id: string; firstName: string; lastName: string; phone1?: string | null; phone2?: string | null }; property?: { name?: string | null; reference?: string | null; project?: { name?: string | null } | null; floor?: { lot?: { bloc?: { tranche?: { project?: { name?: string | null } | null } | null } | null } | null } | null } | null } | null;
+  rental?: { id: string; reference: string; client?: { id: string; firstName: string; lastName: string; phone1?: string | null; phone2?: string | null }; property?: { name?: string | null; reference?: string | null; project?: { name?: string | null } | null; floor?: { lot?: { bloc?: { tranche?: { project?: { name?: string | null } | null } | null } | null } | null } | null } | null } | null;
 };
 
 type Stats = { total: number; ventes: number; locations: number; montantTotal: number };
@@ -256,9 +259,21 @@ export default function PaiementsPage() {
             return client ? `${client.firstName} ${client.lastName}` : '';
           },
         },
+        {
+          label: t('fields.phone1'),
+          optional: true,
+          value: (p) => (p.sale ? p.sale.client : p.rental?.client)?.phone1 || '',
+        },
+        {
+          label: t('fields.phone2'),
+          optional: true,
+          value: (p) => (p.sale ? p.sale.client : p.rental?.client)?.phone2 || '',
+        },
         { label: t('columns.amount'), value: (p) => formatMad(p.amount), align: 'right', total: (rows) => formatMad(rows.reduce((s, p) => s + Number(p.amount || 0), 0)) },
         { label: t('columns.mode'), value: (p) => modeFilters.find((f) => f.id && f.id === p.operationType)?.label ?? p.operationType },
-        { label: t('fields.payer'), value: (p) => p.payerName },
+        { label: t('fields.operationNo'), value: (p) => p.operationNo || '' },
+        { label: t('fields.internalRef'), value: (p) => p.internalRef || '' },
+        { label: t('fields.payer'), value: (p) => displayPayerName(p.payerName) },
         { label: t('columns.nature'), value: (p) => p.nature },
         { label: t('columns.piece'), value: (p) => !!p.proofFile, align: 'center' },
       ],
@@ -439,6 +454,8 @@ export default function PaiementsPage() {
                 <Th mac>{t('columns.client')}</Th>
                 <Th mac>{t('columns.amount')}</Th>
                 <Th mac>{t('columns.mode')}</Th>
+                <Th mac>{t('fields.operationNo')}</Th>
+                <Th mac>{t('fields.internalRef')}</Th>
                 <Th mac>{t('fields.payer')}</Th>
                 <Th mac>{t('columns.nature')}</Th>
                 <Th mac>{t('columns.piece')}</Th>
@@ -473,7 +490,9 @@ export default function PaiementsPage() {
                     </Td>
                     <Td mac className="font-medium">{formatMad(p.amount)}</Td>
                     <Td mac className="capitalize mac-table-muted">{p.operationType || '—'}</Td>
-                    <Td mac className="mac-table-muted">{p.payerName || '—'}</Td>
+                    <Td mac className="mac-table-muted">{p.operationNo || '—'}</Td>
+                    <Td mac className="mac-table-muted">{p.internalRef || '—'}</Td>
+                    <Td mac className="mac-table-muted">{displayPayerName(p.payerName)}</Td>
                     <Td mac className="mac-table-muted">{p.nature || '—'}</Td>
                     <Td mac className="mac-table-muted" onClick={(e) => e.stopPropagation()}>
                       {p.proofFile ? (
@@ -518,6 +537,7 @@ export default function PaiementsPage() {
             sales={sales}
             rentals={rentals}
             editMode={!!editId}
+            loadByProject
           />
           {formError && <p className="mt-3 text-[11px] text-gic-coral">{formError}</p>}
         </form>

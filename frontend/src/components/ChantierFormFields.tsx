@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { api } from '../lib/api';
 import { Btn, Input, Modal, Select } from './ui';
 import { FormPhotoField, emptyPhotoFields, photoFieldsFrom } from './FormPhotoField';
+import { PlaceMapFields } from './PlaceMapFields';
 
 /** Vrai si début et fin sont renseignés et que début n'est pas strictement avant fin. */
 export function chantierDateError(start: string, end: string) {
@@ -14,6 +15,8 @@ export function chantierDateError(start: string, end: string) {
 export type ChantierFormData = {
   name: string;
   address: string;
+  coordX: string;
+  coordY: string;
   startDate: string;
   endDate: string;
   managerName: string;
@@ -34,6 +37,8 @@ export function emptyChantierForm(): ChantierFormData {
   return {
     name: '',
     address: '',
+    coordX: '',
+    coordY: '',
     startDate: '',
     endDate: '',
     managerName: '',
@@ -52,6 +57,8 @@ export function chantierToForm(c: Record<string, unknown>): ChantierFormData {
   return {
     name: String(c.name || ''),
     address: String(c.address || ''),
+    coordX: String(c.coordX || ''),
+    coordY: String(c.coordY || ''),
     startDate: c.startDate ? String(c.startDate).slice(0, 10) : '',
     endDate: c.endDate ? String(c.endDate).slice(0, 10) : '',
     managerName: String(c.managerName || ''),
@@ -137,9 +144,17 @@ export function ChantierFormFields({
       <FormPhotoField file={form.photoFile} photoUrl={form.photoUrl} onFile={(photoFile) => setForm({ ...form, photoFile })} />
       <Input className="sm:col-span-2" label={`${t('fields.chantierName')} *`} required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
       <Input className="sm:col-span-2" label={t('fields.address')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+      <PlaceMapFields
+        coordX={form.coordX}
+        coordY={form.coordY}
+        address={form.address}
+        name={form.name}
+        onChange={(next) => setForm({ ...form, ...next })}
+      />
       <Select
         className="sm:col-span-2"
         label={t('fields.linkedRealEstateProject')}
+        searchable={false}
         value={form.projectId}
         onChange={(e) => setForm({ ...form, projectId: e.target.value })}
       >
