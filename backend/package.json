@@ -10,6 +10,7 @@
     "db:push": "prisma db push",
     "db:studio": "prisma studio",
     "seed": "tsx prisma/seed.ts",
+    "wipe:omar": "node scripts/wipe-omar-workspace.mjs",
     "health": "node scripts/health-check.mjs",
     "test:smoke": "node scripts/smoke-test.mjs"
   },
