@@ -46,6 +46,7 @@ try {
   if (!omarUser.length) throw new Error('Compte omar@gic.ma introuvable.');
 
   await raw('PRAGMA foreign_keys = OFF');
+  await raw('PRAGMA busy_timeout = 60000');
   const tables = await query(
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_prisma%'",
   );
@@ -72,7 +73,7 @@ try {
   } catch (error) {
     errors.push(`CompanySettings: ${error instanceof Error ? error.message : String(error)}`);
   }
-  await raw('PRAGMA foreign_keys = ON');
+  await raw('PRAGMA foreign_keys = OFF');
 
   const demoAfter = await query('SELECT COUNT(*) AS n FROM "Client" WHERE workspaceId = ?', 'demo');
   const omarAfter = await query('SELECT COUNT(*) AS n FROM "Client" WHERE workspaceId = ?', WS);
@@ -81,8 +82,29 @@ try {
     throw new Error('Les clients de lespace demo ont change.');
   }
   if (!userAfter.length) throw new Error('Le compte Omar a disparu.');
-  if (errors.length) {
-    console.error(errors.join('\n'));
+  if (errors.length) console.error(errors.join('\n'));
+  const still = [];
+  for (const table of tables) {
+    const name = String(table.name || '').replace(/"/g, '');
+    if (!name || name === 'User') continue;
+    try {
+      const cols = await query(`PRAGMA table_info("${name}")`);
+      if (!cols.some((col) => col.name === 'workspaceId')) continue;
+      const left = await query(`SELECT COUNT(*) AS n FROM "${name}" WHERE workspaceId = ?`, WS);
+      const count = Number(left[0]?.n || 0);
+      if (count > 0) {
+        await raw(`DELETE FROM "${name}" WHERE workspaceId = ?`, WS);
+        const again = await query(`SELECT COUNT(*) AS n FROM "${name}" WHERE workspaceId = ?`, WS);
+        const rest = Number(again[0]?.n || 0);
+        if (rest > 0) still.push(`${name}:${rest}`);
+      }
+    } catch (error) {
+      still.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  await raw('PRAGMA foreign_keys = ON');
+  if (still.length) {
+    console.error(`REMAINING ${still.join(',')}`);
     process.exitCode = 1;
   }
 
