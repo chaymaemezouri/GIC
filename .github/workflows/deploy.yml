@@ -22,8 +22,6 @@ jobs:
             npm install --prefix backend || exit 1
             npm install --prefix frontend || exit 1
             npm run db:push --prefix backend || exit 1
-            if command -v pm2 >/dev/null 2>&1; then pm2 stop all || echo "pm2 stop ignore"; fi
-            WIPE_CONFIRM=omar npm run wipe:omar --prefix backend || { pm2 restart all || true; exit 1; }
             npm run build --prefix backend || exit 1
             npm run build --prefix frontend || exit 1
             if command -v pm2 >/dev/null 2>&1; then pm2 restart all --update-env || echo "pm2 restart ignoré"; fi
