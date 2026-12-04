@@ -14,38 +14,77 @@ if (process.env.WIPE_CONFIRM !== 'omar') {
 const prisma = new PrismaClient();
 const WS = 'omar';
 
-try {
-  const demoBefore = await prisma.$queryRawUnsafe('SELECT COUNT(*) AS n FROM "Client" WHERE workspaceId = ?', 'demo');
-  const omarUser = await prisma.$queryRawUnsafe('SELECT id, email FROM "User" WHERE email = ?', 'omar@gic.ma');
-  if (!omarUser.length) throw new Error('Compte omar@gic.ma introuvable, arrêt.');
+async function raw(sql, ...args) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      return await prisma.$executeRawUnsafe(sql, ...args);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/locked|busy/i.test(message) || attempt === 5) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+    }
+  }
+  return 0;
+}
 
-  await prisma.$executeRawUnsafe('PRAGMA foreign_keys = OFF');
-  const tables = await prisma.$queryRawUnsafe(
+async function query(sql, ...args) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      return await prisma.$queryRawUnsafe(sql, ...args);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/locked|busy/i.test(message) || attempt === 5) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+    }
+  }
+  return [];
+}
+
+try {
+  const demoBefore = await query('SELECT COUNT(*) AS n FROM "Client" WHERE workspaceId = ?', 'demo');
+  const omarUser = await query('SELECT id, email FROM "User" WHERE email = ?', 'omar@gic.ma');
+  if (!omarUser.length) throw new Error('Compte omar@gic.ma introuvable.');
+
+  await raw('PRAGMA foreign_keys = OFF');
+  const tables = await query(
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_prisma%'",
   );
   const deleted = [];
+  const errors = [];
   for (const table of tables) {
-    const name = table.name;
-    if (name === 'User') continue;
-    const cols = await prisma.$queryRawUnsafe(`PRAGMA table_info("${name}")`);
-    if (!cols.some((col) => col.name === 'workspaceId')) continue;
-    const before = await prisma.$queryRawUnsafe(`SELECT COUNT(*) AS n FROM "${name}" WHERE workspaceId = ?`, WS);
-    const count = Number(before[0].n);
-    if (count > 0) {
-      await prisma.$executeRawUnsafe(`DELETE FROM "${name}" WHERE workspaceId = ?`, WS);
-      deleted.push(`${name}:${count}`);
+    const name = String(table.name || '');
+    if (!name || name === 'User') continue;
+    try {
+      const cols = await query(`PRAGMA table_info("${name.replace(/"/g, '')}")`);
+      if (!cols.some((col) => col.name === 'workspaceId')) continue;
+      const before = await query(`SELECT COUNT(*) AS n FROM "${name.replace(/"/g, '')}" WHERE workspaceId = ?`, WS);
+      const count = Number(before[0]?.n || 0);
+      if (count > 0) {
+        await raw(`DELETE FROM "${name.replace(/"/g, '')}" WHERE workspaceId = ?`, WS);
+        deleted.push(`${name}:${count}`);
+      }
+    } catch (error) {
+      errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  await prisma.$executeRawUnsafe('DELETE FROM "CompanySettings" WHERE id = ?', WS);
-  await prisma.$executeRawUnsafe('PRAGMA foreign_keys = ON');
-
-  const demoAfter = await prisma.$queryRawUnsafe('SELECT COUNT(*) AS n FROM "Client" WHERE workspaceId = ?', 'demo');
-  const omarAfter = await prisma.$queryRawUnsafe('SELECT COUNT(*) AS n FROM "Client" WHERE workspaceId = ?', WS);
-  const userAfter = await prisma.$queryRawUnsafe('SELECT email FROM "User" WHERE email = ?', 'omar@gic.ma');
-  if (Number(demoBefore[0].n) !== Number(demoAfter[0].n)) {
-    throw new Error('Les clients de l’espace démo ont changé. Arrêt.');
+  try {
+    await raw('DELETE FROM "CompanySettings" WHERE id = ?', WS);
+  } catch (error) {
+    errors.push(`CompanySettings: ${error instanceof Error ? error.message : String(error)}`);
   }
-  if (!userAfter.length) throw new Error('Le compte Omar a disparu. Arrêt.');
+  await raw('PRAGMA foreign_keys = ON');
+
+  const demoAfter = await query('SELECT COUNT(*) AS n FROM "Client" WHERE workspaceId = ?', 'demo');
+  const omarAfter = await query('SELECT COUNT(*) AS n FROM "Client" WHERE workspaceId = ?', WS);
+  const userAfter = await query('SELECT email FROM "User" WHERE email = ?', 'omar@gic.ma');
+  if (Number(demoBefore[0].n) !== Number(demoAfter[0].n)) {
+    throw new Error('Les clients de lespace demo ont change.');
+  }
+  if (!userAfter.length) throw new Error('Le compte Omar a disparu.');
+  if (errors.length) {
+    console.error(errors.join('\n'));
+    process.exitCode = 1;
+  }
 
   console.log(`WIPE_OMAR_OK deleted=${deleted.join(',') || 'none'}`);
   console.log(`OMAR_CLIENTS=${Number(omarAfter[0].n)} DEMO_CLIENTS=${Number(demoAfter[0].n)} USER=${userAfter[0].email}`);
