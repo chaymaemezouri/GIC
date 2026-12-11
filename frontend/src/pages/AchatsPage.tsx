@@ -712,7 +712,7 @@ export default function AchatsPage() {
                       </Td>
                       <Td mac><PurchaseDeliveryPill status={p.deliveryStatus} /></Td>
                       <Td mac onClick={(e) => e.stopPropagation()}>
-                        <div className="flex max-w-[220px] flex-wrap gap-x-2 gap-y-1">
+                        <div className="purchase-steps-grid" role="group" aria-label={t('purchase.workflow.steps')}>
                           {PURCHASE_STATUSES.map((step) => {
                             const done = listStepDone(p, step);
                             const next = nextPurchaseStatus(p.status);
@@ -720,17 +720,18 @@ export default function AchatsPage() {
                               ? statusIndex(p.status) >= statusIndex('soumis')
                               : step === next);
                             return (
-                              <label key={step} className="inline-flex items-center gap-1 text-[10px] text-gic-muted">
-                                <input
-                                  type="checkbox"
-                                  className="purchase-step-check"
-                                  checked={done}
-                                  disabled={!enabled && !done}
-                                  aria-label={t(`purchase.status.${step}`)}
-                                  onChange={() => { if (enabled) void validateStep(p, step); }}
-                                />
-                                {t(`purchase.status.${step}`)}
-                              </label>
+                              <button
+                                key={step}
+                                type="button"
+                                className={`purchase-step${done ? ' purchase-step-done' : ''}${enabled ? ' is-next' : ''}`}
+                                disabled={!enabled}
+                                title={t(`purchase.status.${step}`)}
+                                aria-label={t(`purchase.status.${step}`)}
+                                onClick={() => { if (enabled) void validateStep(p, step); }}
+                              >
+                                <span className="purchase-step-mark" aria-hidden>{done ? <Check size={9} strokeWidth={3} /> : null}</span>
+                                <span className="purchase-step-label">{t(`purchase.status.${step}`)}</span>
+                              </button>
                             );
                           })}
                         </div>

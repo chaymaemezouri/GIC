@@ -2,7 +2,7 @@ import { appAlert, appConfirm } from '../lib/dialog';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  Pencil, Trash2, Printer, History, FileText, Eye, CheckCircle, RotateCcw, ShoppingCart, Hash, Calendar, Truck, GitBranch,
+  Pencil, Trash2, Printer, History, FileText, Eye, Check, CheckCircle, RotateCcw, ShoppingCart, Hash, Calendar, Truck, GitBranch,
   HardHat, Layers, Wallet, Info as InfoIcon, Package, Upload, Plus, User, UserCheck, Building2, Receipt, ClipboardCheck, BadgeCheck,
 } from 'lucide-react';
 import { api, fetchSupplierList, fetchChantierList, formatDate, formatDateTime, formatMad, openPrintUrl, uploadForm } from '../lib/api';
@@ -519,16 +519,16 @@ export default function AchatDetailPage() {
                     title={t(`purchase.statusHint.${s}`)}
                     onClick={() => { setStepFocus(s); setTab('workflow'); }}
                   >
-                    <input
-                      type="checkbox"
-                      className="purchase-step-check"
-                      checked={done}
-                      disabled={stepCheckDisabled(s)}
-                      aria-label={t(`purchase.status.${s}`)}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={() => { void toggleStep(s); }}
-                    />
-                    {t(`purchase.status.${s}`)}
+                    <span className="purchase-step-mark" aria-hidden>{done ? <Check size={10} strokeWidth={3} /> : null}</span>
+                    <span className="purchase-step-label">{t(`purchase.status.${s}`)}</span>
+                    {!stepCheckDisabled(s) && (
+                      <button
+                        type="button"
+                        className="purchase-step-hit"
+                        aria-label={t(`purchase.status.${s}`)}
+                        onClick={() => { setStepFocus(s); void toggleStep(s); }}
+                      />
+                    )}
                   </div>
                 );
               })}
