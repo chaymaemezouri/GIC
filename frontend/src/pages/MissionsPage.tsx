@@ -309,6 +309,7 @@ export default function MissionsPage() {
             <MacDateInput value={dateFrom} onChange={setDateFrom} placeholder={t('msg.fromDate')} className="w-36 shrink-0"  onSubmit={() => { setPage(1); load(1); }}/>
             <MacDateInput value={dateTo} onChange={setDateTo} placeholder={t('msg.toDate')} className="w-36 shrink-0"  onSubmit={() => { setPage(1); load(1); }}/>
             <MacSelect
+              searchable
               value={enginFilter}
               onChange={(v) => {
                 setEnginFilter(v);

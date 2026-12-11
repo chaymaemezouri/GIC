@@ -131,6 +131,7 @@ export default function FinancePage() {
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<CashMovementFormData>(emptyCashMovementForm());
   const [formError, setFormError] = useState('');
+  const [accountsManageOpen, setAccountsManageOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountEditId, setAccountEditId] = useState<string | null>(null);
   const [accountForm, setAccountForm] = useState<AccountForm>(emptyAccountForm());
@@ -347,6 +348,20 @@ export default function FinancePage() {
     }
   }
 
+  async function deleteAccount(account: CashAccountOption) {
+    if (!await appConfirm(t('msg.deleteAccountConfirm', { name: account.name }))) return;
+    try {
+      await api(`/finance/accounts/${account.id}`, { method: 'DELETE' });
+      if (accountFilter === account.id) {
+        setAccountFilter('');
+        load(1, { accountId: '' });
+      }
+      loadAccounts();
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    }
+  }
+
   async function saveMovement(e: React.FormEvent) {
     e.preventDefault();
     setFormError('');
@@ -484,7 +499,7 @@ export default function FinancePage() {
         actions={
           <>
             <Btn icon={Plus} onClick={openCreate}>{t('common.add')}</Btn>
-            <Btn variant="secondary" icon={Wallet} onClick={openAccountCreate}>{t('fields.account')}</Btn>
+            <Btn variant="secondary" icon={Wallet} onClick={() => setAccountsManageOpen(true)}>{t('actions.manageAccounts')}</Btn>
             <Btn variant="secondary" icon={Download} onClick={() => downloadCsv(`/finance/movements/export/csv?${buildStatsQuery()}`, 'balance-gic.csv')}>{t('common.csv')}</Btn>
             <Btn variant="secondary" icon={Download} onClick={() => downloadExcel(`/finance/movements/export/xlsx?${buildStatsQuery()}`, 'balance-gic.xlsx')}>{t('common.excel')}</Btn>
             <div className="mac-action-group">
@@ -537,9 +552,14 @@ export default function FinancePage() {
             <button
               key={a.id}
               type="button"
-              className="text-[11px] px-2.5 py-1 rounded-lg border border-gic-border bg-white hover:bg-gic-soft text-left"
-              onClick={() => openAccountEdit(a)}
-              title={t('actions.editCashAccount')}
+              className={`text-[11px] px-2.5 py-1 rounded-lg border text-left ${accountFilter === a.id ? 'border-[#007aff] bg-[#007aff]/10' : 'border-gic-border bg-white hover:bg-gic-soft'}`}
+              onClick={() => {
+                const next = accountFilter === a.id ? '' : a.id;
+                setAccountFilter(next);
+                setPage(1);
+                load(1, { accountId: next });
+              }}
+              title={t('msg.filterAccount')}
             >
               <span className="font-medium">{a.name}</span>
               {a.holderUser && (
@@ -886,6 +906,39 @@ export default function FinancePage() {
           <CashMovementFormFields form={form} setForm={setForm} accounts={accounts} />
           {formError && <p className="text-[11px] text-gic-coral">{formError}</p>}
         </form>
+      </Modal>
+
+      <Modal
+        open={accountsManageOpen}
+        title={t('actions.manageAccounts')}
+        onClose={() => setAccountsManageOpen(false)}
+        footer={(
+          <>
+            <Btn variant="secondary" onClick={() => setAccountsManageOpen(false)}>{t('common.close')}</Btn>
+            <Btn icon={Plus} onClick={openAccountCreate}>{t('actions.newCashAccount')}</Btn>
+          </>
+        )}
+      >
+        {accounts.length === 0 ? (
+          <p className="text-[12px] text-gic-muted">{t('msg.noAccount')}</p>
+        ) : (
+          <div className="space-y-2">
+            {accounts.map((account) => (
+              <div key={account.id} className="flex items-center justify-between gap-2 rounded-lg border border-black/[0.06] px-3 py-2">
+                <div className="min-w-0">
+                  <p className="text-[13px] font-medium">{account.name}</p>
+                  <p className="text-[11px] text-gic-muted">
+                    {[account.type, account.bankName, account.rib ? `RIB ${account.rib}` : '', account.holderUser ? `${account.holderUser.firstName} ${account.holderUser.lastName}` : ''].filter(Boolean).join(' · ')}
+                  </p>
+                </div>
+                <div className="mac-actions shrink-0">
+                  <MacActionBtn icon={Pencil} tone="orange" title={t('actions.editCashAccount')} onClick={() => openAccountEdit(account)} />
+                  <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => { void deleteAccount(account); }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </Modal>
 
       <Modal

@@ -191,10 +191,71 @@ export default function AchatDetailPage() {
     setPayOpen(true);
   }
 
+  async function confirmDelivered() {
+    if (statusIndex(p.status) < statusIndex('soumis')) {
+      await appAlert(t('purchase.workflow.needOrder'));
+      return;
+    }
+    if (!(await appConfirm(t('purchase.confirm.livre')))) return;
+    await run(async () => {
+      try {
+        const items = p.lines
+          .filter((l) => l.remaining > 0.009)
+          .map((l) => ({ lineId: l.id, quantity: l.remaining, rejectedQuantity: 0 }));
+        if (items.length) {
+          setPurchase(await api<PurchaseDetail>(`/achats/purchases/${id}/deliveries`, {
+            method: 'POST',
+            body: JSON.stringify({ date: today(), items }),
+          }));
+        } else if (p.status === 'soumis') {
+          setPurchase(await patchStatus('livre'));
+        }
+      } catch (err) {
+        await appAlert(err instanceof Error ? err.message : t('common.error'));
+      }
+    });
+  }
+
+  function stepValidated(s: PurchaseStatus) {
+    const delivered = p.deliveryStatus === 'livre';
+    if (s === 'elabore') return true;
+    if (s === 'soumis') return statusIndex(p.status) >= statusIndex('soumis');
+    if (s === 'livre') return delivered;
+    if (s === 'valide') return delivered && statusIndex(p.status) >= statusIndex('valide');
+    if (s === 'paye') return delivered && p.paymentStatus === 'paye' && statusIndex(p.status) >= statusIndex('paye');
+    if (s === 'facture') return delivered && statusIndex(p.status) >= statusIndex('facture');
+    return delivered && p.status === 'archive';
+  }
+
+  function stepCheckDisabled(s: PurchaseStatus) {
+    if (busy || s === 'elabore') return true;
+    if (stepValidated(s)) return s !== p.status;
+    if (s === 'livre') return statusIndex(p.status) < statusIndex('soumis');
+    return s !== next;
+  }
+
+  async function toggleStep(s: PurchaseStatus) {
+    if (stepCheckDisabled(s)) return;
+    if (stepValidated(s)) {
+      setBackReason('');
+      setBackOpen(true);
+      return;
+    }
+    if (s === 'livre') {
+      await confirmDelivered();
+      return;
+    }
+    if (s !== next) {
+      await appAlert(t('purchase.workflow.notYet'));
+      return;
+    }
+    await advance();
+  }
+
   async function advance() {
     if (!next) return;
-    if (next === 'livre' && !p.checks.hasDeliveries) {
-      openDelivery();
+    if (next === 'livre' && p.deliveryStatus !== 'livre') {
+      await confirmDelivered();
       return;
     }
     if (next === 'facture' && !p.checks.hasInvoice) {
@@ -447,24 +508,32 @@ export default function AchatDetailPage() {
               </p>
             )}
             <div className="purchase-stepper">
-              {PURCHASE_STATUSES.map((s, i) => {
-                const idx = statusIndex(p.status);
-                const cls = i < idx ? 'purchase-step-done' : i === idx ? 'purchase-step-current' : '';
+              {PURCHASE_STATUSES.map((s) => {
+                const done = stepValidated(s);
+                const cls = done ? 'purchase-step-done' : s === p.status ? 'purchase-step-current' : '';
                 const selected = (stepFocus || p.status) === s;
                 return (
-                  <button
+                  <div
                     key={s}
-                    type="button"
                     className={`purchase-step ${cls}${selected ? ' purchase-step-selected' : ''}`}
                     title={t(`purchase.statusHint.${s}`)}
                     onClick={() => { setStepFocus(s); setTab('workflow'); }}
                   >
-                    <span className="purchase-step-num">{i < idx ? '✓' : i + 1}</span>
+                    <input
+                      type="checkbox"
+                      className="purchase-step-check"
+                      checked={done}
+                      disabled={stepCheckDisabled(s)}
+                      aria-label={t(`purchase.status.${s}`)}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={() => { void toggleStep(s); }}
+                    />
                     {t(`purchase.status.${s}`)}
-                  </button>
+                  </div>
                 );
               })}
             </div>
+            <p className="mt-2 text-[11px] text-gic-muted">{t('purchase.workflow.checkHint')}</p>
           </div>
         </div>
         <div className="mac-page-actions">

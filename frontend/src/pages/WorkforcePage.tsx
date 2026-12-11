@@ -7,6 +7,7 @@ import {
   SlidersHorizontal, Check, ArrowUp, ArrowDown, Upload,
 } from 'lucide-react';
 import { api, downloadCsv, downloadExcel, fetchChantierList, formatMad, uploadForm, type PaginatedResponse } from '../lib/api';
+import { chantierChoice } from '../lib/filterChoice';
 import {
   Btn, Card, EmptyState, KpiCard, MacActionBtn, MacSearch, MacSelect,
   Modal, PageHeader, Pagination, StatusPill, TableWrap, Tabs, Td, Th,
@@ -35,6 +36,8 @@ type Worker = {
   cin?: string;
   phone1?: string;
   phone2?: string | null;
+  email?: string | null;
+  address?: string | null;
   category?: string;
   groupe?: string;
   dailySalary: number;
@@ -83,7 +86,7 @@ export default function WorkforcePage({ mode = 'main_oeuvre' }: { mode?: Workfor
   const [pages, setPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [stats, setStats] = useState<Stats>({ total: 0, actifs: 0, inactifs: 0, declared: 0, assigned: 0, avgSalary: 0, categories: [], groupes: [] });
-  const [chantiers, setChantiers] = useState<{ id: string; name: string }[]>([]);
+  const [chantiers, setChantiers] = useState<{ id: string; name: string; address?: string | null; status?: string | null; managerName?: string | null; project?: { name?: string | null; city?: string | null } | null }[]>([]);
   const [q, setQ] = useState(searchParams.get('q') || '');
   const [categoryFilter, setCategoryFilter] = useState(isChauffeur ? CHAUFFEUR_CATEGORY : (searchParams.get('category') || ''));
   const [groupeFilter, setGroupeFilter] = useState(searchParams.get('groupe') || '');
@@ -198,7 +201,7 @@ export default function WorkforcePage({ mode = 'main_oeuvre' }: { mode?: Workfor
   }, [q, categoryFilter, groupeFilter, activeFilter, declaredFilter, chantierFilter, sort, order, page, setSearchParams]);
 
   useEffect(() => {
-    fetchChantierList<{ id: string; name: string }>().then(setChantiers);
+    fetchChantierList<{ id: string; name: string; address?: string | null; status?: string | null; managerName?: string | null; project?: { name?: string | null; city?: string | null } | null }>().then(setChantiers);
   }, []);
 
   useEffect(() => {
@@ -295,16 +298,18 @@ export default function WorkforcePage({ mode = 'main_oeuvre' }: { mode?: Workfor
     try {
       let res: { created: number; skipped: number; errors: string[]; duplicates?: ImportDuplicateItem[] };
       if (importMode === 'xlsx') {
-        if (!importFile) return;
+        if (!importFile) {
+          setImportResult(t('msg.importFileRequired'));
+          return;
+        }
         const fd = new FormData();
         fd.append('file', importFile);
         res = await uploadForm('/chantiers/workforce/import/xlsx', fd);
-        setImportFile(null);
       } else {
         res = await api('/chantiers/workforce/import/csv', { method: 'POST', body: JSON.stringify({ csv: importCsv }) });
         setImportCsv('');
       }
-      const detail = (res.errors || []).slice(0, 3).join(' · ');
+      const detail = (res.errors || []).join(' · ');
       setImportResult(`${t('msg.createdSkipped', { created: res.created, skipped: res.skipped })}${detail ? ` — ${detail}` : ''}`);
       setDuplicates(res.duplicates || []);
       if (res.errors?.length) await alertCinDuplicateLines(res.errors);
@@ -340,8 +345,10 @@ export default function WorkforcePage({ mode = 'main_oeuvre' }: { mode?: Workfor
     const columns: PrintColumn<Worker>[] = [
       { label: t('columns.ref'), value: (w) => w.reference },
       { label: t('columns.name'), value: (w) => `${w.firstName} ${w.lastName}` },
-      { label: t('fields.phone1'), value: (w) => w.phone1, optional: true },
-      { label: t('fields.phone2'), value: (w) => w.phone2, optional: true },
+      { label: t('fields.phone1'), value: (w) => w.phone1 },
+      { label: t('fields.phone2'), value: (w) => w.phone2 },
+      { label: t('columns.email'), value: (w) => w.email },
+      { label: t('fields.address'), value: (w) => w.address },
       { label: t('columns.cin'), value: (w) => w.cin },
       ...(isChauffeur ? [] : [{ label: t('columns.category'), value: (w: Worker) => w.category }]),
       { label: t('columns.group'), value: (w) => w.groupe },
@@ -452,6 +459,7 @@ export default function WorkforcePage({ mode = 'main_oeuvre' }: { mode?: Workfor
               placeholder={isChauffeur ? t('msg.searchNameCinGroup') : t('msg.searchNameCinCategory')}
             />
             <MacSelect
+              searchable
               value={chantierFilter}
               onChange={(v) => {
                 setChantierFilter(v);
@@ -460,7 +468,7 @@ export default function WorkforcePage({ mode = 'main_oeuvre' }: { mode?: Workfor
               }}
               options={[
                 { value: '', label: t('common.allSites') },
-                ...chantiers.map((c) => ({ value: c.id, label: c.name })),
+                ...chantiers.map(chantierChoice),
               ]}
               className="w-44 shrink-0"
             />

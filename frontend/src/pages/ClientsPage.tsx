@@ -7,6 +7,7 @@ import {
   ArrowUp, ArrowDown,
 } from 'lucide-react';
 import { api, downloadCsv, downloadExcel, fetchAgentList, uploadForm, type PaginatedClients } from '../lib/api';
+import { personChoice } from '../lib/filterChoice';
 import {
   Btn, Card, EmptyState, KpiCard, MacActionBtn, MacSearch, MacSelect,
   Modal, PageHeader, Pagination, TableWrap, Td, Th,
@@ -30,7 +31,10 @@ type Client = {
   email: string;
   phone1: string;
   phone2?: string | null;
+  identityType?: string | null;
   identityNumber?: string | null;
+  address?: string | null;
+  source?: string | null;
   isProspect: boolean;
   isBuyer: boolean;
   isTenant: boolean;
@@ -53,11 +57,12 @@ export default function ClientsPage() {
   const [pages, setPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [stats, setStats] = useState<Stats>({ total: 0, prospects: 0, buyers: 0, tenants: 0, archived: 0 });
-  const [agents, setAgents] = useState<{ id: string; firstName: string; lastName: string }[]>([]);
+  const [agents, setAgents] = useState<{ id: string; firstName: string; lastName: string; reference?: string | null; phone1?: string | null; phone2?: string | null; email?: string | null }[]>([]);
   const [identityTypes, setIdentityTypes] = useState<string[]>([]);
   const [sourceOptions, setSourceOptions] = useState<string[]>([]);
   const [q, setQ] = useState(searchParams.get('q') || '');
   const [typeFilter, setTypeFilter] = useState(searchParams.get('type') || '');
+  const [agentFilter, setAgentFilter] = useState(searchParams.get('agentId') || '');
   const [archivedFilter, setArchivedFilter] = useState(searchParams.get('archived') || '');
   const [sort, setSort] = useState(searchParams.get('sort') || 'createdAt');
   const [order, setOrder] = useState<SortOrder>((searchParams.get('order') as SortOrder) || 'desc');
@@ -78,29 +83,33 @@ export default function ClientsPage() {
   const [error, setError] = useState('');
   const selection = useRowSelection<Client>();
 
-  function buildStatsQuery(overrides?: { q?: string; type?: string; archived?: string }) {
+  function buildStatsQuery(overrides?: { q?: string; type?: string; archived?: string; agent?: string }) {
     const qs = new URLSearchParams();
     const qVal = overrides?.q !== undefined ? overrides.q : q;
     const type = overrides?.type !== undefined ? overrides.type : typeFilter;
     const archived = overrides?.archived !== undefined ? overrides.archived : archivedFilter;
+    const agent = overrides?.agent !== undefined ? overrides.agent : agentFilter;
     if (qVal) qs.set('q', qVal);
     if (type) qs.set('type', type);
     if (archived) qs.set('archived', archived);
+    if (agent) qs.set('agentId', agent);
     return qs.toString();
   }
 
   function buildListQuery(
     pageNum = page,
-    overrides?: { type?: string; archived?: string; sort?: string; order?: SortOrder },
+    overrides?: { type?: string; archived?: string; agent?: string; sort?: string; order?: SortOrder },
   ) {
     const type = overrides?.type !== undefined ? overrides.type : typeFilter;
     const archived = overrides?.archived !== undefined ? overrides.archived : archivedFilter;
+    const agent = overrides?.agent !== undefined ? overrides.agent : agentFilter;
     const sortVal = overrides?.sort !== undefined ? overrides.sort : sort;
     const orderVal = overrides?.order !== undefined ? overrides.order : order;
     const qs = new URLSearchParams();
     if (q) qs.set('q', q);
     if (type) qs.set('type', type);
     if (archived) qs.set('archived', archived);
+    if (agent) qs.set('agentId', agent);
     qs.set('sort', sortVal);
     qs.set('order', orderVal);
     qs.set('page', String(pageNum));
@@ -110,12 +119,13 @@ export default function ClientsPage() {
 
   function syncUrl(
     pageNum: number,
-    params: { q: string; type: string; archived: string; sort: string; order: SortOrder },
+    params: { q: string; type: string; archived: string; agent: string; sort: string; order: SortOrder },
   ) {
     const qs = new URLSearchParams();
     if (params.q) qs.set('q', params.q);
     if (params.type) qs.set('type', params.type);
     if (params.archived) qs.set('archived', params.archived);
+    if (params.agent) qs.set('agentId', params.agent);
     if (params.sort !== 'createdAt') qs.set('sort', params.sort);
     if (params.order !== 'desc') qs.set('order', params.order);
     if (pageNum > 1) qs.set('page', String(pageNum));
@@ -124,20 +134,22 @@ export default function ClientsPage() {
 
   function load(
     pageNum = page,
-    overrides?: { q?: string; type?: string; archived?: string; sort?: string; order?: SortOrder },
+    overrides?: { q?: string; type?: string; archived?: string; agent?: string; sort?: string; order?: SortOrder },
   ) {
     setLoading(true);
     setError('');
     const qVal = overrides?.q !== undefined ? overrides.q : q;
     const type = overrides?.type !== undefined ? overrides.type : typeFilter;
     const archived = overrides?.archived !== undefined ? overrides.archived : archivedFilter;
+    const agent = overrides?.agent !== undefined ? overrides.agent : agentFilter;
     const sortVal = overrides?.sort !== undefined ? overrides.sort : sort;
     const orderVal = overrides?.order !== undefined ? overrides.order : order;
-    const statsQs = buildStatsQuery({ q: qVal, type, archived });
+    const statsQs = buildStatsQuery({ q: qVal, type, archived, agent });
     const qs = new URLSearchParams();
     if (qVal) qs.set('q', qVal);
     if (type) qs.set('type', type);
     if (archived) qs.set('archived', archived);
+    if (agent) qs.set('agentId', agent);
     qs.set('sort', sortVal);
     qs.set('order', orderVal);
     qs.set('page', String(pageNum));
@@ -152,7 +164,7 @@ export default function ClientsPage() {
         setPages(res.pages);
         setTotal(res.total);
         setStats(st);
-        syncUrl(res.page, { q: qVal, type, archived, sort: sortVal, order: orderVal });
+        syncUrl(res.page, { q: qVal, type, archived, agent, sort: sortVal, order: orderVal });
       })
       .catch((err) => setError(err instanceof Error ? err.message : t('msg.serverError')))
       .finally(() => setLoading(false));
@@ -163,7 +175,7 @@ export default function ClientsPage() {
   }, []);
 
   useEffect(() => {
-    fetchAgentList<{ id: string; firstName: string; lastName: string }>({ active: 'true', limit: 500 }).then(setAgents);
+    fetchAgentList<{ id: string; firstName: string; lastName: string; reference?: string | null; phone1?: string | null; phone2?: string | null; email?: string | null }>({ active: 'true' }).then(setAgents);
     api<{ value: string }[]>('/dropdowns/identity_type').then((d) => setIdentityTypes(d.map((x) => x.value))).catch(() => {});
     api<{ value: string }[]>('/dropdowns/client_source').then((d) => setSourceOptions(d.map((x) => x.value))).catch(() => {});
   }, []);
@@ -236,16 +248,18 @@ export default function ClientsPage() {
     try {
       let res: { created: number; skipped: number; errors: string[]; duplicates?: ImportDuplicateItem[] };
       if (importMode === 'xlsx') {
-        if (!importFile) return;
+        if (!importFile) {
+          setImportResult(t('msg.importFileRequired'));
+          return;
+        }
         const fd = new FormData();
         fd.append('file', importFile);
         res = await uploadForm('/clients/import/xlsx', fd);
-        setImportFile(null);
       } else {
         res = await api('/clients/import/csv', { method: 'POST', body: JSON.stringify({ csv: importCsv }) });
         setImportCsv('');
       }
-      const detail = (res.errors || []).slice(0, 3).join(' · ');
+      const detail = (res.errors || []).join(' · ');
       setImportResult(`${t('msg.createdSkipped', { created: res.created, skipped: res.skipped })}${detail ? ` — ${detail}` : ''}`);
       setDuplicates(res.duplicates || []);
       if (res.errors?.length) await alertCinDuplicateLines(res.errors);
@@ -289,9 +303,12 @@ export default function ClientsPage() {
         { label: t('columns.ref'), value: (c) => c.reference },
         { label: t('columns.name'), value: (c) => `${c.firstName} ${c.lastName}` },
         { label: t('columns.email'), value: (c) => c.email },
-        { label: t('fields.phone1'), value: (c) => c.phone1, optional: true },
-        { label: t('fields.phone2'), value: (c) => c.phone2, optional: true },
+        { label: t('fields.phone1'), value: (c) => c.phone1 },
+        { label: t('fields.phone2'), value: (c) => c.phone2 },
         { label: t('columns.cin'), value: (c) => c.identityNumber },
+        { label: t('fields.identityType'), value: (c) => c.identityType },
+        { label: t('fields.address'), value: (c) => c.address },
+        { label: t('fields.source'), value: (c) => c.source },
         { label: t('columns.agent'), value: (c) => (c.agent ? `${c.agent.firstName} ${c.agent.lastName}` : '') },
         { label: t('columns.type'), value: (c) => [c.isProspect && t('fields.prospect'), c.isBuyer && t('fields.buyer'), c.isTenant && t('fields.tenant')].filter(Boolean).join(', ') },
       ],
@@ -313,7 +330,7 @@ export default function ClientsPage() {
     { id: 'all', label: t('common.all') },
   ];
 
-  const hasActiveFilters = !!typeFilter || !!archivedFilter;
+  const hasActiveFilters = !!typeFilter || !!archivedFilter || !!agentFilter;
 
   return (
     <div className="space-y-0">
@@ -348,6 +365,21 @@ export default function ClientsPage() {
               onChange={setQ}
               onSubmit={() => { setPage(1); load(1); }}
               placeholder={t('msg.searchNameRefEmailCin')}
+            />
+            <MacSelect
+              searchable
+              value={agentFilter}
+              onChange={(v) => {
+                setAgentFilter(v);
+                setPage(1);
+                load(1, { agent: v });
+              }}
+              options={[
+                { value: '', label: `${t('common.all')} · ${t('columns.agent')}` },
+                ...agents.map(personChoice),
+              ]}
+              className="w-52 shrink-0"
+              ariaLabel={t('columns.agent')}
             />
             <MacSelect
               value={sort}

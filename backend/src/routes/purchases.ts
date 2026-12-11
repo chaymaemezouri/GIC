@@ -746,8 +746,11 @@ router.patch('/:id/status', async (req, res) => {
       if (!detail.lines.length) return res.status(400).json({ message: 'Ajoutez au moins un produit' });
       if (!detail.supplierId) return res.status(400).json({ message: 'Fournisseur obligatoire pour émettre le bon de commande' });
     }
-    if (target === 'livre' && !detail.deliveries.length) {
-      return res.status(400).json({ message: 'Enregistrez au moins une livraison' });
+    if (target === 'livre' && detail.deliveryStatus !== 'livre') {
+      return res.status(400).json({ message: 'La livraison effective du produit n’est pas encore validée' });
+    }
+    if (target === 'valide' && detail.deliveryStatus !== 'livre') {
+      return res.status(400).json({ message: 'Validez d’abord la livraison effective du produit' });
     }
     if (target === 'valide' && detail.totals.remainingQty > EPS && !force) {
       return res.status(409).json({
@@ -786,14 +789,83 @@ router.patch('/:id/status', async (req, res) => {
   return sendDetail(res, id);
 });
 
+router.post('/:id/steps', async (req, res) => {
+  const id = String(req.params.id);
+  const step = String(req.body.step || '') as PurchaseStatus;
+  const force = req.body.force === true || req.body.force === 'true';
+  if (statusIndex(step) < 0) return res.status(400).json({ message: 'Statut inconnu' });
+  let detail = await buildPurchaseDetail(id);
+  if (!detail) return res.status(404).json({ message: 'Achat introuvable' });
+
+  if (step === 'livre') {
+    if (statusIndex(detail.status) < statusIndex('soumis')) {
+      return res.status(400).json({ message: 'Émettez d’abord le bon de commande' });
+    }
+    if (detail.deliveryStatus !== 'livre') {
+      const items = detail.lines
+        .filter((line) => line.remaining > EPS)
+        .map((line) => ({ lineId: line.id, quantity: line.remaining, rejectedQuantity: 0 }));
+      if (!items.length) return res.status(400).json({ message: 'Aucune quantité restante à livrer' });
+      await prisma.purchaseDelivery.create({
+        data: {
+          purchaseId: id,
+          date: new Date(),
+          createdBy: (await userDisplayName(req)) || null,
+          items: { create: items },
+        },
+      });
+      await recomputePurchase(id);
+      detail = (await buildPurchaseDetail(id)) || detail;
+    }
+    if (detail.status === 'soumis' && detail.deliveryStatus === 'livre') {
+      await prisma.purchase.update({ where: { id }, data: { status: 'livre' } });
+      await addHistory(id, req, 'livre', 'soumis', 'Livraison validée');
+    }
+    await audit(req, 'workflow', 'Purchase', id, `${detail.reference} — livraison validée`);
+    return sendDetail(res, id);
+  }
+
+  if (statusIndex(detail.status) >= statusIndex(step)) return sendDetail(res, id);
+  if (statusIndex(step) !== statusIndex(detail.status) + 1) {
+    return res.status(400).json({
+      message: `Étape suivante attendue : ${PURCHASE_STATUS_LABELS[PURCHASE_STATUSES[statusIndex(detail.status) + 1]] || '—'}`,
+    });
+  }
+  if (step === 'soumis') {
+    if (!detail.lines.length) return res.status(400).json({ message: 'Ajoutez au moins un produit' });
+    if (!detail.supplierId) return res.status(400).json({ message: 'Fournisseur obligatoire pour émettre le bon de commande' });
+  }
+  if (step === 'valide' && detail.deliveryStatus !== 'livre') {
+    return res.status(400).json({ message: 'Validez d’abord la livraison effective du produit' });
+  }
+  if (step === 'valide' && detail.totals.remainingQty > EPS && !force) {
+    return res.status(409).json({
+      code: 'REMAINING_QUANTITIES',
+      message: `Il reste ${detail.totals.remainingQty} unité(s) non livrée(s) — confirmer la validation ?`,
+    });
+  }
+  if (step === 'facture' && !detail.checks.hasInvoice) {
+    return res.status(400).json({ message: 'Associez la facture fournisseur (document) avant de passer en Facturé' });
+  }
+  if (step === 'paye' && detail.totals.remaining > EPS) {
+    return res.status(400).json({ message: `Reste à payer : ${formatMad(detail.totals.remaining)}` });
+  }
+  const data: Prisma.PurchaseUncheckedUpdateInput = { status: step };
+  if (step === 'facture') data.invoiced = true;
+  await prisma.purchase.update({ where: { id }, data });
+  await addHistory(id, req, step, detail.status, null);
+  await audit(req, 'workflow', 'Purchase', id, `${PURCHASE_STATUS_LABELS[detail.status] || detail.status} → ${PURCHASE_STATUS_LABELS[step]}`);
+  return sendDetail(res, id);
+});
+
 // ─── Livraisons ─────────────────────────────────────────────────────
 
 router.post('/:id/deliveries', async (req, res) => {
   const id = String(req.params.id);
   const detail = await buildPurchaseDetail(id);
   if (!detail) return res.status(404).json({ message: 'Achat introuvable' });
-  if (!['soumis', 'livre'].includes(detail.status)) {
-    return res.status(400).json({ message: 'Livraison possible uniquement après émission du bon de commande (Soumis / Livré)' });
+  if (detail.status === 'archive' || statusIndex(detail.status) < statusIndex('soumis')) {
+    return res.status(400).json({ message: 'Livraison possible après émission du bon de commande' });
   }
   const rawItems = Array.isArray(req.body.items) ? req.body.items : [];
   const lineById = new Map(detail.lines.map((l) => [l.id, l]));
@@ -828,9 +900,9 @@ router.post('/:id/deliveries', async (req, res) => {
   });
   const updated = await recomputePurchase(id);
   const partial = updated?.deliveryStatus !== 'livre';
-  if (detail.status === 'soumis') {
+  if (detail.status === 'soumis' && !partial) {
     await prisma.purchase.update({ where: { id }, data: { status: 'livre' } });
-    await addHistory(id, req, 'livre', 'soumis', partial ? 'Livraison partielle reçue' : 'Livraison complète reçue');
+    await addHistory(id, req, 'livre', 'soumis', 'Livraison complète reçue');
   }
   await audit(req, 'livraison', 'Purchase', id, `${detail.reference} — ${delivery.number || delivery.id} (${partial ? 'partielle' : 'complète'})`);
   return sendDetail(res, id, 201);
@@ -973,13 +1045,9 @@ router.post('/:id/payments', async (req, res) => {
     payment.id,
   );
   const movement = await syncPaymentMovement(payment.id, req);
-  const updated = await recomputePurchase(id);
+  await recomputePurchase(id);
   if (!purchase.paymentMode) await prisma.purchase.update({ where: { id }, data: { paymentMode: mode } });
-
-  if (updated?.paymentStatus === 'paye' && statusIndex(purchase.status) < statusIndex('paye')) {
-    await prisma.purchase.update({ where: { id }, data: { status: 'paye' } });
-    await addHistory(id, req, 'paye', purchase.status, 'Paiement intégral');
-  }
+  // Le paiement met à jour le solde. L'étape du dossier (livré, validé, payé) se coche à part.
   await audit(req, 'paiement achat', 'Purchase', id, `${purchase.reference} — ${formatMad(amount)} (${kind})`);
   if (movement) {
     await notifyAllAdmins('Décaissement achat', `${purchase.reference} — ${formatMad(amount)}`, {
@@ -1022,23 +1090,50 @@ router.get('/:id/print/:docType', async (req, res) => {
   const settings = await getOrCreateCompanySettings();
   const money = (n: number) => `${round2(n).toLocaleString('fr-MA', { minimumFractionDigits: 2 })}`;
   const d = (x: Date | null | undefined) => (x ? new Date(x).toLocaleDateString('fr-MA') : '—');
+  const STATUS_LABEL: Record<string, string> = {
+    elabore: 'Élaboré', soumis: 'Soumis', livre: 'Livré', valide: 'Validé', facture: 'Facturé', paye: 'Payé', archive: 'Archivé',
+  };
+  const PAY_LABEL: Record<string, string> = { non_paye: 'Non payé', partiel: 'Partiellement payé', paye: 'Payé' };
+  const DELIVERY_LABEL: Record<string, string> = { non_livre: 'Non livré', partiel: 'Partiel', livre: 'Livré' };
+  const MODE_LABEL: Record<string, string> = {
+    virement: 'Virement', cheque: 'Chèque', espece: 'Espèces', especes: 'Espèces', carte: 'Carte', traite: 'Traite',
+  };
+  const TYPE_LABEL: Record<string, string> = {
+    marchandise: 'Marchandise', outil: 'Outil', materiel: 'Matériel', engin: 'Engin',
+  };
+  const word = (map: Record<string, string>, value?: string | null) => (value && map[value]) || value || '—';
+  const supplier = detail.supplier;
+  const phones = [supplier?.phone1, supplier?.phone2].filter(Boolean).join(' · ');
+  const clientName = detail.project?.client
+    ? `${detail.project.client.firstName || ''} ${detail.project.client.lastName || ''}`.trim()
+    : '';
   const header = `
-<p><strong>Réf. achat :</strong> ${esc(detail.reference)} &nbsp; <strong>Date :</strong> ${d(detail.date)}</p>
-<p><strong>Fournisseur :</strong> ${esc(detail.supplier?.companyName || '—')}</p>
-<p><strong>Chantier :</strong> ${esc(detail.chantier?.name || '—')}${detail.tranche ? ` · ${esc(detail.tranche)}` : ''}${detail.project ? ` &nbsp; <strong>Projet :</strong> ${esc(detail.project.name)}` : ''}</p>
-<p><strong>Demandeur :</strong> ${esc(detail.requester || '—')} &nbsp; <strong>Responsable :</strong> ${esc(detail.responsible || '—')}</p>
-${detail.expectedDeliveryDate ? `<p><strong>Livraison prévue :</strong> ${d(detail.expectedDeliveryDate)}</p>` : ''}`;
+<p><strong>Réf. achat :</strong> ${esc(detail.reference)} &nbsp; <strong>Date :</strong> ${d(detail.date)} &nbsp; <strong>Type :</strong> ${esc(word(TYPE_LABEL, detail.purchaseType))}</p>
+<p><strong>Désignation :</strong> ${esc(detail.designation || '—')}</p>
+<p><strong>Fournisseur :</strong> ${esc(supplier?.companyName || '—')}${supplier?.reference ? ` (${esc(supplier.reference)})` : ''}${supplier?.contactName ? ` — ${esc(supplier.contactName)}` : ''}</p>
+<p><strong>Téléphone :</strong> ${esc(phones || '—')}${supplier?.email ? ` &nbsp; <strong>Email :</strong> ${esc(supplier.email)}` : ''}${supplier?.ice ? ` &nbsp; <strong>ICE :</strong> ${esc(supplier.ice)}` : ''}</p>
+${supplier?.address ? `<p><strong>Adresse fournisseur :</strong> ${esc(supplier.address)}</p>` : ''}
+<p><strong>Chantier :</strong> ${esc(detail.chantier?.name || '—')}${detail.tranche ? ` · ${esc(detail.tranche)}` : ''}${detail.project ? ` &nbsp; <strong>Projet :</strong> ${esc(detail.project.name)}${detail.project.reference ? ` (${esc(detail.project.reference)})` : ''}` : ''}${clientName ? ` &nbsp; <strong>Client :</strong> ${esc(clientName)}` : ''}</p>
+<p><strong>Demandeur :</strong> ${esc(detail.requester || '—')} &nbsp; <strong>Responsable :</strong> ${esc(detail.responsible || '—')} &nbsp; <strong>Saisi par :</strong> ${esc(detail.author || '—')}</p>
+<p><strong>Livraison prévue :</strong> ${d(detail.expectedDeliveryDate)} &nbsp; <strong>État livraison :</strong> ${esc(word(DELIVERY_LABEL, detail.deliveryStatus))} &nbsp; <strong>Paiement :</strong> ${esc(word(PAY_LABEL, detail.paymentStatus))}${detail.paymentMode ? ` (${esc(word(MODE_LABEL, detail.paymentMode))})` : ''} &nbsp; <strong>Dossier :</strong> ${esc(word(STATUS_LABEL, detail.status))}</p>`;
+  const paymentsTable = `
+<h3>Paiements</h3>
+<table><thead><tr><th>Date</th><th>Nature</th><th>Mode</th><th>Référence</th><th>Montant</th></tr></thead><tbody>
+${detail.payments.length
+  ? detail.payments.map((p) => `<tr><td>${d(p.date)}</td><td>${esc(p.kind || '—')}</td><td>${esc(word(MODE_LABEL, p.mode))}</td><td>${esc(p.reference || '—')}</td><td>${money(p.amount)}</td></tr>`).join('')
+  : '<tr><td colspan="5">Aucun paiement</td></tr>'}
+</tbody></table>`;
 
   let title = 'Bon de commande';
   let body = '';
   if (docType === 'bon_reception') {
     title = 'Bon de réception';
     body = `${header}
-<table><thead><tr><th>Famille</th><th>Produit</th><th>Unité</th><th>Commandé</th><th>Livré</th><th>Refusé</th><th>Accepté</th><th>Restant</th></tr></thead><tbody>
+<table><thead><tr><th>Famille</th><th>Réf.</th><th>Produit</th><th>Unité</th><th>Commandé</th><th>Livré</th><th>Refusé</th><th>Accepté</th><th>Restant</th></tr></thead><tbody>
 ${detail.lines
   .map(
     (l) =>
-      `<tr><td>${esc(l.family || '—')}</td><td>${esc(l.product)}</td><td>${esc(l.unit || '')}</td><td>${l.quantity}</td><td>${l.delivered}</td><td>${l.rejected}</td><td>${l.accepted}</td><td>${l.remaining}</td></tr>`,
+      `<tr><td>${esc(l.family || '—')}</td><td>${esc(l.reference || '—')}</td><td>${esc(l.product)}</td><td>${esc(l.unit || '')}</td><td>${l.quantity}</td><td>${l.delivered}</td><td>${l.rejected}</td><td>${l.accepted}</td><td>${l.remaining}</td></tr>`,
   )
   .join('')}
 </tbody></table>
@@ -1055,16 +1150,17 @@ ${detail.deliveries
 </tbody></table>`;
   } else {
     body = `${header}
-<table><thead><tr><th>Famille</th><th>Produit / marchandise</th><th>Qté</th><th>Unité</th><th>PU HT</th><th>TVA %</th><th>Montant TTC</th></tr></thead><tbody>
+<table><thead><tr><th>Famille</th><th>Réf.</th><th>Produit / marchandise</th><th>Qté</th><th>Unité</th><th>PU HT</th><th>TVA %</th><th>Montant HT</th><th>Montant TTC</th></tr></thead><tbody>
 ${detail.lines
   .map(
     (l) =>
-      `<tr><td>${esc(l.family || '—')}</td><td>${esc(l.product)}</td><td>${l.quantity}</td><td>${esc(l.unit || '')}</td><td>${money(l.unitPrice)}</td><td>${l.tvaRate}</td><td>${money(l.amountTTC)}</td></tr>`,
+      `<tr><td>${esc(l.family || '—')}</td><td>${esc(l.reference || '—')}</td><td>${esc(l.product)}</td><td>${l.quantity}</td><td>${esc(l.unit || '')}</td><td>${money(l.unitPrice)}</td><td>${l.tvaRate}</td><td>${money(l.amountHT)}</td><td>${money(l.amountTTC)}</td></tr>`,
   )
   .join('')}
 </tbody></table>
 <p class="total">Total HT : ${money(detail.totals.amountHT)} MAD · TVA : ${money(detail.totals.tvaAmount)} MAD · Total TTC : ${money(detail.totals.totalTTC)} MAD</p>
-<p><strong>Avance versée :</strong> ${money(detail.totals.advances)} MAD &nbsp; <strong>Reste à payer :</strong> ${money(detail.totals.remaining)} MAD</p>
+<p><strong>Avance versée :</strong> ${money(detail.totals.advances)} MAD &nbsp; <strong>Déjà payé :</strong> ${money(detail.totals.paid)} MAD &nbsp; <strong>Reste à payer :</strong> ${money(detail.totals.remaining)} MAD</p>
+${paymentsTable}
 ${detail.remark ? `<p><strong>Observations :</strong> ${esc(detail.remark)}</p>` : ''}`;
   }
   const signs = `<div class="sign-slots"><div class="sign-slot">Établi par<div class="sign-line"></div></div><div class="sign-slot">Cachet et signature<div class="sign-line"></div></div><div class="sign-slot">Reçu par<div class="sign-line"></div></div></div>`;

@@ -576,7 +576,7 @@ export default function ProjectDetailPage() {
         startDate: chantierForm.startDate || null,
         endDate: chantierForm.endDate || null,
         managerName: chantierForm.managerName || null,
-        managerUserId: chantierForm.managerUserId || null,
+        managerStaffId: chantierForm.managerStaffId || null,
         workerCount: Number(chantierForm.workerCount || 0),
         remark: chantierForm.remark || null,
         status: chantierForm.status,
@@ -1943,7 +1943,13 @@ export default function ProjectDetailPage() {
               name: p.name,
               status: p.status,
               type: p.type,
+              price: p.price,
+              projectId: id,
+              project: project ? { id, name: project.name } : null,
+              floor: p.floor,
             }))}
+            fixedProjectId={id}
+            fixedProjectName={project?.name}
             lockPropertyId={saleLock?.id}
             lockedPropertyLabel={saleLock?.label}
             editMode={!!editSaleId}

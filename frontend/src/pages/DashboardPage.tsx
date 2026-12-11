@@ -35,7 +35,7 @@ type DashboardData = {
       daysLate: number;
       scheduleCount: number;
       amount: number;
-      clients: { id: string; firstName: string; lastName: string; phone1: string | null; phone2: string | null }[];
+      clients: { id: string; firstName: string; lastName: string; phone1: string | null; phone2: string | null; email?: string | null; identityNumber?: string | null }[];
     }[];
     clients: {
       id: string;
@@ -56,17 +56,6 @@ type CallRow = DashboardData['recent']['calls'][number];
 
 function callNames(row: CallRow) {
   return row.clients.map((person) => `${person.firstName} ${person.lastName}`.trim()).filter(Boolean).join(', ');
-}
-
-function callPhones(row: CallRow) {
-  const phones: string[] = [];
-  for (const person of row.clients) {
-    for (const raw of [person.phone1, person.phone2]) {
-      const phone = (raw || '').trim();
-      if (phone && !phones.includes(phone)) phones.push(phone);
-    }
-  }
-  return phones;
 }
 
 function telHref(phone: string) {
@@ -161,8 +150,10 @@ export default function DashboardPage() {
       { label: t('fields.project'), value: (row: CallRow) => row.project || '' },
       { label: t('fields.hierarchy'), value: (row: CallRow) => row.hierarchy || '' },
       { label: t('fields.client'), value: (row: CallRow) => callNames(row) },
-      { label: t('fields.phone1'), value: (row: CallRow) => row.clients.map((person) => (person.phone1 || '').trim()).filter(Boolean).join(' · '), optional: true },
-      { label: t('fields.phone2'), value: (row: CallRow) => row.clients.map((person) => (person.phone2 || '').trim()).filter(Boolean).join(' · '), optional: true },
+      { label: t('fields.phone1'), value: (row: CallRow) => row.clients.map((person) => (person.phone1 || '').trim()).filter(Boolean).join(' · ') },
+      { label: t('fields.phone2'), value: (row: CallRow) => row.clients.map((person) => (person.phone2 || '').trim()).filter(Boolean).join(' · ') },
+      { label: t('columns.email'), value: (row: CallRow) => row.clients.map((person) => (person.email || '').trim()).filter(Boolean).join(' · ') },
+      { label: t('columns.cin'), value: (row: CallRow) => row.clients.map((person) => (person.identityNumber || '').trim()).filter(Boolean).join(' · ') },
       { label: t('fields.dueDate'), value: (row: CallRow) => formatDate(row.dueDate) },
       { label: t('dashboard.late'), value: (row: CallRow) => t('dashboard.daysLate', { count: row.daysLate }) },
       { label: t('dashboard.overdueAmount'), value: (row: CallRow) => formatMad(row.amount), align: 'right' as const },
@@ -171,7 +162,7 @@ export default function DashboardPage() {
 
   function printCalls() {
     printRows({
-      title: t('dashboard.today'),
+      title: t('dashboard.latePaymentList'),
       subtitle: formatDateLocalized(lang),
       rows: calls,
       columns: callColumns(),
@@ -392,9 +383,7 @@ export default function DashboardPage() {
             {!loading && calls.length === 0 && (
               <p className="text-[12px] text-gic-muted py-8 text-center">{t('dashboard.callEmpty')}</p>
             )}
-            {calls.map((row) => {
-              const phones = callPhones(row);
-              return (
+            {calls.map((row) => (
                 <div key={`${row.kind}-${row.id}`} className="mac-row">
                   <div className="min-w-0">
                     <Link to={row.path} className="mac-row-title truncate hover:underline">
@@ -408,13 +397,28 @@ export default function DashboardPage() {
                       {' · '}
                       {callNames(row) || '—'}
                     </p>
-                    <p className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]">
-                      {phones.length === 0 && <span className="text-gic-muted">{t('dashboard.noPhone')}</span>}
-                      {phones.map((phone) => (
-                        <a key={phone} href={telHref(phone)} className="inline-flex items-center gap-1 text-gic-violet hover:underline">
-                          <Phone size={11} />
-                          {phone}
-                        </a>
+                    <p className="mt-0.5 flex flex-col gap-0.5 text-[11px]">
+                      {row.clients.length === 0 && <span className="text-gic-muted">{t('dashboard.noPhone')}</span>}
+                      {row.clients.map((person) => (
+                        <span key={person.id} className="flex flex-wrap gap-x-3 gap-y-0.5">
+                          <span className="text-gic-muted">{[person.firstName, person.lastName].filter(Boolean).join(' ')}</span>
+                          {person.phone1?.trim() ? (
+                            <a href={telHref(person.phone1)} className="inline-flex items-center gap-1 text-gic-violet hover:underline">
+                              <Phone size={11} />
+                              {t('fields.phone1')} : {person.phone1.trim()}
+                            </a>
+                          ) : (
+                            <span className="text-gic-muted">{t('fields.phone1')} : —</span>
+                          )}
+                          {person.phone2?.trim() ? (
+                            <a href={telHref(person.phone2)} className="inline-flex items-center gap-1 text-gic-violet hover:underline">
+                              <Phone size={11} />
+                              {t('fields.phone2')} : {person.phone2.trim()}
+                            </a>
+                          ) : (
+                            <span className="text-gic-muted">{t('fields.phone2')} : —</span>
+                          )}
+                        </span>
                       ))}
                     </p>
                   </div>
@@ -431,8 +435,7 @@ export default function DashboardPage() {
                     </Link>
                   </div>
                 </div>
-              );
-            })}
+            ))}
             </div>
           </Card>
 

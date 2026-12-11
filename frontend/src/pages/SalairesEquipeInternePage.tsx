@@ -401,8 +401,8 @@ export default function SalairesEquipeInternePage({ embedded = false }: { embedd
     const columns: PrintColumn<StaffSalaryRow>[] = pageTab === 'saisie'
       ? [
         { label: t('columns.collaborator'), value: (r) => `${r.firstName} ${r.lastName} — ${r.jobTitle || '—'} · ${r.salaryPeriodLabel}` },
-        { label: t('fields.phone1'), value: (r) => r.phone1, optional: true },
-        { label: t('fields.phone2'), value: (r) => r.phone2, optional: true },
+        { label: t('fields.phone1'), value: (r) => r.phone1 },
+        { label: t('fields.phone2'), value: (r) => r.phone2 },
         { label: t('columns.service'), value: (r) => r.department },
         money(t('columns.base'), (r) => draftValue(r, 'baseSalary')),
         money(t('columns.bonuses'), (r) => draftValue(r, 'bonus')),
@@ -413,8 +413,8 @@ export default function SalairesEquipeInternePage({ embedded = false }: { embedd
       ]
       : [
         { label: t('columns.collaborator'), value: (r) => `${r.firstName} ${r.lastName}${r.jobTitle ? ` — ${r.jobTitle}` : ''}` },
-        { label: t('fields.phone1'), value: (r) => r.phone1, optional: true },
-        { label: t('fields.phone2'), value: (r) => r.phone2, optional: true },
+        { label: t('fields.phone1'), value: (r) => r.phone1 },
+        { label: t('fields.phone2'), value: (r) => r.phone2 },
         { label: t('columns.service'), value: (r) => r.department },
         { label: t('columns.period'), value: (r) => r.salary.periodLabel },
         money(t('columns.base'), (r) => r.salary.baseSalary),

@@ -33,8 +33,8 @@ type Payment = {
   operationNo?: string | null;
   internalRef?: string | null;
   proofFile?: string | null;
-  sale?: { id: string; reference: string; client?: { id: string; firstName: string; lastName: string; phone1?: string | null; phone2?: string | null }; property?: { name?: string | null; reference?: string | null; project?: { name?: string | null } | null; floor?: { lot?: { bloc?: { tranche?: { project?: { name?: string | null } | null } | null } | null } | null } | null } | null } | null;
-  rental?: { id: string; reference: string; client?: { id: string; firstName: string; lastName: string; phone1?: string | null; phone2?: string | null }; property?: { name?: string | null; reference?: string | null; project?: { name?: string | null } | null; floor?: { lot?: { bloc?: { tranche?: { project?: { name?: string | null } | null } | null } | null } | null } | null } | null } | null;
+  sale?: { id: string; reference: string; client?: { id: string; firstName: string; lastName: string; phone1?: string | null; phone2?: string | null; email?: string | null; identityNumber?: string | null; address?: string | null }; property?: { name?: string | null; reference?: string | null; project?: { name?: string | null } | null; floor?: { lot?: { bloc?: { tranche?: { project?: { name?: string | null } | null } | null } | null } | null } | null } | null } | null;
+  rental?: { id: string; reference: string; client?: { id: string; firstName: string; lastName: string; phone1?: string | null; phone2?: string | null; email?: string | null; identityNumber?: string | null; address?: string | null }; property?: { name?: string | null; reference?: string | null; project?: { name?: string | null } | null; floor?: { lot?: { bloc?: { tranche?: { project?: { name?: string | null } | null } | null } | null } | null } | null } | null } | null;
 };
 
 type Stats = { total: number; ventes: number; locations: number; montantTotal: number };
@@ -134,10 +134,10 @@ export default function PaiementsPage() {
   useEffect(() => {
     type SaleOpt = { id: string; reference: string; remaining: number; client?: { firstName: string; lastName: string } };
     type RentalOpt = SaleOpt;
-    api<PaginatedResponse<SaleOpt>>('/transactions/sales?limit=200&sort=reference&order=asc')
+    api<PaginatedResponse<SaleOpt>>('/transactions/sales?limit=500&sort=reference&order=asc')
       .then((r) => setSales(r.items || []))
       .catch(() => setSales([]));
-    api<PaginatedResponse<RentalOpt>>('/transactions/rentals?limit=200&status=active&sort=reference&order=asc')
+    api<PaginatedResponse<RentalOpt>>('/transactions/rentals?limit=500&status=active&sort=reference&order=asc')
       .then((r) => setRentals(r.items || []))
       .catch(() => setRentals([]));
   }, []);
@@ -261,13 +261,23 @@ export default function PaiementsPage() {
         },
         {
           label: t('fields.phone1'),
-          optional: true,
           value: (p) => (p.sale ? p.sale.client : p.rental?.client)?.phone1 || '',
         },
         {
           label: t('fields.phone2'),
-          optional: true,
           value: (p) => (p.sale ? p.sale.client : p.rental?.client)?.phone2 || '',
+        },
+        {
+          label: t('columns.email'),
+          value: (p) => (p.sale ? p.sale.client : p.rental?.client)?.email || '',
+        },
+        {
+          label: t('columns.cin'),
+          value: (p) => (p.sale ? p.sale.client : p.rental?.client)?.identityNumber || '',
+        },
+        {
+          label: t('fields.address'),
+          value: (p) => (p.sale ? p.sale.client : p.rental?.client)?.address || '',
         },
         { label: t('columns.amount'), value: (p) => formatMad(p.amount), align: 'right', total: (rows) => formatMad(rows.reduce((s, p) => s + Number(p.amount || 0), 0)) },
         { label: t('columns.mode'), value: (p) => modeFilters.find((f) => f.id && f.id === p.operationType)?.label ?? p.operationType },

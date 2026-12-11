@@ -1297,8 +1297,8 @@ export default function ClientDetailPage() {
         label: t('tabs.mandants'),
         hint: lines(mandants.length),
         html: printTable(
-          [t('columns.ref'), t('columns.name'), t('columns.cin'), t('fields.phone1'), t('fields.email')],
-          mandants.map((m: any) => [m.reference, `${m.firstName || ''} ${m.lastName || ''}`.trim(), m.identityNumber, m.phone1, m.email]),
+          [t('columns.ref'), t('columns.name'), t('columns.cin'), t('fields.phone1'), t('fields.phone2'), t('fields.email'), t('fields.address')],
+          mandants.map((m: any) => [m.reference, `${m.firstName || ''} ${m.lastName || ''}`.trim(), m.identityNumber, m.phone1, m.phone2, m.email, m.address]),
           empty,
         ),
       },

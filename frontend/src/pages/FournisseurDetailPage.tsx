@@ -29,7 +29,7 @@ type SupplierAccount = {
   toReceive: number;
   payments: Array<{ id: string; date: string; amount: number; mode?: string | null; kind?: string | null; reference?: string | null; purchaseId: string; purchaseReference: string; designation: string }>;
   deliveries: Array<{ id: string; date: string; number?: string | null; amount: number; products?: string; purchaseId: string; purchaseReference: string; designation: string }>;
-  balance?: Array<{ id: string; date: string; kind: 'achat' | 'paiement'; purchaseId: string; purchaseReference: string; designation: string; mode?: string | null; debit: number; credit: number; remaining?: number; status?: string }>;
+  balance?: Array<{ id: string; date: string; kind: 'achat' | 'paiement'; purchaseId: string; purchaseReference: string; designation: string; operationNo?: string | null; mode?: string | null; debit: number; credit: number; remaining?: number; status?: string }>;
   debit?: number;
   credit?: number;
   solde?: number;
@@ -635,7 +635,7 @@ export default function FournisseurDetailPage() {
           [t('columns.date'), t('supplierAccount.operation'), t('columns.ref'), t('supplierAccount.debit'), t('supplierAccount.credit'), t('supplierAccount.solde')],
           balanceRows(account).map((row) => [
             when(row.date),
-            row.kind === 'achat' ? t('supplierAccount.purchaseLine') : t('supplierAccount.paymentLine'),
+            row.kind === 'achat' ? t('supplierAccount.purchaseLine') : (paymentDesignation(row, t) || t('supplierAccount.paymentLine')),
             row.purchaseReference,
             row.debit ? formatMad(row.debit) : '',
             row.credit ? formatMad(row.credit) : '',
@@ -668,6 +668,14 @@ export default function FournisseurDetailPage() {
   }
 }
 
+function paymentDesignation(
+  row: { mode?: string | null; operationNo?: string | null },
+  t: (key: string) => string,
+) {
+  const mode = row.mode ? t(`purchase.mode.${row.mode}`) : '';
+  return [mode, row.operationNo].filter(Boolean).join(' · ');
+}
+
 function balanceRows(account: SupplierAccount | null) {
   let solde = 0;
   return (account?.balance || []).map((row) => {
@@ -690,7 +698,7 @@ function SupplierBalance({
   const { t } = useI18n();
   const rows = balanceRows(account);
   const [payRow, setPayRow] = useState<(typeof rows)[number] | null>(null);
-  const [payForm, setPayForm] = useState({ amount: '', date: '', mode: 'virement', cashAccountId: '' });
+  const [payForm, setPayForm] = useState({ amount: '', date: '', mode: 'virement', cashAccountId: '', operationNo: '' });
   const [payError, setPayError] = useState('');
   const [paying, setPaying] = useState(false);
   const debit = account?.debit || 0;
@@ -725,14 +733,11 @@ function SupplierBalance({
             {rows.map((row, index) => {
               const final = index === rows.length - 1;
               return (
-                <tr key={row.id} className="cursor-pointer" onClick={() => onOpen(row.purchaseId)}>
+                <tr key={row.id} className={row.kind === 'achat' ? 'cursor-pointer' : ''} onClick={() => { if (row.kind === 'achat' && row.purchaseId) onOpen(row.purchaseId); }}>
                   <Td mac>{formatDate(row.date)}</Td>
                   <Td mac>{row.kind === 'achat' ? t('supplierAccount.purchaseLine') : t('supplierAccount.paymentLine')}</Td>
                   <Td mac className="text-[#007aff]">{row.purchaseReference}</Td>
-                  <Td mac>
-                    {row.designation}
-                    {row.kind === 'paiement' && row.mode ? ` · ${t(`purchase.mode.${row.mode}`)}` : ''}
-                  </Td>
+                  <Td mac>{row.kind === 'paiement' ? (paymentDesignation(row, t) || '—') : row.designation}</Td>
                   <Td mac className="text-right">{row.debit ? formatMad(row.debit) : '—'}</Td>
                   <Td mac className="text-right">{row.credit ? formatMad(row.credit) : '—'}</Td>
                   <Td mac className="text-right">
@@ -755,6 +760,7 @@ function SupplierBalance({
                             date: '',
                             mode: 'virement',
                             cashAccountId: '',
+                            operationNo: '',
                           });
                         }}
                       >
@@ -808,6 +814,7 @@ function SupplierBalance({
                   date: payForm.date,
                   mode: payForm.mode,
                   cashAccountId: payForm.cashAccountId,
+                  reference: payForm.operationNo.trim() || null,
                   kind: Math.abs(amount - Number(payRow.remaining || 0)) <= 0.01 ? 'solde' : 'complement',
                 }),
               });
@@ -828,6 +835,7 @@ function SupplierBalance({
                 <option key={mode} value={mode}>{t(`purchase.mode.${mode}`)}</option>
               ))}
             </Select>
+            <Input label={t('fields.operationNo')} value={payForm.operationNo} onChange={(e) => setPayForm({ ...payForm, operationNo: e.target.value })} />
             <p className="sm:col-span-2 text-[11px] text-gic-muted">{t('purchase.payments.remainingHint', { amount: formatMad(payRow.remaining || 0) })}</p>
             {payError && <p className="sm:col-span-2 text-[11px] text-gic-coral">{payError}</p>}
           </form>

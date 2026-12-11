@@ -1,6 +1,6 @@
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Download, Printer, X } from 'lucide-react';
-import { PdfPages, isPdfFile, printOriginalFile, rawPdfUrl } from '../components/PdfPreview';
+import { downloadStampedFile, PdfPages, isPdfFile, printOriginalFile } from '../components/PdfPreview';
 import { useI18n } from '../i18n/I18nContext';
 
 /** Page pleine pour un PDF ouvert directement (facture, reçu, scan). */
@@ -21,9 +21,9 @@ export default function FilePreviewPage() {
     <div className="flex min-h-screen flex-col bg-[#2c2c2e]">
       <div className="flex items-center gap-2 px-4 py-3 text-white print:hidden">
         <p className="min-w-0 flex-1 truncate text-[13px] font-medium">{name}</p>
-        <a href={isPdfFile(src) ? rawPdfUrl(src) : src} download className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[12px] hover:bg-white/20">
+        <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[12px] hover:bg-white/20" onClick={() => { void downloadStampedFile(src, name); }}>
           <Download size={14} /> {t('common.download')}
-        </a>
+        </button>
         <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[12px] hover:bg-white/20" onClick={() => printOriginalFile(src)}>
           <Printer size={14} /> {t('common.print')}
         </button>

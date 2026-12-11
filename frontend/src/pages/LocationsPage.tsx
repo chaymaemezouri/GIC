@@ -6,7 +6,9 @@ import {
   Plus, Pencil, Eye, Download, Printer, Ban, Wallet, Home, Key, TrendingUp, Clock,
   SlidersHorizontal, Check, ArrowUp, ArrowDown,
 } from 'lucide-react';
-import { api, downloadCsv, downloadExcel, downloadPdf, fetchClientList, fetchPropertyList, formatMad, type PaginatedResponse } from '../lib/api';
+import { api, downloadCsv, downloadExcel, downloadPdf, fetchClientList, fetchProjectList, fetchPropertyList, formatMad, type PaginatedResponse } from '../lib/api';
+import { personChoice, projectChoice, propertyChoice } from '../lib/filterChoice';
+import type { HierarchyFloor } from '../lib/propertyHierarchy';
 import { Btn, Card, EmptyState, Input, KpiCard, MacActionBtn, MacSearch, MacSelect, Modal, PageHeader, Pagination, StatusPill, TableWrap, Td, Th } from '../components/ui';
 import { RentalFormFields, emptyRentalForm, rentalToForm, rentalFormToBody, type RentalFormData } from '../components/RentalFormFields';
 import { PartyNames, partyLabel, type PartyPerson } from '../components/PartyNames';
@@ -26,9 +28,9 @@ type Rental = {
   pending?: boolean;
   rentPayStatus?: 'paye' | 'retard' | 'a_payer';
   rentDueLabel?: string | null;
-  client: { id: string; firstName: string; lastName: string; reference: string; phone1?: string | null; phone2?: string | null };
+  client: { id: string; firstName: string; lastName: string; reference: string; phone1?: string | null; phone2?: string | null; email?: string | null; identityNumber?: string | null; address?: string | null };
   coClients?: PartyPerson[];
-  property: { id: string; name: string; reference: string };
+  property: { id: string; name: string; reference: string; project?: { id: string; name: string } | null };
 };
 
 type Stats = { total: number; actives: number; terminees: number; enRetard?: number; encaisse: number; reste: number; mensualites: number };
@@ -66,14 +68,16 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
   const [pages, setPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [stats, setStats] = useState<Stats>({ total: 0, actives: 0, terminees: 0, encaisse: 0, reste: 0, mensualites: 0 });
-  const [clients, setClients] = useState<{ id: string; reference: string; firstName: string; lastName: string }[]>([]);
-  const [properties, setProperties] = useState<{ id: string; reference: string; name: string; status: string; type?: string; price?: number | null }[]>([]);
+  const [clients, setClients] = useState<{ id: string; reference: string; firstName: string; lastName: string; phone1?: string | null; phone2?: string | null; email?: string | null; identityNumber?: string | null }[]>([]);
+  const [properties, setProperties] = useState<{ id: string; reference: string; name: string; status: string; type?: string; price?: number | null; project?: { name?: string | null } | null; floor?: HierarchyFloor }[]>([]);
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [payFilter, setPayFilter] = useState('');
   const [clientFilter, setClientFilter] = useState('');
   const [propertyFilter, setPropertyFilter] = useState('');
-  const [clientProperties, setClientProperties] = useState<{ id: string; reference: string; name: string }[]>([]);
+  const [projectFilter, setProjectFilter] = useState('');
+  const [projects, setProjects] = useState<{ id: string; name: string; reference?: string | null; city?: string | null; address?: string | null; status?: string | null; client?: { firstName?: string | null; lastName?: string | null } | null; location?: { name?: string | null } | null }[]>([]);
+  const [clientProperties, setClientProperties] = useState<{ id: string; reference: string; name: string; project?: { name?: string | null } | null; floor?: HierarchyFloor }[]>([]);
   const [sort, setSort] = useState('createdAt');
   const [order, setOrder] = useState<SortOrder>('desc');
   const [showFilters, setShowFilters] = useState(false);
@@ -97,35 +101,37 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
   const [error, setError] = useState('');
   const selection = useRowSelection<Rental>();
 
-  function buildExportQuery(overrides?: { q?: string; status?: string; clientId?: string; pay?: string; propertyId?: string }) {
+  function buildExportQuery(overrides?: { q?: string; status?: string; clientId?: string; pay?: string; propertyId?: string; projectId?: string }) {
     const qs = new URLSearchParams();
     const qVal = overrides?.q !== undefined ? overrides.q : q;
     const status = overrides?.status !== undefined ? overrides.status : statusFilter;
     const clientId = overrides?.clientId !== undefined ? overrides.clientId : clientFilter;
     const pay = overrides?.pay !== undefined ? overrides.pay : payFilter;
     const propertyId = overrides?.propertyId !== undefined ? overrides.propertyId : propertyFilter;
+    const pickedProject = projectId || (overrides?.projectId !== undefined ? overrides.projectId : projectFilter);
     if (qVal) qs.set('q', qVal);
     if (status) qs.set('status', status);
     if (pay) qs.set('pay', pay);
     if (clientId) qs.set('clientId', clientId);
     if (propertyId) qs.set('propertyId', propertyId);
-    if (projectId) qs.set('projectId', projectId);
+    if (pickedProject) qs.set('projectId', pickedProject);
     return qs.toString();
   }
 
-  function buildListQuery(pageNum = page, overrides?: { status?: string; clientId?: string; q?: string; pay?: string; propertyId?: string }) {
+  function buildListQuery(pageNum = page, overrides?: { status?: string; clientId?: string; q?: string; pay?: string; propertyId?: string; projectId?: string }) {
     const status = overrides?.status !== undefined ? overrides.status : statusFilter;
     const clientId = overrides?.clientId !== undefined ? overrides.clientId : clientFilter;
     const qVal = overrides?.q !== undefined ? overrides.q : q;
     const pay = overrides?.pay !== undefined ? overrides.pay : payFilter;
     const propertyId = overrides?.propertyId !== undefined ? overrides.propertyId : propertyFilter;
+    const pickedProject = projectId || (overrides?.projectId !== undefined ? overrides.projectId : projectFilter);
     const qs = new URLSearchParams();
     if (qVal) qs.set('q', qVal);
     if (status) qs.set('status', status);
     if (pay) qs.set('pay', pay);
     if (clientId) qs.set('clientId', clientId);
     if (propertyId) qs.set('propertyId', propertyId);
-    if (projectId) qs.set('projectId', projectId);
+    if (pickedProject) qs.set('projectId', pickedProject);
     qs.set('sort', sort);
     qs.set('order', order);
     qs.set('page', String(pageNum));
@@ -140,7 +146,7 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
     }).then(setProperties);
   }
 
-  function load(pageNum = page, overrides?: { status?: string; clientId?: string; q?: string; pay?: string; propertyId?: string }) {
+  function load(pageNum = page, overrides?: { status?: string; clientId?: string; q?: string; pay?: string; propertyId?: string; projectId?: string }) {
     setLoading(true);
     setError('');
     const status = overrides?.status !== undefined ? overrides.status : statusFilter;
@@ -148,9 +154,10 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
     const qVal = overrides?.q !== undefined ? overrides.q : q;
     const pay = overrides?.pay !== undefined ? overrides.pay : payFilter;
     const propertyId = overrides?.propertyId !== undefined ? overrides.propertyId : propertyFilter;
-    const statsQs = buildExportQuery({ q: qVal, status, clientId, pay, propertyId });
+    const pickedProject = overrides?.projectId !== undefined ? overrides.projectId : projectFilter;
+    const statsQs = buildExportQuery({ q: qVal, status, clientId, pay, propertyId, projectId: pickedProject });
     Promise.all([
-      api<PaginatedResponse<Rental>>(`/transactions/rentals?${buildListQuery(pageNum, { q: qVal, status, clientId, pay, propertyId })}`),
+      api<PaginatedResponse<Rental>>(`/transactions/rentals?${buildListQuery(pageNum, { q: qVal, status, clientId, pay, propertyId, projectId: pickedProject })}`),
       api<Stats>(`/transactions/rentals/stats?${statsQs}`),
     ])
       .then(([res, st]) => {
@@ -179,8 +186,12 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
   }
 
   useEffect(() => {
-    fetchClientList<{ id: string; reference: string; firstName: string; lastName: string }>().then(setClients);
+    fetchClientList<{ id: string; reference: string; firstName: string; lastName: string; phone1?: string | null; phone2?: string | null; email?: string | null; identityNumber?: string | null }>().then(setClients);
     refreshProperties();
+    if (projectId) return;
+    fetchProjectList<{ id: string; name: string; reference?: string | null; city?: string | null; address?: string | null; status?: string | null; client?: { firstName?: string | null; lastName?: string | null } | null; location?: { name?: string | null } | null }>({ sort: 'name' })
+      .then(setProjects)
+      .catch(() => setProjects([]));
   }, [projectId]);
 
   useEffect(() => {
@@ -299,15 +310,20 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
       filters: [
         [t('listPrint.search'), q],
         [t('fields.tenant'), client ? `${client.reference} — ${client.lastName}` : ''],
+        [t('fields.project'), projectFilter ? projects.find((p) => p.id === projectFilter)?.name : ''],
         [t('listPrint.status'), statusFilter && statusFilters.find((f) => f.id === statusFilter)?.label],
         [t('siteOps.paymentOverdue'), payFilter === 'retard' ? t('siteOps.paymentOverdue') : ''],
       ],
       columns: [
         { label: t('columns.ref'), value: (r) => r.reference },
         { label: t('columns.tenant'), value: (r) => partyLabel(r.client, r.coClients) },
-        { label: t('fields.phone1'), value: (r) => [r.client.phone1, ...(r.coClients || []).map((c) => c.phone1)].filter(Boolean).join(' / '), optional: true },
-        { label: t('fields.phone2'), value: (r) => [r.client.phone2, ...(r.coClients || []).map((c) => c.phone2)].filter(Boolean).join(' / '), optional: true },
+        { label: t('fields.phone1'), value: (r) => [r.client.phone1, ...(r.coClients || []).map((c) => c.phone1)].filter(Boolean).join(' / ') },
+        { label: t('fields.phone2'), value: (r) => [r.client.phone2, ...(r.coClients || []).map((c) => c.phone2)].filter(Boolean).join(' / ') },
+        { label: t('columns.email'), value: (r) => [r.client.email, ...(r.coClients || []).map((c) => c.email)].filter(Boolean).join(' / ') },
+        { label: t('columns.cin'), value: (r) => [r.client.identityNumber, ...(r.coClients || []).map((c) => c.identityNumber)].filter(Boolean).join(' / ') },
+        { label: t('fields.address'), value: (r) => [r.client.address, ...(r.coClients || []).map((c) => c.address)].filter(Boolean).join(' / ') },
         { label: t('columns.property'), value: (r) => r.property.name },
+        { label: t('fields.project'), value: (r) => r.property.project?.name || '—' },
         { label: t('columns.monthly'), value: (r) => formatMad(r.monthlyRent), align: 'right', total: (rows) => formatMad(rows.reduce((s, r) => s + Number(r.monthlyRent || 0), 0)) },
         { label: t('columns.paid'), value: (r) => formatMad(r.totalPaid), align: 'right', total: (rows) => formatMad(rows.reduce((s, r) => s + Number(r.totalPaid || 0), 0)) },
         { label: t('columns.remaining'), value: (r) => formatMad(r.remaining), align: 'right', total: (rows) => formatMad(rows.reduce((s, r) => s + Number(r.remaining || 0), 0)) },
@@ -340,7 +356,7 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
     return '—';
   }
 
-  const hasActiveFilters = !!statusFilter || !!clientFilter || !!propertyFilter || !!payFilter;
+  const hasActiveFilters = !!statusFilter || !!clientFilter || !!propertyFilter || !!projectFilter || !!payFilter;
   const propertyChoices = clientFilter && clientProperties.length > 0 ? clientProperties : properties;
 
   const headerActions = (
@@ -410,8 +426,40 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
               onSubmit={() => { setPage(1); load(1); }}
               placeholder={t('msg.searchRefTenantProperty')}
             />
+            <MacSelect
+              searchable
+              value={clientFilter}
+              onChange={(v) => {
+                setClientFilter(v);
+                setPropertyFilter('');
+                setPage(1);
+                load(1, { clientId: v, propertyId: '' });
+              }}
+              options={[
+                { value: '', label: t('common.allClients') },
+                ...clients.map(personChoice),
+              ]}
+              className="w-52 shrink-0"
+            />
+            {!projectId && (
+              <MacSelect
+                searchable
+                value={projectFilter}
+                onChange={(v) => {
+                  setProjectFilter(v);
+                  setPage(1);
+                  load(1, { projectId: v });
+                }}
+                options={[
+                  { value: '', label: t('common.allProjects') },
+                  ...projects.map(projectChoice),
+                ]}
+                className="w-48 shrink-0"
+              />
+            )}
             {propertyChoices.length > 1 && (
               <MacSelect
+                searchable
                 value={propertyFilter}
                 onChange={(v) => {
                   setPropertyFilter(v);
@@ -420,7 +468,7 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
                 }}
                 options={[
                   { value: '', label: t('common.allProperties') },
-                  ...propertyChoices.map((p) => ({ value: p.id, label: p.name })),
+                  ...propertyChoices.map(propertyChoice),
                 ]}
                 className="w-56 shrink-0"
               />
@@ -491,39 +539,6 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
                       {payFilter === f.id && <Check size={13} strokeWidth={2.5} className="mac-filter-menu-check" />}
                     </button>
                   ))}
-                  <div className="mac-filter-menu-sep" />
-                  <p className="mac-filter-menu-section">{t('fields.tenant')}</p>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={`mac-filter-menu-item${clientFilter === '' ? ' mac-filter-menu-item-active' : ''}`}
-                    onClick={() => {
-                      setClientFilter('');
-                      setPropertyFilter('');
-                      setPage(1);
-                      load(1, { clientId: '', propertyId: '' });
-                    }}
-                  >
-                    <span>Tous</span>
-                    {clientFilter === '' && <Check size={13} strokeWidth={2.5} className="mac-filter-menu-check" />}
-                  </button>
-                  {clients.slice(0, 40).map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      role="menuitem"
-                      className={`mac-filter-menu-item${clientFilter === c.id ? ' mac-filter-menu-item-active' : ''}`}
-                      onClick={() => {
-                        setClientFilter(c.id);
-                        setPropertyFilter('');
-                        setPage(1);
-                        load(1, { clientId: c.id, propertyId: '' });
-                      }}
-                    >
-                      <span className="truncate">{c.firstName} {c.lastName}</span>
-                      {clientFilter === c.id && <Check size={13} strokeWidth={2.5} className="mac-filter-menu-check" />}
-                    </button>
-                  ))}
                   {hasActiveFilters && (
                     <>
                       <div className="mac-filter-menu-sep" />
@@ -535,8 +550,9 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
                           setPayFilter('');
                           setClientFilter('');
                           setPropertyFilter('');
+                          setProjectFilter('');
                           setPage(1);
-                          load(1, { status: '', clientId: '', pay: '', propertyId: '' });
+                          load(1, { status: '', clientId: '', pay: '', propertyId: '', projectId: '' });
                           setShowFilters(false);
                         }}
                       >
@@ -575,6 +591,7 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
                 <Th mac>{embedded ? t('columns.rentalRef') : t('columns.ref')}</Th>
                 <Th mac>{t('columns.tenant')}</Th>
                 <Th mac>{t('columns.property')}</Th>
+                <Th mac>{t('fields.project')}</Th>
                 <Th mac>{t('columns.monthly')}</Th>
                 <Th mac>{t('columns.paid')}</Th>
                 <Th mac>{t('columns.remaining')}</Th>
@@ -611,6 +628,7 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
                   <Td mac className="mac-table-muted">
                     <Link to={`/biens/${r.property.id}`} className="hover:text-[#007aff]">{r.property.name}</Link>
                   </Td>
+                  <Td mac className="mac-table-muted">{r.property.project?.name || '—'}</Td>
                   <Td mac>{r.pending ? '—' : formatMad(r.monthlyRent)}</Td>
                   <Td mac>{r.pending ? '—' : formatMad(r.totalPaid)}</Td>
                   <Td mac className={!r.pending && r.remaining > 0 ? 'text-gic-coral font-medium' : ''}>{r.pending ? '—' : formatMad(r.remaining)}</Td>

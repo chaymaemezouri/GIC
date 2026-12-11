@@ -7,6 +7,7 @@ import {
   SlidersHorizontal, Check, ArrowUp, ArrowDown,
 } from 'lucide-react';
 import { api, downloadCsv, downloadExcel, fetchProjectList, formatMad, type PaginatedResponse } from '../lib/api';
+import { projectChoice } from '../lib/filterChoice';
 import {
   Btn, Card, EmptyState, KpiCard, MacActionBtn, MacSearch, MacSelect,
   Modal, PageHeader, Pagination, StatusPill, TableWrap, Td, Th,
@@ -45,14 +46,14 @@ type Property = {
   sales?: Array<{
     id: string;
     reference: string;
-    client?: { id: string; firstName: string; lastName: string; reference?: string } | null;
-    coClients?: { id: string; firstName: string; lastName: string }[];
+    client?: { id: string; firstName: string; lastName: string; reference?: string; phone1?: string | null; phone2?: string | null; email?: string | null; identityNumber?: string | null; address?: string | null } | null;
+    coClients?: { id: string; firstName: string; lastName: string; phone1?: string | null; phone2?: string | null; email?: string | null; identityNumber?: string | null; address?: string | null }[];
   }>;
   rentals?: Array<{
     id: string;
     reference: string;
-    client?: { id: string; firstName: string; lastName: string; reference?: string } | null;
-    coClients?: { id: string; firstName: string; lastName: string }[];
+    client?: { id: string; firstName: string; lastName: string; reference?: string; phone1?: string | null; phone2?: string | null; email?: string | null; identityNumber?: string | null; address?: string | null } | null;
+    coClients?: { id: string; firstName: string; lastName: string; phone1?: string | null; phone2?: string | null; email?: string | null; identityNumber?: string | null; address?: string | null }[];
   }>;
 };
 
@@ -183,7 +184,7 @@ export default function BiensPage() {
   }, []);
 
   useEffect(() => {
-    fetchProjectList<{ id: string; name: string }>().then(setProjects);
+    fetchProjectList<{ id: string; name: string; reference?: string | null; city?: string | null; address?: string | null; status?: string | null; client?: { firstName?: string | null; lastName?: string | null } | null; location?: { name?: string | null } | null }>().then(setProjects);
   }, []);
 
   useEffect(() => {
@@ -304,6 +305,41 @@ export default function BiensPage() {
             return `${partyLabel(client, extras)} (${buyer ? t('fields.buyer') : t('fields.tenant')})`;
           },
         },
+        {
+          label: t('fields.phone1'),
+          value: (p) => {
+            const deal = p.sales?.[0]?.client ? p.sales[0] : p.rentals?.[0];
+            return [deal?.client?.phone1, ...(deal?.coClients || []).map((c) => c.phone1)].filter(Boolean).join(' / ');
+          },
+        },
+        {
+          label: t('fields.phone2'),
+          value: (p) => {
+            const deal = p.sales?.[0]?.client ? p.sales[0] : p.rentals?.[0];
+            return [deal?.client?.phone2, ...(deal?.coClients || []).map((c) => c.phone2)].filter(Boolean).join(' / ');
+          },
+        },
+        {
+          label: t('columns.email'),
+          value: (p) => {
+            const deal = p.sales?.[0]?.client ? p.sales[0] : p.rentals?.[0];
+            return [deal?.client?.email, ...(deal?.coClients || []).map((c) => c.email)].filter(Boolean).join(' / ');
+          },
+        },
+        {
+          label: t('columns.cin'),
+          value: (p) => {
+            const deal = p.sales?.[0]?.client ? p.sales[0] : p.rentals?.[0];
+            return [deal?.client?.identityNumber, ...(deal?.coClients || []).map((c) => c.identityNumber)].filter(Boolean).join(' / ');
+          },
+        },
+        {
+          label: t('fields.address'),
+          value: (p) => {
+            const deal = p.sales?.[0]?.client ? p.sales[0] : p.rentals?.[0];
+            return [deal?.client?.address, ...(deal?.coClients || []).map((c) => c.address)].filter(Boolean).join(' / ');
+          },
+        },
       ],
       rows: selection.count ? selection.rows : () => fetchAllRows<Property>('/immobilier/properties', buildListQuery(1)),
       selectedCount: selection.count,
@@ -369,7 +405,7 @@ export default function BiensPage() {
               placeholder={t('msg.searchRefNameCity')}
             />
             <MacSelect
-              searchable={false}
+              searchable
               value={projectFilter}
               onChange={(v) => {
                 setProjectFilter(v);
@@ -378,7 +414,7 @@ export default function BiensPage() {
               }}
               options={[
                 { value: '', label: t('common.allProjects') },
-                ...projects.map((p) => ({ value: p.id, label: p.name })),
+                ...projects.map(projectChoice),
               ]}
               className="w-44 shrink-0"
             />

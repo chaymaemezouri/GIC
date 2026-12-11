@@ -16,6 +16,8 @@ import { FilePieceLinks } from '../lib/documentDisplay';
 type Archive = {
   id: string;
   registerNo?: string | null;
+  mailRef?: string | null;
+  kind?: string | null;
   date: string;
   subject: string;
   sender?: string | null;
@@ -43,7 +45,7 @@ export default function ArchiveDetailPage() {
   const [emailTo, setEmailTo] = useState('');
   const [emailBody, setEmailBody] = useState('');
   const [form, setForm] = useState({
-    registerNo: '', subject: '', sender: '', recipient: '', category: '', direction: 'entrant',
+    registerNo: '', mailRef: '', subject: '', sender: '', recipient: '', category: '', direction: 'entrant',
     date: new Date().toISOString().slice(0, 10), remark: '', accessCode: '',
   });
   const [openedCode, setOpenedCode] = useState('');
@@ -90,6 +92,7 @@ export default function ArchiveDetailPage() {
     if (entry && (location.state as { edit?: boolean } | null)?.edit) {
       setForm({
         registerNo: entry.registerNo || '',
+        mailRef: entry.mailRef || '',
         subject: entry.subject,
         sender: entry.sender || '',
         recipient: entry.recipient || '',
@@ -108,6 +111,7 @@ export default function ArchiveDetailPage() {
     if (!entry || (entry.locked && !openedCode)) return;
     setForm({
       registerNo: entry.registerNo || '',
+      mailRef: entry.mailRef || '',
       subject: entry.subject,
       sender: entry.sender || '',
       recipient: entry.recipient || '',
@@ -136,8 +140,10 @@ export default function ArchiveDetailPage() {
       if (editFile) {
         const fd = new FormData();
         Object.entries(payload).forEach(([k, v]) => {
+          if (k === 'mailRef') return;
           if (v) fd.append(k, v);
         });
+        if (entry?.kind === 'bureau') fd.append('mailRef', form.mailRef.trim());
         fd.append('file', editFile);
         await uploadForm(`/documents/archives/${id}`, fd, 'PUT');
       } else {
@@ -195,10 +201,13 @@ export default function ArchiveDetailPage() {
             label: t('tabs.informations'),
             hint: t('msg.printAllFields'),
             html: printFieldGrid([
-              [t('fields.registerNo'), entry.registerNo],
+              [entry.kind === 'bureau' ? t('fields.bureauPieceNo') : t('fields.registerNo'), entry.registerNo],
               [t('fields.date'), formatDate(entry.date)],
               [t('fields.subject'), entry.subject],
               [t('fields.direction'), directionText],
+              ...(entry.kind === 'bureau'
+                ? [[entry.direction === 'sortant' ? t('fields.exitReference') : t('fields.entryReference'), entry.mailRef] as [string, string | null | undefined]]
+                : []),
               [t('fields.sender'), entry.sender],
               [t('fields.recipient'), entry.recipient],
               [t('fields.category'), entry.category],
@@ -300,7 +309,13 @@ export default function ArchiveDetailPage() {
         {tab === 'infos' && (
           <div className="space-y-4 mt-1 text-[12px]">
             <div className="grid sm:grid-cols-2 gap-4">
-              <Info label={t('fields.registerNo')} value={entry!.registerNo || '—'} />
+              <Info label={entry!.kind === 'bureau' ? t('fields.bureauPieceNo') : t('fields.registerNo')} value={entry!.registerNo || '—'} />
+              {entry!.kind === 'bureau' && (
+                <Info
+                  label={isSortant ? t('fields.exitReference') : t('fields.entryReference')}
+                  value={entry!.mailRef || '—'}
+                />
+              )}
               <Info label={t('fields.date')} value={formatDate(entry!.date)} />
               <Info label={t('fields.sender')} value={entry!.sender || '—'} />
               <Info label={t('fields.recipient')} value={entry!.recipient || '—'} />
@@ -378,7 +393,11 @@ export default function ArchiveDetailPage() {
         footer={<><Btn variant="secondary" onClick={() => setEditOpen(false)}>{t('common.cancel')}</Btn><Btn form="edit-archive-form" type="submit">{t('common.save')}</Btn></>}
       >
         <form id="edit-archive-form" onSubmit={save} className="grid gap-3 sm:grid-cols-2">
-          <Input label={t('fields.registerNo')} value={form.registerNo} onChange={(e) => setForm({ ...form, registerNo: e.target.value })} />
+          {entry?.kind === 'bureau' ? (
+            <Input label={t('fields.bureauPieceNo')} value={form.registerNo} readOnly />
+          ) : (
+            <Input label={t('fields.registerNo')} value={form.registerNo} onChange={(e) => setForm({ ...form, registerNo: e.target.value })} />
+          )}
           <Input
             label={t('fields.accessCode')}
             type="password"
@@ -396,6 +415,14 @@ export default function ArchiveDetailPage() {
               <option value="sortant">{t('fields.outgoing')}</option>
             </Select>
           </div>
+          {entry?.kind === 'bureau' && (
+            <Input
+              className="sm:col-span-2"
+              label={form.direction === 'sortant' ? t('fields.exitReference') : t('fields.entryReference')}
+              value={form.mailRef}
+              onChange={(e) => setForm({ ...form, mailRef: e.target.value })}
+            />
+          )}
           <Input label={t('fields.category')} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
           <Input className="sm:col-span-2" label={t('fields.subject') + ' *'} required value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} />
           <Input label={t('fields.sender')} value={form.sender} onChange={(e) => setForm({ ...form, sender: e.target.value })} />

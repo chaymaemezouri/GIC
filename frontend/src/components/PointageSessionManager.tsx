@@ -8,7 +8,6 @@ import { api, formatDate, formatMad, type ApiError } from '../lib/api';
 import { escHtml } from '../lib/companyPrint';
 import { appAlert, appConfirm } from '../lib/dialog';
 import { printRows } from '../lib/listPrint';
-import { overtimeHoursFromPay, overtimePay } from '../lib/overtime';
 import { workforceDetailPathForCategory } from '../lib/workforceScope';
 import {
   Btn, Card, EmptyState, Input, KpiCard, MacActionBtn, MacSearch, MacSelect, Modal, StatusPill, TableWrap, Td, Th,
@@ -57,7 +56,7 @@ type SessionDetail = SessionSummary & {
   lines: SessionLine[];
 };
 
-type RowEdit = { days: string; dayRate: string; advance: string; overtimeHours: string };
+type RowEdit = { days: string; dayRate: string; advance: string; bonus: string };
 
 type SessionRow = { id: string; workforceId: string; worker: Worker; line: SessionLine | null };
 
@@ -453,39 +452,19 @@ export default function PointageSessionManager({
       days: fmtDays(line.dayValue ?? line.totalDay ?? 0),
       dayRate: String(line.dayRate ?? line.workforce.dailySalary ?? ''),
       advance: String(line.advance ?? 0),
-      overtimeHours: String(overtimeHoursFromPay(line.bonus ?? 0, line.dayRate ?? line.workforce.dailySalary ?? 0)),
+      bonus: String(line.bonus ?? 0),
     };
   }
 
   function pendingDefaults(workforceId: string): RowEdit {
     const w = workerPool.find((x) => x.id === workforceId) || workforce.find((x) => x.id === workforceId);
-    return { days: '1', dayRate: String(w?.dailySalary ?? ''), advance: '0', overtimeHours: '0' };
+    return { days: '1', dayRate: String(w?.dailySalary ?? ''), advance: '0', bonus: '0' };
   }
 
   function rowFor(workforceId: string): RowEdit {
     if (drafts[workforceId]) return drafts[workforceId];
     const line = detail?.lines.find((l) => l.workforceId === workforceId);
     return line ? lineDefaults(line) : pendingDefaults(workforceId);
-  }
-
-  function advanceCeiling(saved: number, sum: number) {
-    return Math.max(saved, sum);
-  }
-
-  function onAdvanceChange(raw: string, saved: number, sum: number) {
-    if (raw.trim() === '') return raw;
-    const n = Number(raw);
-    if (!Number.isFinite(n)) return raw;
-    const ceiling = advanceCeiling(saved, sum);
-    if (n > ceiling) return String(ceiling);
-    return raw;
-  }
-
-  function settleAdvance(raw: string, saved: number, sum: number) {
-    const n = Number(raw);
-    const ceiling = advanceCeiling(saved, sum);
-    const value = Number.isFinite(n) ? n : saved;
-    return String(Math.round(Math.min(Math.max(value, saved), ceiling) * 100) / 100);
   }
 
   function patchRow(workforceId: string, patch: Partial<RowEdit>) {
@@ -541,7 +520,7 @@ export default function PointageSessionManager({
       days += d;
       brut += d * rate;
       advances += num(e.advance);
-      bonuses += overtimePay(num(e.overtimeHours), rate);
+      bonuses += num(e.bonus);
     }
     return { days, brut, advances, bonuses };
   }, [rows, drafts, detail]);
@@ -606,7 +585,7 @@ export default function PointageSessionManager({
           workforceId: r.workforceId,
           dayValue: Math.min(1, num(e.days)),
           advance: num(e.advance),
-          overtimeHours: num(e.overtimeHours),
+          bonus: num(e.bonus),
           ...(validate ? { validated: true } : {}),
         };
       });
@@ -765,7 +744,7 @@ export default function PointageSessionManager({
     const days = (r: SessionRow) => num(rowFor(r.workforceId).days);
     const rate = (r: SessionRow) => workerRate(r.worker);
     const advance = (r: SessionRow) => num(rowFor(r.workforceId).advance);
-    const bonus = (r: SessionRow) => overtimePay(num(rowFor(r.workforceId).overtimeHours), rate(r));
+    const bonus = (r: SessionRow) => num(rowFor(r.workforceId).bonus);
     const sum = (list: SessionRow[], fn: (r: SessionRow) => number) => list.reduce((s, r) => s + fn(r), 0);
     const selected = rows.filter((r) => selection.isSelected(r.id));
     const sessionStatus = allValidated
@@ -785,8 +764,8 @@ export default function PointageSessionManager({
       ],
       columns: [
         { label: t('columns.worker'), value: (r) => `${r.worker.reference ? `${r.worker.reference} — ` : ''}${r.worker.firstName} ${r.worker.lastName}${r.worker.category ? ` (${r.worker.category})` : ''}` },
-        { label: t('fields.phone1'), value: (r) => r.worker.phone1, optional: true },
-        { label: t('fields.phone2'), value: (r) => r.worker.phone2, optional: true },
+        { label: t('fields.phone1'), value: (r) => r.worker.phone1 },
+        { label: t('fields.phone2'), value: (r) => r.worker.phone2 },
         { label: t('columns.days'), value: (r) => fmtDays(days(r)), align: 'right', total: (list) => fmtDays(sum(list, days)) },
         { label: t('columns.hours'), value: (r) => `${(days(r) * HOURS_PER_DAY).toFixed(1)} h`, align: 'right', total: (list) => `${(sum(list, days) * HOURS_PER_DAY).toFixed(1)} h` },
         { label: t('columns.dailyRateMad'), value: (r) => formatMad(rate(r)), align: 'right' },
@@ -1174,36 +1153,27 @@ export default function PointageSessionManager({
                           <Td mac className="mac-table-muted">{(d * HOURS_PER_DAY).toFixed(1)} h</Td>
                           <Td mac className="mac-table-muted">{formatMad(rate)}</Td>
                           <Td mac>
-                            {(() => {
-                              const saved = r.line?.advance ?? 0;
-                              const sum = Math.round(d * rate * 100) / 100;
-                              return (
-                                <input
-                                  className={cellClass(locked)}
-                                  type="number"
-                                  min={saved}
-                                  max={advanceCeiling(saved, sum)}
-                                  step="0.01"
-                                  readOnly={locked}
-                                  value={e.advance}
-                                  onChange={(ev) => patchRow(r.workforceId, { advance: onAdvanceChange(ev.target.value, saved, sum) })}
-                                  onBlur={(ev) => patchRow(r.workforceId, { advance: settleAdvance(ev.currentTarget.value, saved, sum) })}
-                                />
-                              );
-                            })()}
+                            <input
+                              className={cellClass(locked)}
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              readOnly={locked}
+                              value={e.advance}
+                              onChange={(ev) => patchRow(r.workforceId, { advance: ev.target.value })}
+                            />
                           </Td>
                           <Td mac>
                             <input
-                              className={cellClass(locked, 'w-16')}
+                              className={cellClass(locked, 'w-24')}
                               type="number"
                               min={0}
-                              step={1}
+                              step="0.01"
                               readOnly={locked}
                               title={t('msg.overtimeFormula')}
-                              value={e.overtimeHours}
-                              onChange={(ev) => patchRow(r.workforceId, { overtimeHours: ev.target.value })}
+                              value={e.bonus}
+                              onChange={(ev) => patchRow(r.workforceId, { bonus: ev.target.value })}
                             />
-                            <span className="mt-0.5 block text-[10px] text-gic-muted">{formatMad(overtimePay(num(e.overtimeHours), rate))}</span>
                           </Td>
                           <Td mac>
                             {locked ? (

@@ -1,6 +1,8 @@
+import { useEffect, useState } from 'react';
 import { useI18n } from '../i18n/I18nContext';
 import { occupancyForDeal, propertyDealOf } from '../lib/propertyDeal';
-import { uploadDocument, uploadForm } from '../lib/api';
+import { propertyHierarchyPath } from '../lib/propertyHierarchy';
+import { fetchProjectList, fetchPropertyList, uploadDocument, uploadForm } from '../lib/api';
 import { DocumentFileActions } from './DocumentScanner';
 import { Input, MacSelect, Select, Textarea } from './ui';
 import { ClientFormPicker } from './ClientFormPicker';
@@ -161,6 +163,24 @@ export async function attachSaleCreateFiles(
   }
 }
 
+export type SalePropertyOption = {
+  id: string;
+  reference: string;
+  name: string;
+  status: string;
+  type?: string;
+  paymentPlan?: string | null;
+  price?: number | null;
+  projectId?: string | null;
+  project?: { id?: string; name?: string | null } | null;
+  floor?: Parameters<typeof propertyHierarchyPath>[0];
+};
+
+function propertyOptionLabel(property: SalePropertyOption) {
+  const hierarchy = propertyHierarchyPath(property.floor);
+  return hierarchy ? `${property.name} — ${hierarchy}` : property.name;
+}
+
 export function SaleFormFields({
   form,
   setForm,
@@ -168,18 +188,61 @@ export function SaleFormFields({
   editMode,
   lockPropertyId,
   lockedPropertyLabel,
+  fixedProjectId,
+  fixedProjectName,
 }: {
   form: SaleFormData;
   setForm: (f: SaleFormData) => void;
   clients: { id: string; reference: string; firstName: string; lastName: string }[];
-  properties: { id: string; reference: string; name: string; status: string; type?: string; paymentPlan?: string | null; price?: number | null }[];
+  properties: SalePropertyOption[];
   editMode?: boolean;
   lockPropertyId?: string;
   lockedPropertyLabel?: string;
+  /** Projet déjà connu (fiche projet) : la liste des biens reste celle de ce projet. */
+  fixedProjectId?: string;
+  fixedProjectName?: string;
 }) {
   const { t } = useI18n();
+  const [projectId, setProjectId] = useState(fixedProjectId || '');
+  const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
+  const [projectProperties, setProjectProperties] = useState<SalePropertyOption[] | null>(null);
+
+  useEffect(() => {
+    if (fixedProjectId) setProjectId(fixedProjectId);
+  }, [fixedProjectId]);
+
+  useEffect(() => {
+    if (editMode) return;
+    fetchProjectList<{ id: string; name: string }>({ limit: 500, sort: 'name' })
+      .then((rows) => setProjects([...rows].sort((a, b) => a.name.localeCompare(b.name, 'fr'))))
+      .catch(() => setProjects([]));
+  }, [editMode]);
+
+  useEffect(() => {
+    if (editMode || !projectId) {
+      setProjectProperties(null);
+      return;
+    }
+    let cancelled = false;
+    fetchPropertyList<SalePropertyOption>({ projectId, limit: 500, sort: 'name' })
+      .then((rows) => { if (!cancelled) setProjectProperties(rows); })
+      .catch(() => { if (!cancelled) setProjectProperties([]); });
+    return () => { cancelled = true; };
+  }, [editMode, projectId]);
+
+  const projectChoices = projects.some((project) => project.id === projectId) || !projectId
+    ? projects
+    : [{ id: projectId, name: fixedProjectName || projectId }, ...projects];
+
+  function chooseProject(next: string) {
+    if (fixedProjectId) return;
+    setProjectId(next);
+    if (form.propertyId) setForm({ ...form, propertyId: '' });
+  }
+
   function applyPropertyDefaults(propertyId: string) {
-    const p = properties.find((x) => x.id === propertyId);
+    const source = projectProperties || properties;
+    const p = source.find((x) => x.id === propertyId) || properties.find((x) => x.id === propertyId);
     setForm({
       ...form,
       propertyId,
@@ -187,6 +250,13 @@ export function SaleFormFields({
       ...(p?.price != null && !form.salePrice ? { salePrice: String(p.price) } : {}),
     });
   }
+
+  const catalog = (projectId && projectProperties ? projectProperties : properties).filter((p) => {
+    if (!(p.status === 'disponible' || p.status === 'réservé' || p.id === form.propertyId)) return false;
+    if (propertyDealOf(p) !== 'vente') return false;
+    const owner = p.projectId || p.project?.id || '';
+    return !projectId || !owner || owner === projectId;
+  });
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       {!editMode && (
@@ -204,6 +274,20 @@ export function SaleFormFields({
               })}
             />
           </div>
+          <Select
+            className="sm:col-span-2"
+            label={`${t('fields.project')} *`}
+            searchable={false}
+            required={!lockPropertyId}
+            disabled={!!fixedProjectId}
+            value={projectId}
+            onChange={(e) => chooseProject(e.target.value)}
+          >
+            <option value="">{t('fields.selectProject')}</option>
+            {projectChoices.map((project) => (
+              <option key={project.id} value={project.id}>{project.name}</option>
+            ))}
+          </Select>
           {lockPropertyId ? (
             <div className="sm:col-span-2">
               <p className="mb-1 text-[11px] font-medium text-gic-muted">{t('fields.property')}</p>
@@ -216,16 +300,15 @@ export function SaleFormFields({
               required
               searchable
               menuZIndex={280}
-              placeholder={t('fields.selectProperty')}
+              placeholder={projectId ? t('fields.selectProperty') : t('fields.selectProject')}
               value={form.propertyId}
               onChange={applyPropertyDefaults}
-              options={properties.filter((p) => {
-                if (!(p.status === 'disponible' || p.status === 'réservé' || p.id === form.propertyId)) return false;
-                return propertyDealOf(p) === 'vente';
-              }).map((p) => ({
+              options={[...(projectId ? catalog : [])]
+                .sort((a, b) => a.name.localeCompare(b.name, 'fr', { numeric: true }))
+                .map((p) => ({
                 value: p.id,
-                label: p.name,
-                keywords: p.reference,
+                label: propertyOptionLabel(p),
+                keywords: [p.reference, propertyHierarchyPath(p.floor)].filter(Boolean).join(' '),
               }))}
             />
           )}

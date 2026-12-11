@@ -7,7 +7,7 @@ import { BankAccountField } from './BankAccountField';
 import { Btn, Input, MacActionBtn, Select } from './ui';
 import { PhoneField } from './PhoneField';
 
-export type SubPayment = { id: string; amount: number; kind: string; paymentMode?: string | null; date: string; remark?: string | null };
+export type SubPayment = { id: string; amount: number; kind: string; paymentMode?: string | null; date: string; remark?: string | null; reference?: string | null };
 export type StFollowRow = { id: string; label: string; percent: number; validated?: boolean };
 export type TaskSubcontract = {
   id: string;
@@ -382,6 +382,7 @@ export function PaymentBox({
   const [kind, setKind] = useState('avance');
   const [mode, setMode] = useState('virement');
   const [accountId, setAccountId] = useState('');
+  const [operationNo, setOperationNo] = useState('');
   const paidAll = Number(contract.paidAmount || 0);
   const cap = Number(contract.amount || 0);
   const left = Math.round(Math.max(0, cap - paidAll) * 100) / 100;
@@ -401,6 +402,7 @@ export function PaymentBox({
     setAmount('');
     setKind('avance');
     setMode('virement');
+    setOperationNo('');
   }
 
   function changeKind(next: string) {
@@ -416,6 +418,7 @@ export function PaymentBox({
     setAmount(String(Math.round(Number(pay.amount) * 100) / 100));
     setKind(pay.kind || 'avance');
     setMode(pay.paymentMode || 'virement');
+    setOperationNo(pay.reference || '');
   }
 
   async function savePay() {
@@ -434,6 +437,7 @@ export function PaymentBox({
             kind,
             paymentMode: mode,
             cashAccountId: accountId,
+            reference: operationNo.trim() || null,
             phaseLabel: phaseLabel || undefined,
           }),
         },
@@ -496,7 +500,7 @@ export function PaymentBox({
           <li className="text-gic-muted">{t('detail.stNoAdvanceYet')}</li>
         ) : history.map((pay) => (
           <li key={pay.id} className="flex items-center justify-between gap-2">
-            <span>{formatDate(pay.date)} · {kindText(pay.kind)}{pay.paymentMode ? ` · ${pay.paymentMode}` : ''}</span>
+            <span>{formatDate(pay.date)} · {kindText(pay.kind)}{pay.paymentMode ? ` · ${pay.paymentMode}` : ''}{pay.reference ? ` · ${pay.reference}` : ''}</span>
             <span className="flex items-center gap-0.5">
               <span className="font-medium">{formatMad(pay.amount)}</span>
               {contract.chantierId && (
@@ -528,6 +532,7 @@ export function PaymentBox({
             <option value="cheque">{t('fields.modeCheck')}</option>
             <option value="versement">{t('fields.modeVersement')}</option>
           </Select>
+          <Input label={t('fields.operationNo')} value={operationNo} onChange={(e) => setOperationNo(e.target.value)} />
           <Select label={t('detail.stPayKind')} value={kind} onChange={(e) => changeKind(e.target.value)}>
             <option value="avance">{t('columns.advance')}</option>
             <option value="solde">{t('detail.stKindTotal')}</option>

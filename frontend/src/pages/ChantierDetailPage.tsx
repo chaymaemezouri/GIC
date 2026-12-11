@@ -52,10 +52,12 @@ function isPurchaseSettled(status?: string | null) {
 
 function chefDisplayName(chantier: {
   managerName?: string | null;
+  managerStaff?: { firstName?: string; lastName?: string } | null;
   managerUser?: { firstName?: string; lastName?: string } | null;
 }) {
+  const staff = `${chantier.managerStaff?.firstName || ''} ${chantier.managerStaff?.lastName || ''}`.trim();
   const account = `${chantier.managerUser?.firstName || ''} ${chantier.managerUser?.lastName || ''}`.trim();
-  return account || chantier.managerName || '—';
+  return staff || account || chantier.managerName || '—';
 }
 
 export default function ChantierDetailPage() {
@@ -310,7 +312,7 @@ export default function ChantierDetailPage() {
           startDate: form.startDate || null,
           endDate: form.endDate || null,
           managerName: form.managerName || null,
-          managerUserId: form.managerUserId || null,
+          managerStaffId: form.managerStaffId || null,
           workerCount: Number(form.workerCount || 0),
           remark: form.remark || null,
           status: form.status,
@@ -442,6 +444,22 @@ export default function ChantierDetailPage() {
     const workers = chantier.assignments || [];
     const purchases = chantier.purchases || [];
     const documents = chantier.documents || [];
+    const subcontractors = chantier.subcontractors || [];
+    const labeled = (group: 'status' | 'payment' | 'delivery', value?: string | null) => {
+      if (!value) return '';
+      const key = `purchase.${group}.${value}`;
+      const label = t(key);
+      return label === key ? value : label;
+    };
+    const purchaseKind = (value?: string | null) => {
+      if (value === 'outil') return t('nav.purchaseTools');
+      if (value === 'materiel') return t('nav.purchaseMaterial');
+      if (value === 'engin') return t('nav.purchaseEngins');
+      if (value === 'marchandise') return t('nav.purchaseGoods');
+      return value || '';
+    };
+    const purchaseTotal = purchases.reduce((sum: number, row: { totalPrice?: number }) => sum + Number(row.totalPrice || 0), 0);
+    const purchasePaid = purchases.reduce((sum: number, row: { paidAmount?: number }) => sum + Number(row.paidAmount || 0), 0);
     requestPrintChoice({
       title: `Chantier ${chantier.name}`,
       projectId: chantier.projectId || chantier.project?.id,
@@ -457,9 +475,14 @@ export default function ChantierDetailPage() {
             [t('fields.coordX'), chantier.coordX],
             [t('fields.coordY'), chantier.coordY],
             [t('fields.siteManagerAccount'), chefDisplayName(chantier)],
+            [t('fields.startDate'), chantier.startDate ? formatDate(chantier.startDate) : ''],
+            [t('fields.endDatePlanned'), chantier.endDate ? formatDate(chantier.endDate) : ''],
             [t('nav.progress'), `${Math.round(chantier.progressPct || 0)} %`],
             [t('fields.status'), chantier.status],
             [t('fields.project'), chantier.project?.name],
+            [t('fields.budgetPurchases'), chantier.budgetAchats ? formatMad(chantier.budgetAchats) : ''],
+            [t('fields.workerCount'), chantier.workerCount],
+            [t('fields.remark'), chantier.remark],
           ]),
         },
         {
@@ -467,11 +490,19 @@ export default function ChantierDetailPage() {
           label: t('nav.workforce'),
           hint: t('msg.printLines', { count: workers.length }),
           html: printTable(
-            [t('columns.name'), t('columns.category'), t('columns.site')],
-            workers.map((a: { workforce?: { firstName?: string; lastName?: string; category?: string } }) => [
+            [t('columns.name'), t('fields.phone1'), t('columns.category'), t('fields.function'), t('columns.tranche'), t('fields.startDate')],
+            workers.map((a: {
+              functionRole?: string | null;
+              tranche?: string | null;
+              startDate?: string | null;
+              workforce?: { firstName?: string; lastName?: string; category?: string; phone1?: string | null; phone2?: string | null };
+            }) => [
               `${a.workforce?.firstName || ''} ${a.workforce?.lastName || ''}`.trim(),
+              [a.workforce?.phone1, a.workforce?.phone2].filter(Boolean).join(' · '),
               a.workforce?.category,
-              chantier.name,
+              a.functionRole,
+              a.tranche,
+              a.startDate ? formatDate(a.startDate) : '',
             ]),
             t('msg.noData'),
           ),
@@ -481,18 +512,92 @@ export default function ChantierDetailPage() {
           label: t('nav.purchases'),
           hint: t('msg.printLines', { count: purchases.length }),
           html: printTable(
-            [t('columns.ref'), t('columns.name'), t('columns.status')],
-            purchases.map((p: { reference?: string; supplier?: { companyName?: string }; status?: string }) => [p.reference, p.supplier?.companyName, p.status]),
+            [
+              t('columns.ref'),
+              t('columns.date'),
+              t('fields.type'),
+              t('columns.designation'),
+              t('columns.supplier'),
+              t('columns.tranche'),
+              t('purchase.fields.totalTtc'),
+              t('purchase.analytics.paid'),
+              t('purchase.fields.remaining'),
+              t('purchase.list.payment'),
+              t('purchase.list.delivery'),
+              t('columns.status'),
+            ],
+            purchases.map((p: {
+              reference?: string;
+              date?: string;
+              purchaseType?: string | null;
+              designation?: string;
+              tranche?: string | null;
+              totalPrice?: number;
+              paidAmount?: number;
+              paymentStatus?: string;
+              deliveryStatus?: string;
+              status?: string;
+              supplier?: { companyName?: string };
+            }) => {
+              const remaining = Number(p.totalPrice || 0) - Number(p.paidAmount || 0);
+              return [
+                p.reference,
+                p.date ? formatDate(p.date) : '',
+                purchaseKind(p.purchaseType),
+                p.designation,
+                p.supplier?.companyName,
+                p.tranche,
+                formatMad(p.totalPrice || 0),
+                formatMad(p.paidAmount || 0),
+                formatMad(remaining),
+                labeled('payment', p.paymentStatus),
+                labeled('delivery', p.deliveryStatus),
+                labeled('status', p.status),
+              ];
+            }),
+            t('msg.noData'),
+          ) + (purchases.length
+            ? `<p><strong>${t('fields.purchaseTotal')} :</strong> ${formatMad(purchaseTotal)} · <strong>${t('purchase.analytics.paid')} :</strong> ${formatMad(purchasePaid)} · <strong>${t('purchase.fields.remaining')} :</strong> ${formatMad(purchaseTotal - purchasePaid)}</p>`
+            : ''),
+        },
+        ...(subcontractors.length ? [{
+          id: 'entreprises',
+          label: t('nav.companies'),
+          hint: t('msg.printLines', { count: subcontractors.length }),
+          html: printTable(
+            [t('columns.name'), t('fields.corpsEtat'), t('columns.amount'), t('purchase.analytics.paid'), t('detail.stAmountDue'), t('nav.progress'), t('columns.status')],
+            subcontractors.map((row: {
+              companyName?: string;
+              corpsEtat?: string | null;
+              amount?: number | null;
+              paidAmount?: number | null;
+              progressPct?: number | null;
+              status?: string | null;
+            }) => [
+              row.companyName,
+              row.corpsEtat,
+              formatMad(row.amount || 0),
+              formatMad(row.paidAmount || 0),
+              formatMad(Math.max(0, Number(row.amount || 0) - Number(row.paidAmount || 0))),
+              `${Math.round(Number(row.progressPct || 0))} %`,
+              row.status,
+            ]),
             t('msg.noData'),
           ),
-        },
+        }] : []),
         {
           id: 'documents',
           label: t('tabs.documents'),
           hint: t('msg.printLines', { count: documents.length }),
           html: printTable(
-            [t('columns.name'), t('columns.category')],
-            documents.map((d: { name?: string; category?: string }) => [d.name, d.category]),
+            [t('columns.name'), t('columns.category'), t('columns.date'), t('fields.expiry'), t('docs.docsFees')],
+            documents.map((d: { name?: string; category?: string; createdAt?: string; expiresAt?: string | null; feeAmount?: number | null }) => [
+              d.name,
+              d.category,
+              d.createdAt ? formatDate(d.createdAt) : '',
+              d.expiresAt ? formatDate(d.expiresAt) : '',
+              d.feeAmount ? formatMad(d.feeAmount) : '',
+            ]),
             t('msg.noData'),
           ),
         },
@@ -560,7 +665,8 @@ export default function ChantierDetailPage() {
   const missions = chantier.missions || [];
   const images = chantier.images || [];
   const docsFeesTotal = documents.reduce((s: number, d: any) => s + Number(d.feeAmount || 0), 0);
-  const budgetSpent = purchaseSettledTotal + docsFeesTotal;
+  const subcontractPaid = (chantier.subcontractors || []).reduce((s: number, row: { paidAmount?: number | null }) => s + Number(row.paidAmount || 0), 0);
+  const budgetSpent = purchaseSettledTotal + docsFeesTotal + subcontractPaid;
   const budgetRemaining = Math.max(0, budgetGlobal - budgetSpent);
   const budgetOverrun = budgetSpent > budgetGlobal && budgetGlobal > 0;
 

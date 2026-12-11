@@ -9,6 +9,7 @@ import {
 import {
   api, downloadCsv, downloadExcel, fetchChantierList, fetchWorkforceList, formatDate, formatMad, type PaginatedResponse,
 } from '../lib/api';
+import { chantierChoice, personChoice } from '../lib/filterChoice';
 import {
   Btn, Card, EmptyState, KpiCard, MacActionBtn, MacDateInput, MacSelect,
   Modal, PageHeader, Pagination, StatusPill, TableWrap, MacToolbarTabs, Td, Th,
@@ -22,7 +23,6 @@ import {
 import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection';
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useI18n } from '../i18n/I18nContext';
-import { overtimeHoursFromPay, overtimePay } from '../lib/overtime';
 import PointageSessionManager from '../components/PointageSessionManager';
 import PointageWorkerSummary from '../components/PointageWorkerSummary';
 import { UsagePanel } from '../components/engins/Logs';
@@ -47,7 +47,7 @@ type Stats = { total: number; validated: number; pending: number; totalDays: num
 type Tab = 'gestion' | 'synthese' | 'historique';
 const TABS: Tab[] = ['gestion', 'synthese', 'historique'];
 type SortOrder = 'asc' | 'desc';
-type PointageRowEdit = { days: string; dayRate: string; advance: string; overtimeHours: string };
+type PointageRowEdit = { days: string; dayRate: string; advance: string; bonus: string };
 
 const PAGE_SIZE = 20;
 const HOURS_PER_DAY = 8;
@@ -301,7 +301,7 @@ export default function PointagePage() {
       days: formatDays(p.dayValue ?? p.totalDay ?? 0),
       dayRate: String(p.dayRate ?? p.workforce.dailySalary ?? ''),
       advance: String(p.advance ?? 0),
-      overtimeHours: String(overtimeHoursFromPay(p.bonus ?? 0, p.dayRate ?? p.workforce.dailySalary ?? 0)),
+      bonus: String(p.bonus ?? 0),
     };
   }
 
@@ -334,7 +334,7 @@ export default function PointagePage() {
         body: JSON.stringify({
           dayValue: histRowTotalDay(p),
           advance: Number(r.advance) || 0,
-          overtimeHours: Number(r.overtimeHours) || 0,
+          bonus: Number(r.bonus) || 0,
           validated,
           chantierId: p.chantier.id,
         }),
@@ -405,8 +405,8 @@ export default function PointagePage() {
       columns: [
         { label: t('columns.date'), value: (p) => formatDate(p.date) },
         { label: t('columns.worker'), value: (p) => `${p.workforce.firstName} ${p.workforce.lastName}` },
-        { label: t('fields.phone1'), value: (p) => p.workforce.phone1, optional: true },
-        { label: t('fields.phone2'), value: (p) => p.workforce.phone2, optional: true },
+        { label: t('fields.phone1'), value: (p) => p.workforce.phone1 },
+        { label: t('fields.phone2'), value: (p) => p.workforce.phone2 },
         { label: t('columns.chantier'), value: (p) => p.chantier?.name },
         { label: t('columns.days'), value: (p) => formatDays(pointageDays(p)), align: 'right', total: (rows) => formatDays(rows.reduce((s, p) => s + pointageDays(p), 0)) },
         { label: t('columns.hours'), value: (p) => (pointageDays(p) * HOURS_PER_DAY).toFixed(1), align: 'right' },
@@ -596,6 +596,7 @@ export default function PointagePage() {
                   className="w-36 shrink-0"
                 />
                 <MacSelect
+                  searchable
                   value={histChantier}
                   onChange={(v) => {
                     setHistChantier(v);
@@ -603,7 +604,7 @@ export default function PointagePage() {
                   }}
                   options={[
                     { value: '', label: t('msg.allSitesShort') },
-                    ...chantiers.map((c) => ({ value: c.id, label: c.name })),
+                    ...chantiers.map(chantierChoice),
                   ]}
                   className="w-44 shrink-0"
                 />
@@ -619,16 +620,14 @@ export default function PointagePage() {
                   />
                 )}
                 <MacSelect
+                  searchable
                   value={histWorker}
                   onChange={setHistWorker}
                   options={[
                     { value: '', label: t('msg.allWorkers') },
                     ...workforce
                       .filter((w) => String(w.salaryPeriod || '').toLowerCase() !== 'mois')
-                      .map((w) => ({
-                      value: w.id,
-                      label: `${w.firstName} ${w.lastName}`.trim(),
-                    })),
+                      .map((w) => personChoice(w)),
                   ]}
                   className="w-52 shrink-0"
                 />
@@ -781,15 +780,12 @@ export default function PointagePage() {
                           className={cellInputClass(locked)}
                           type="number"
                           min={0}
-                          step={1}
                           readOnly={locked}
                           title={t('msg.overtimeFormula')}
-                          value={hr.overtimeHours}
-                          onChange={(e) => setHistRow(p.id, { overtimeHours: e.target.value }, p)}
+                          step="0.01"
+                          value={hr.bonus}
+                          onChange={(e) => setHistRow(p.id, { bonus: e.target.value }, p)}
                         />
-                        <span className="mt-0.5 block text-[10px] text-gic-muted">
-                          {formatMad(overtimePay(Number(hr.overtimeHours) || 0, (p.dayRate ?? p.workforce.dailySalary) || 0))}
-                        </span>
                       </Td>
                       <Td mac>
                         <StatusPill status={p.validated ? 'validé' : 'brouillon'} quiet />

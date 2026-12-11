@@ -26,6 +26,7 @@ type Reconnu = {
   identityNumber?: string | null;
   phone1?: string;
   phone2?: string;
+  address?: string | null;
   relation?: string;
   isActive?: boolean;
   _count?: { movements: number };
@@ -175,8 +176,9 @@ export default function ReconnusPage() {
         { label: t('columns.name'), value: (r) => `${r.firstName} ${r.lastName}` },
         { label: t('columns.cin'), value: (r) => r.identityNumber },
         { label: t('columns.relation'), value: (r) => r.relation },
-        { label: t('fields.phone1'), value: (r) => r.phone1, optional: true },
-        { label: t('fields.phone2'), value: (r) => r.phone2, optional: true },
+        { label: t('fields.phone1'), value: (r) => r.phone1 },
+        { label: t('fields.phone2'), value: (r) => r.phone2 },
+        { label: t('fields.address'), value: (r) => r.address },
         { label: t('columns.movements'), value: (r) => r._count?.movements ?? 0, align: 'right' },
         { label: t('columns.status'), value: (r) => (r.isActive === false ? t('status.inactive') : t('status.active')) },
       ],

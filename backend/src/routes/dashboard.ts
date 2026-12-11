@@ -12,6 +12,8 @@ type CallPerson = {
   lastName: string;
   phone1: string | null;
   phone2: string | null;
+  email?: string | null;
+  identityNumber?: string | null;
 };
 
 function roundMad(value: number) {
@@ -71,7 +73,7 @@ async function overdueCalls(projectId: string) {
           select: {
             id: true,
             reference: true,
-            client: { select: { id: true, firstName: true, lastName: true, phone1: true, phone2: true } },
+            client: { select: { id: true, firstName: true, lastName: true, phone1: true, phone2: true, email: true, identityNumber: true } },
             property: {
               select: {
                 name: true,
@@ -97,7 +99,7 @@ async function overdueCalls(projectId: string) {
           select: {
             id: true,
             reference: true,
-            client: { select: { id: true, firstName: true, lastName: true, phone1: true, phone2: true } },
+            client: { select: { id: true, firstName: true, lastName: true, phone1: true, phone2: true, email: true, identityNumber: true } },
             property: {
               select: {
                 name: true,
@@ -123,7 +125,7 @@ async function overdueCalls(projectId: string) {
   const partyPhones = partyIds.length
     ? await prisma.client.findMany({
         where: { id: { in: [...new Set(partyIds)] } },
-        select: { id: true, phone1: true, phone2: true },
+        select: { id: true, phone1: true, phone2: true, email: true, identityNumber: true },
       })
     : [];
   const phoneById = new Map(partyPhones.map((person) => [person.id, person]));
@@ -137,7 +139,7 @@ async function overdueCalls(projectId: string) {
     push(client);
     for (const person of coClients) {
       const phones = phoneById.get(person.id);
-      push({ ...person, phone1: phones?.phone1 || null, phone2: phones?.phone2 || null });
+      push({ ...person, phone1: phones?.phone1 || null, phone2: phones?.phone2 || null, email: phones?.email || null, identityNumber: phones?.identityNumber || null });
     }
     return people;
   }

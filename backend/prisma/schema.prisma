@@ -62,6 +62,7 @@ model InternalStaff {
   isActive         Boolean  @default(true)
   userId           String?  @unique
   user             User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  managedChantiers Chantier[]
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
   documents        InternalStaffDocument[]
@@ -880,6 +881,8 @@ model Chantier {
   photo        String?
   managerUserId String?
   managerUser  User?    @relation(fields: [managerUserId], references: [id])
+  managerStaffId String?
+  managerStaff InternalStaff? @relation(fields: [managerStaffId], references: [id], onDelete: SetNull)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   purchases    Purchase[]
@@ -997,7 +1000,7 @@ model SubcontractorPayment {
   kind            String   @default("avance")
   paymentMode     String?
   cashAccountId   String?
-  /// Référence du règlement (chèque, virement…)
+  /// N° d'opération du règlement
   reference       String?
   date            DateTime @default(now())
   remark          String?
@@ -1464,6 +1467,8 @@ model ArchiveEntry {
   recipient   String?
   category    String?
   direction   String?  @default("entrant")
+  /// Référence d'entrée (arrivée) ou de sortie (départ), saisie à l'enregistrement
+  mailRef     String?
   /// papier | bureau | reponse — les anciennes lignes restent « bureau »
   kind        String?  @default("bureau")
   /// Code facultatif de 6 chiffres
@@ -1603,6 +1608,32 @@ model CompanySettings {
   bankLetterIntro  String   @default("Madame, Monsieur,\n\nNous vous prions de bien vouloir procéder au virement des salaires au profit des bénéficiaires dont la liste figure ci-après, selon les coordonnées bancaires (CIN et RIB) indiquées pour chacun.\n\nNous vous remercions de l'attention que vous porterez à la présente demande.\n\nCordialement,")
   bankLetterFooter String?
   updatedAt        DateTime @updatedAt
+}
+
+model Appointment {
+  id                  String    @id @default(cuid())
+  workspaceId         String    @default("demo")
+  title               String
+  startsAt            DateTime
+  endsAt              DateTime?
+  /// planifie | effectue | annule
+  status              String    @default("planifie")
+  clientId            String?
+  contactName         String?
+  phone               String?
+  email               String?
+  /// email | whatsapp
+  channel             String    @default("email")
+  /// Rappel à envoyer avant le rendez-vous
+  notify              Boolean   @default(false)
+  remindBeforeMinutes Int       @default(60)
+  place               String?
+  note                String?
+  reminderSentAt      DateTime?
+  /// envoye | simule | echec
+  reminderStatus      String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 }
 
 model SupplierDocument {

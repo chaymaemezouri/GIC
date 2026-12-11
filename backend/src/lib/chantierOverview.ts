@@ -33,6 +33,7 @@ export function buildChantierOverview(chantier: {
   personnelCount?: number;
   /** Coût réel Engins & Matériels imputé au chantier */
   costEngins?: number;
+  subcontractors?: { amount?: number | null; paidAmount?: number | null }[];
 }) {
   const purchases = chantier.purchases || [];
   const progress = chantier.progress || [];
@@ -44,7 +45,10 @@ export function buildChantierOverview(chantier: {
     .reduce((s, p) => s + Number(p.totalPrice || 0), 0);
   const docsFees = documents.reduce((s, d) => s + Number(d.feeAmount || 0), 0);
   const depenseEngins = Math.round(Number(chantier.costEngins || 0) * 100) / 100;
-  const depense = depenseAchats + docsFees + depenseEngins;
+  const subcontractors = chantier.subcontractors || [];
+  const subcontractCommitted = subcontractors.reduce((s, row) => s + Number(row.amount || 0), 0);
+  const subcontractPaid = subcontractors.reduce((s, row) => s + Number(row.paidAmount || 0), 0);
+  const depense = depenseAchats + docsFees + depenseEngins + subcontractPaid;
   const estimatedBudget = Math.round(depenseAchats * 1.55) || 0;
   const budgetAchats = chantier.budgetAchats != null ? Number(chantier.budgetAchats) : estimatedBudget;
   const achatsOuverts = purchases.filter((p) => (OPEN_STATUSES as string[]).includes(p.status)).length;
@@ -214,6 +218,8 @@ export function buildChantierOverview(chantier: {
       alertes: alerts.length,
       costMO: Number(chantier.costMO || 0),
       cnssNonDeclare: Number(chantier.cnssNonDeclare || 0),
+      subcontractPaid: Math.round(subcontractPaid * 100) / 100,
+      subcontractDue: Math.round(Math.max(0, subcontractCommitted - subcontractPaid) * 100) / 100,
       budgetTotal: budgetAchats + Number(chantier.costMO || 0),
     },
     structure,

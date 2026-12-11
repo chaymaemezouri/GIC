@@ -11,15 +11,25 @@ import { uploadDir } from '../lib/uploadPaths.js';
 import { sendEmail } from '../lib/email.js';
 import { logConversation } from '../lib/conversations.js';
 import { sendExcel } from '../lib/exportExcel.js';
+import { printStampText } from '../lib/companyPrintShell.js';
 import {
   parseOptionalDate,
   parseOptionalFee,
 } from '../lib/documentFees.js';
 import { entityForeignKey, entityTypeVariants } from '../lib/documentEntity.js';
+import { nextReference } from '../lib/references.js';
 
 const router = Router();
 router.use(requireAuth);
 router.use(requirePermission);
+
+function withDownloadStamp(rows: Record<string, unknown>[]) {
+  const stamp = printStampText();
+  if (!rows.length) return [{ Mention: stamp }];
+  const keys = Object.keys(rows[0]);
+  const blank = Object.fromEntries(keys.map((key) => [key, '']));
+  return [...rows, { ...blank, [keys[0]]: stamp }];
+}
 
 router.get('/checklist', async (req, res) => {
   const entityType = String(req.query.entityType || '').trim();
@@ -155,9 +165,11 @@ function archiveCodeMatches(stored: string, given: string) {
   return stored === hashArchiveCode(given);
 }
 
+type ArchiveExtra = { kind: string; accessCode: string | null; mailRef: string | null };
+
 function presentArchive<T extends { filePath?: string | null; remark?: string | null }>(
   item: T,
-  extra?: { kind: string; accessCode: string | null },
+  extra?: ArchiveExtra,
   unlocked = false,
 ) {
   const locked = Boolean(extra?.accessCode);
@@ -165,6 +177,7 @@ function presentArchive<T extends { filePath?: string | null; remark?: string | 
   return {
     ...item,
     kind: extra?.kind || 'bureau',
+    mailRef: extra?.mailRef || null,
     locked,
     filePath: hidden ? null : item.filePath ?? null,
     remark: hidden ? null : item.remark ?? null,
@@ -172,19 +185,47 @@ function presentArchive<T extends { filePath?: string | null; remark?: string | 
 }
 
 async function archiveExtraByIds(ids: string[]) {
-  const map = new Map<string, { kind: string; accessCode: string | null }>();
+  const map = new Map<string, ArchiveExtra>();
   if (!ids.length) return map;
-  const rows = await prisma.$queryRawUnsafe<{ id: string; kind: string | null; accessCode: string | null }[]>(
-    `SELECT id, kind, accessCode FROM ArchiveEntry WHERE id IN (${ids.map(() => '?').join(',')})`,
-    ...ids,
-  );
-  for (const row of rows) map.set(row.id, { kind: row.kind || 'bureau', accessCode: row.accessCode || null });
+  const marks = ids.map(() => '?').join(',');
+  let rows: { id: string; kind: string | null; accessCode: string | null; mailRef?: string | null }[];
+  try {
+    rows = await prisma.$queryRawUnsafe(
+      `SELECT id, kind, accessCode, mailRef FROM ArchiveEntry WHERE id IN (${marks})`,
+      ...ids,
+    );
+  } catch {
+    rows = await prisma.$queryRawUnsafe(
+      `SELECT id, kind, accessCode FROM ArchiveEntry WHERE id IN (${marks})`,
+      ...ids,
+    );
+  }
+  for (const row of rows) {
+    map.set(row.id, { kind: row.kind || 'bureau', accessCode: row.accessCode || null, mailRef: row.mailRef || null });
+  }
   return map;
+}
+
+async function writeMailRef(id: string, mailRef: string | null) {
+  await prisma.$executeRawUnsafe('UPDATE ArchiveEntry SET mailRef = ? WHERE id = ?', mailRef, id);
+}
+
+async function idsMatchingMailRef(q: string) {
+  if (!q) return [];
+  try {
+    const rows = await prisma.$queryRawUnsafe<{ id: string }[]>(
+      'SELECT id FROM ArchiveEntry WHERE mailRef LIKE ?',
+      `%${q}%`,
+    );
+    return rows.map((row) => row.id);
+  } catch {
+    return [];
+  }
 }
 
 function withArchiveExtra<T extends { id: string; filePath?: string | null; remark?: string | null }>(
   item: T,
-  extra?: { kind: string; accessCode: string | null },
+  extra?: ArchiveExtra,
   unlocked = false,
 ) {
   return presentArchive(item, extra, unlocked);
@@ -209,7 +250,7 @@ async function archiveIdsForKind(kind: string) {
 
 async function requireArchivePassword(id: string, given: unknown) {
   const extra = await archiveExtraByIds([id]);
-  const row = extra.get(id) || { kind: 'bureau', accessCode: null as string | null };
+  const row = extra.get(id) || { kind: 'bureau', accessCode: null as string | null, mailRef: null };
   if (!row.accessCode) return row;
   const code = String(given ?? '').trim();
   if (!archiveCodeMatches(row.accessCode, code)) {
@@ -225,7 +266,7 @@ async function requireArchivePassword(id: string, given: unknown) {
   return row;
 }
 
-function buildArchiveWhere(q: string, direction: string, category: string, dateFrom: string, dateTo: string) {
+function buildArchiveWhere(q: string, direction: string, category: string, dateFrom: string, dateTo: string, mailRefIds: string[] = []) {
   const from = dateFrom ? new Date(dateFrom) : null;
   const to = dateTo ? new Date(dateTo) : null;
   if (from) from.setHours(0, 0, 0, 0);
@@ -241,6 +282,7 @@ function buildArchiveWhere(q: string, direction: string, category: string, dateF
               { recipient: { contains: q } },
               { registerNo: { contains: q } },
               { category: { contains: q } },
+              ...(mailRefIds.length ? [{ id: { in: mailRefIds } }] : []),
             ],
           }
         : {},
@@ -270,9 +312,10 @@ router.get('/stats', async (req, res) => {
 
   const direction = String(req.query.direction || '');
   const archiveCategory = String(req.query.archiveCategory || '');
+  const mailRefIds = await idsMatchingMailRef(q);
   const dateFrom = String(req.query.dateFrom || '');
   const dateTo = String(req.query.dateTo || '');
-  const archiveWhere = buildArchiveWhere(q, direction, archiveCategory, dateFrom, dateTo);
+  const archiveWhere = buildArchiveWhere(q, direction, archiveCategory, dateFrom, dateTo, mailRefIds);
 
   const [total, expiring, expired, late, sizeAgg, categories, archivesTotal, entrant, sortant] = await Promise.all([
     prisma.document.count({ where: docWhere }),
@@ -347,7 +390,7 @@ router.get('/export/csv', async (req, res) => {
   );
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename=documents-gic.csv');
-  res.send('\uFEFF' + [header, ...rows].join('\n'));
+  res.send('\uFEFF' + [header, ...rows, '', `"${printStampText().replace(/"/g, '""')}"`].join('\n'));
 });
 
 router.get('/export/xlsx', async (req, res) => {
@@ -369,7 +412,7 @@ router.get('/export/xlsx', async (req, res) => {
     res,
     'documents-gic.xlsx',
     'Documents',
-    docs.map((d) => ({
+    withDownloadStamp(docs.map((d) => ({
       Nom: d.name,
       Catégorie: d.category || '',
       Type: d.mimeType || '',
@@ -380,7 +423,7 @@ router.get('/export/xlsx', async (req, res) => {
       Bien: d.property?.reference || '',
       Chantier: d.chantier?.name || '',
       Date: d.createdAt.toISOString().slice(0, 10),
-    })),
+    }))),
   );
 });
 
@@ -390,16 +433,17 @@ router.get('/archives/export/csv', async (req, res) => {
   const category = String(req.query.category || '');
   const dateFrom = String(req.query.dateFrom || '');
   const dateTo = String(req.query.dateTo || '');
-  const where = buildArchiveWhere(q, direction, category, dateFrom, dateTo);
+  const where = buildArchiveWhere(q, direction, category, dateFrom, dateTo, await idsMatchingMailRef(q));
 
   const items = await prisma.archiveEntry.findMany({ where, orderBy: { date: 'desc' }, take: 3000 });
-  const header = 'N° registre;Date;Objet;Expéditeur;Destinataire;Direction;Catégorie';
+  const extra = await archiveExtraByIds(items.map((item) => item.id));
+  const header = 'N° pièce;Date;Objet;Expéditeur;Destinataire;Direction;Référence;Catégorie';
   const rows = items.map((a) =>
-    [a.registerNo || '', a.date.toISOString().slice(0, 10), a.subject, a.sender || '', a.recipient || '', a.direction || '', a.category || ''].join(';')
+    [a.registerNo || '', a.date.toISOString().slice(0, 10), a.subject, a.sender || '', a.recipient || '', a.direction || '', extra.get(a.id)?.mailRef || '', a.category || ''].join(';')
   );
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename=bureau-ordre-gic.csv');
-  res.send('\uFEFF' + [header, ...rows].join('\n'));
+  res.send('\uFEFF' + [header, ...rows, '', `"${printStampText().replace(/"/g, '""')}"`].join('\n'));
 });
 
 router.get('/archives/export/xlsx', async (req, res) => {
@@ -408,22 +452,24 @@ router.get('/archives/export/xlsx', async (req, res) => {
   const category = String(req.query.category || '');
   const dateFrom = String(req.query.dateFrom || '');
   const dateTo = String(req.query.dateTo || '');
-  const where = buildArchiveWhere(q, direction, category, dateFrom, dateTo);
+  const where = buildArchiveWhere(q, direction, category, dateFrom, dateTo, await idsMatchingMailRef(q));
 
   const items = await prisma.archiveEntry.findMany({ where, orderBy: { date: 'desc' }, take: 5000 });
+  const extra = await archiveExtraByIds(items.map((item) => item.id));
   sendExcel(
     res,
     'bureau-ordre-gic.xlsx',
     'Bureau d\'ordre',
-    items.map((a) => ({
-      'N° registre': a.registerNo || '',
+    withDownloadStamp(items.map((a) => ({
+      'N° pièce': a.registerNo || '',
       Date: a.date.toISOString().slice(0, 10),
       Objet: a.subject,
       Expéditeur: a.sender || '',
       Destinataire: a.recipient || '',
       Direction: a.direction || '',
+      Référence: extra.get(a.id)?.mailRef || '',
       Catégorie: a.category || '',
-    })),
+    }))),
   );
 });
 
@@ -438,7 +484,7 @@ router.get('/archives', async (req, res) => {
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(100, Math.max(5, Number(req.query.limit) || 20));
   const skip = (page - 1) * limit;
-  const where = buildArchiveWhere(q, direction, category, dateFrom, dateTo);
+  const where = buildArchiveWhere(q, direction, category, dateFrom, dateTo, await idsMatchingMailRef(q));
   const kind = String(req.query.kind || '').trim();
   if (ARCHIVE_KINDS.has(kind)) {
     const ids = await archiveIdsForKind(kind);
@@ -465,9 +511,10 @@ router.post('/archives', upload.single('file'), async (req, res) => {
   const code = parseAccessCode(req.body.accessCode);
   if (!code.ok) return res.status(400).json({ message: 'Le code doit contenir exactement 6 chiffres' });
   const kind = ARCHIVE_KINDS.has(String(req.body.kind || '')) ? String(req.body.kind) : 'bureau';
+  const registerNo = kind === 'bureau' ? await nextReference('BO') : (req.body.registerNo || null);
   const entry = await prisma.archiveEntry.create({
     data: {
-      registerNo: req.body.registerNo || null,
+      registerNo,
       date: req.body.date ? new Date(req.body.date) : new Date(),
       subject: req.body.subject,
       sender: req.body.sender || null,
@@ -479,6 +526,7 @@ router.post('/archives', upload.single('file'), async (req, res) => {
     },
   });
   await saveArchiveExtra(entry.id, kind, code.value ? hashArchiveCode(code.value) : null);
+  if (kind === 'bureau') await writeMailRef(entry.id, String(req.body.mailRef || '').trim() || null);
   await audit(req, 'création', 'ArchiveEntry', entry.id, entry.subject);
   const extra = await archiveExtraByIds([entry.id]);
   res.status(201).json(withArchiveExtra(entry, extra.get(entry.id), true));
@@ -546,11 +594,21 @@ router.put('/archives/:id', upload.single('file'), async (req, res) => {
     throw err;
   }
 
+  const effectiveKind = kind || row.kind;
+  if (effectiveKind === 'bureau') {
+    delete data.registerNo;
+    const current = await prisma.archiveEntry.findUnique({ where: { id }, select: { registerNo: true } });
+    if (current && !current.registerNo) data.registerNo = await nextReference('BO');
+  }
+
   const entry = await prisma.archiveEntry.update({ where: { id }, data });
   const clear = req.body.clearPassword === '1' || req.body.clearPassword === true;
   const nextCode = clear ? null : (code?.ok && code.value ? hashArchiveCode(code.value) : row.accessCode);
   if (clear || (code?.ok && code.value) || kind) {
     await saveArchiveExtra(id, kind || row.kind, nextCode);
+  }
+  if (effectiveKind === 'bureau' && Object.prototype.hasOwnProperty.call(req.body, 'mailRef')) {
+    await writeMailRef(id, String(req.body.mailRef || '').trim() || null);
   }
   const extra = await archiveExtraByIds([id]);
   await audit(req, 'modification', 'ArchiveEntry', id, entry.subject);
@@ -585,7 +643,7 @@ router.post('/archives/:id/send-email', async (req, res) => {
   }
   const body =
     message ||
-    `Bonjour,\n\nVeuillez trouver ci-joint les informations du bureau d'ordre GIC.\n\nObjet : ${entry.subject}\nN° registre : ${entry.registerNo || '—'}\nExpéditeur : ${entry.sender || '—'}\n\nGIC — Expertise & Consulting Company`;
+    `Bonjour,\n\nVeuillez trouver ci-joint les informations du bureau d'ordre GIC.\n\nObjet : ${entry.subject}\nN° pièce : ${entry.registerNo || '—'}\nRéférence : ${(await archiveExtraByIds([entry.id])).get(entry.id)?.mailRef || '—'}\nExpéditeur : ${entry.sender || '—'}\n\nGIC — Expertise & Consulting Company`;
   await sendEmail(emailTo, `Bureau d'ordre GIC — ${entry.subject}`, body);
   await prisma.archiveEntry.update({
     where: { id },

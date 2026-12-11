@@ -1,8 +1,9 @@
 import { appAlert, appConfirm } from '../lib/dialog';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Building2, ChevronLeft, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Building2, ChevronLeft, ChevronRight, Pencil, Plus, Printer, Trash2 } from 'lucide-react';
 import { api, formatDate, formatMad } from '../lib/api';
+import { printRows } from '../lib/listPrint';
 import { BankAccountField } from './BankAccountField';
 import { Btn, Input, MacActionBtn, Modal, Select, TableWrap, Td, Th } from './ui';
 import { PhoneField } from './PhoneField';
@@ -11,7 +12,22 @@ import { paymentPhaseOf } from './TaskSubcontractEditor';
 import ProgressSteps from './ProgressSteps';
 
 export type StFollow = { id: string; label: string; percent: number; validated: boolean };
-export type StPay = { id: string; amount: number; kind: string; paymentMode?: string | null; reference?: string | null; date: string; remark?: string | null };
+export type StPay = {
+  id: string;
+  amount: number;
+  kind: string;
+  paymentMode?: string | null;
+  reference?: string | null;
+  cashAccountId?: string | null;
+  date: string;
+  remark?: string | null;
+};
+export type StPayRow = StPay & {
+  chantierId: string;
+  subcontractorId: string;
+  chantierName?: string | null;
+  contractLabel?: string;
+};
 type Task = { id: string; taskName: string; tranche?: string | null; phases?: { label?: string; percent?: number }[] | null };
 
 export type Subcontractor = {
@@ -57,14 +73,208 @@ function payKindLabel(kind: string, t: (key: string) => string) {
   return t('columns.advance');
 }
 
+function payModeLabel(mode: string | null | undefined, t: (key: string) => string) {
+  if (mode === 'virement') return t('fields.modeTransfer');
+  if (mode === 'cheque') return t('fields.modeCheck');
+  if (mode === 'versement') return t('fields.modeVersement');
+  if (mode === 'especes') return t('fields.modeCash');
+  if (mode === 'carte') return t('fields.modeCard');
+  return mode || '—';
+}
+
+function payDay(value: string) {
+  return String(value || '').slice(0, 10);
+}
+
+export function SubcontractPaymentsTable({
+  rows,
+  showContract = false,
+  onChanged,
+}: {
+  rows: StPayRow[];
+  showContract?: boolean;
+  onChanged: (next: Subcontractor) => void;
+}) {
+  const { t } = useI18n();
+  const [edit, setEdit] = useState<StPayRow | null>(null);
+  const [form, setForm] = useState({ amount: '', date: '', kind: 'avance', paymentMode: 'virement', reference: '', cashAccountId: '' });
+  const [busy, setBusy] = useState(false);
+
+  function openEdit(pay: StPayRow) {
+    setEdit(pay);
+    setForm({
+      amount: String(pay.amount),
+      date: payDay(pay.date),
+      kind: pay.kind || 'avance',
+      paymentMode: pay.paymentMode || 'virement',
+      reference: pay.reference || '',
+      cashAccountId: pay.cashAccountId || '',
+    });
+  }
+
+  function printPayment(pay: StPayRow) {
+    printRows({
+      title: t('detail.stPaymentsPrint'),
+      subtitle: [pay.chantierName, pay.contractLabel].filter(Boolean).join(' · '),
+      columns: [
+        { label: t('columns.date'), value: () => formatDate(pay.date) },
+        { label: t('columns.chantier'), value: () => pay.chantierName || '' },
+        { label: t('detail.stDetail'), value: () => pay.contractLabel || '' },
+        { label: t('detail.stPayKind'), value: () => payKindLabel(pay.kind, t) },
+        { label: t('fields.mode'), value: () => payModeLabel(pay.paymentMode, t) },
+        { label: t('fields.operationNo'), value: () => pay.reference || '' },
+        { label: t('fields.amount'), value: () => formatMad(pay.amount), align: 'right' as const },
+      ],
+      rows: [pay],
+    });
+  }
+
+  function printAll() {
+    printRows({
+      title: t('detail.stPaymentsPrint'),
+      columns: [
+        { label: t('columns.date'), value: (pay: StPayRow) => formatDate(pay.date) },
+        { label: t('columns.chantier'), value: (pay: StPayRow) => pay.chantierName || '' },
+        { label: t('detail.stDetail'), value: (pay: StPayRow) => pay.contractLabel || '' },
+        { label: t('detail.stPayKind'), value: (pay: StPayRow) => payKindLabel(pay.kind, t) },
+        { label: t('fields.mode'), value: (pay: StPayRow) => payModeLabel(pay.paymentMode, t) },
+        { label: t('fields.operationNo'), value: (pay: StPayRow) => pay.reference || '' },
+        { label: t('fields.amount'), value: (pay: StPayRow) => formatMad(pay.amount), align: 'right' as const },
+      ],
+      rows,
+    });
+  }
+
+  async function saveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!edit) return;
+    const amount = Number(form.amount);
+    if (!(amount > 0) || !form.date || !form.cashAccountId) return;
+    setBusy(true);
+    try {
+      const updated = await api<Subcontractor>(`/chantiers/${edit.chantierId}/subcontractors/${edit.subcontractorId}/payments/${edit.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          amount,
+          date: form.date,
+          kind: form.kind,
+          paymentMode: form.paymentMode,
+          reference: form.reference.trim(),
+          cashAccountId: form.cashAccountId,
+        }),
+      });
+      setEdit(null);
+      onChanged(updated);
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(pay: StPayRow) {
+    if (!(await appConfirm(t('detail.stPayDeleteConfirm')))) return;
+    try {
+      const updated = await api<Subcontractor>(`/chantiers/${pay.chantierId}/subcontractors/${pay.subcontractorId}/payments/${pay.id}`, { method: 'DELETE' });
+      onChanged(updated);
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[12px] font-semibold text-gic-ink">{t('detail.paymentsTitle')}</p>
+        {rows.length > 0 && (
+          <MacActionBtn icon={Printer} tone="gray" title={t('common.print')} onClick={printAll} />
+        )}
+      </div>
+      {rows.length === 0 ? (
+        <p className="text-[12px] text-gic-muted">{t('detail.stNoAdvanceYet')}</p>
+      ) : (
+        <TableWrap mac>
+          <thead>
+            <tr>
+              <Th mac>{t('columns.date')}</Th>
+              {showContract && <Th mac>{t('columns.chantier')}</Th>}
+              <Th mac>{t('detail.stPayKind')}</Th>
+              <Th mac>{t('fields.mode')}</Th>
+              <Th mac>{t('fields.operationNo')}</Th>
+              <Th mac>{t('fields.amount')}</Th>
+              <Th mac className="mac-th-actions" aria-label={t('common.actions')} />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((pay) => (
+              <tr key={pay.id}>
+                <Td mac className="text-[11px]">{formatDate(pay.date)}</Td>
+                {showContract && (
+                  <Td mac className="mac-table-muted">
+                    <p>{pay.chantierName || '—'}</p>
+                    {pay.contractLabel && <p className="text-[10px]">{pay.contractLabel}</p>}
+                  </Td>
+                )}
+                <Td mac>{payKindLabel(pay.kind, t)}</Td>
+                <Td mac>{payModeLabel(pay.paymentMode, t)}</Td>
+                <Td mac className="mac-table-muted">{pay.reference || '—'}</Td>
+                <Td mac className="font-medium">{formatMad(pay.amount)}</Td>
+                <Td mac className="mac-td-actions">
+                  <div className="mac-actions">
+                    <MacActionBtn icon={Printer} tone="gray" title={t('common.print')} onClick={() => printPayment(pay)} />
+                    <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => openEdit(pay)} />
+                    <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => { void remove(pay); }} />
+                  </div>
+                </Td>
+              </tr>
+            ))}
+          </tbody>
+        </TableWrap>
+      )}
+      <Modal
+        open={!!edit}
+        title={t('detail.stPayEdit')}
+        onClose={() => { if (!busy) setEdit(null); }}
+        footer={(
+          <>
+            <Btn variant="secondary" onClick={() => setEdit(null)} disabled={busy}>{t('common.cancel')}</Btn>
+            <Btn form="st-pay-edit" type="submit" disabled={busy}>{t('common.save')}</Btn>
+          </>
+        )}
+      >
+        <form id="st-pay-edit" onSubmit={saveEdit} className="grid gap-3 sm:grid-cols-2">
+          <Input label={`${t('fields.amount')} *`} type="number" min="0.01" step="0.01" required value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
+          <Input label={`${t('fields.paymentDate')} *`} type="date" required value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
+          <Select label={t('fields.mode')} value={form.paymentMode} onChange={(e) => setForm({ ...form, paymentMode: e.target.value })}>
+            <option value="especes">{t('fields.modeCash')}</option>
+            <option value="virement">{t('fields.modeTransfer')}</option>
+            <option value="cheque">{t('fields.modeCheck')}</option>
+            <option value="versement">{t('fields.modeVersement')}</option>
+            <option value="carte">{t('fields.modeCard')}</option>
+          </Select>
+          <Select label={t('detail.stPayKind')} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
+            <option value="avance">{t('columns.advance')}</option>
+            <option value="situation">{t('detail.stKindSituation')}</option>
+            <option value="solde">{t('detail.stKindTotal')}</option>
+          </Select>
+          <BankAccountField value={form.cashAccountId} onChange={(cashAccountId) => setForm({ ...form, cashAccountId })} />
+          <Input label={t('fields.operationNo')} value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} />
+        </form>
+      </Modal>
+    </div>
+  );
+}
+
 export function SubcontractContractView({
   item,
   onSetProgress,
   onAddPayment,
+  onPaymentsChanged,
 }: {
   item: Subcontractor;
   onSetProgress: (follow: StFollow, percent: number) => void;
   onAddPayment: (payload: { amount: number; kind: string; paymentMode: string; reference: string; cashAccountId: string; phaseLabel: string | null }) => void;
+  onPaymentsChanged?: (next: Subcontractor) => void;
 }) {
   const { t } = useI18n();
   const phaseRows: StFollow[] = (item.follows || []).length
@@ -211,10 +421,9 @@ export function SubcontractContractView({
                 <option value="versement">{t('fields.modeVersement')}</option>
               </Select>
               <Input
-                label={t('fields.reference')}
+                label={t('fields.operationNo')}
                 value={payRef}
                 onChange={(e) => setPayRef(e.target.value)}
-                placeholder={t('purchase.payments.reference')}
               />
               <Select label={t('detail.stPayKind')} value={payKind} onChange={(e) => changePayKind(e.target.value)}>
                 <option value="avance">{t('columns.advance')}</option>
@@ -224,24 +433,16 @@ export function SubcontractContractView({
             </form>
           </div>
         </div>
-        <div className="mac-section-card space-y-2">
-          <p className="text-[12px] font-semibold text-gic-ink">{t('detail.paymentsTitle')}</p>
-          <ul className="space-y-1.5 text-[12px]">
-            {phasePays.length === 0 && <li className="text-gic-muted">{t('detail.stNoAdvanceYet')}</li>}
-            {phasePays.map((pay) => (
-              <li key={pay.id} className="flex justify-between gap-2 border-b border-black/[0.04] pb-1.5 last:border-0">
-                <span className="text-gic-muted">
-                  {formatDate(pay.date)}
-                  {' · '}
-                  {payKindLabel(pay.kind, t)}
-                  {pay.paymentMode ? ` · ${pay.paymentMode}` : ''}
-                  {pay.reference ? ` · ${pay.reference}` : ''}
-                </span>
-                <span className="font-medium">{formatMad(pay.amount)}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <SubcontractPaymentsTable
+          rows={phasePays.map((pay) => ({
+            ...pay,
+            chantierId: item.chantierId || item.chantier?.id || '',
+            subcontractorId: item.id,
+            chantierName: item.chantier?.name,
+            contractLabel: phaseKey || item.phaseLabel || '',
+          }))}
+          onChanged={(next) => onPaymentsChanged?.(next)}
+        />
       </div>
     </div>
   );
@@ -461,7 +662,7 @@ export function ChantierSubcontractorsPanel({ chantierId }: { chantierId: string
               </div>
             </div>
           </div>
-          <SubcontractContractView item={detail} onSetProgress={setFollowProgress} onAddPayment={addPayment} />
+          <SubcontractContractView item={detail} onSetProgress={setFollowProgress} onAddPayment={addPayment} onPaymentsChanged={(next) => { setDetail(next); load(); }} />
         </div>
       ) : loading ? (
         <p className="py-8 text-center text-[12px] text-gic-muted">{t('common.loading')}</p>
@@ -509,6 +710,7 @@ export function ChantierSubcontractorsPanel({ chantierId }: { chantierId: string
                       <Th mac>{t('fields.amount')}</Th>
                       <Th mac>{t('siteOps.progress')}</Th>
                       <Th mac>{t('siteOps.paid')}</Th>
+                      <Th mac>{t('detail.stAmountDue')}</Th>
                       <Th mac>{t('fields.status')}</Th>
                       <Th mac className="mac-th-actions" aria-label={t('common.actions')} />
                     </tr>
@@ -525,6 +727,7 @@ export function ChantierSubcontractorsPanel({ chantierId }: { chantierId: string
                         <Td mac>{item.amount != null ? formatMad(item.amount) : '—'}</Td>
                         <Td mac>{Math.round(Number(item.progressPct || 0))} %</Td>
                         <Td mac>{formatMad(item.paidAmount || 0)}</Td>
+                        <Td mac>{formatMad(Math.max(0, Number(item.amount || 0) - Number(item.paidAmount || 0)))}</Td>
                         <Td mac>
                           <span className={`mac-chip ${isStOpen(item) ? 'mac-chip-orange' : 'mac-chip-green'}`}>
                             {isStOpen(item) ? t('detail.stOpen') : t('detail.stDone')}

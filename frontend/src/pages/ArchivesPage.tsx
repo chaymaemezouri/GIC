@@ -15,6 +15,7 @@ type Kind = 'papier' | 'bureau' | 'reponse';
 type Entry = {
   id: string;
   registerNo?: string | null;
+  mailRef?: string | null;
   date: string;
   subject: string;
   sender?: string | null;
@@ -56,6 +57,7 @@ export default function ArchivesPage() {
       sender: '',
       recipient: '',
       direction: 'entrant',
+      mailRef: '',
       date: new Date().toISOString().slice(0, 10),
       remark: '',
       accessCode: '',
@@ -129,6 +131,7 @@ export default function ArchivesPage() {
       if (form.recipient) fd.append('recipient', form.recipient);
       if (form.remark) fd.append('remark', form.remark);
       if (kind !== 'papier') fd.append('direction', form.direction);
+      if (kind === 'bureau') fd.append('mailRef', form.mailRef.trim());
       if (file) fd.append('file', file);
       await uploadForm('/documents/archives', fd, 'POST');
       setOpen(false);
@@ -218,11 +221,13 @@ export default function ArchivesPage() {
           <TableWrap mac>
             <thead>
               <tr>
+                {kind === 'bureau' && <Th mac>{t('fields.bureauPieceNo')}</Th>}
                 <Th mac>{t('fields.date')}</Th>
                 <Th mac>{t('fields.subject')}</Th>
                 <Th mac>{t('fields.sender')}</Th>
                 <Th mac>{t('fields.recipient')}</Th>
                 {kind !== 'papier' && <Th mac>{t('fields.direction')}</Th>}
+                {kind === 'bureau' && <Th mac>{t('fields.mailReference')}</Th>}
                 <Th mac>{t('fields.file')}</Th>
                 <Th mac />
               </tr>
@@ -230,6 +235,7 @@ export default function ArchivesPage() {
             <tbody>
               {items.map((entry) => (
                 <tr key={entry.id}>
+                  {kind === 'bureau' && <Td mac className="mac-table-ref">{entry.registerNo || '—'}</Td>}
                   <Td mac className="mac-table-muted">{formatDate(entry.date)}</Td>
                   <Td mac>
                     <Link to={`/archives/${entry.id}`} className="mac-table-ref">{entry.subject}</Link>
@@ -239,6 +245,7 @@ export default function ArchivesPage() {
                   {kind !== 'papier' && (
                     <Td mac>{entry.direction === 'sortant' ? t('fields.outgoing') : t('fields.incoming')}</Td>
                   )}
+                  {kind === 'bureau' && <Td mac>{entry.mailRef || '—'}</Td>}
                   <Td mac>{entry.locked ? <Lock size={14} className="text-gic-muted" aria-label={t('fields.accessCode')} /> : entry.filePath ? <FilePieceLinks path={entry.filePath} /> : '—'}</Td>
                   <Td mac className="mac-td-actions">
                     <MacActionBtn icon={Trash2} tone="red" title={t('common.remove')} onClick={() => remove(entry)} />
@@ -275,6 +282,17 @@ export default function ArchivesPage() {
               <option value="entrant">{t('fields.incoming')}</option>
               <option value="sortant">{t('fields.outgoing')}</option>
             </Select>
+          )}
+          {kind === 'bureau' && (
+            <>
+              <p className="sm:col-span-2 -mt-1 text-[11px] text-gic-muted">{t('msg.autoPieceNumber')}</p>
+              <Input
+                className="sm:col-span-2"
+                label={form.direction === 'sortant' ? t('fields.exitReference') : t('fields.entryReference')}
+                value={form.mailRef}
+                onChange={(e) => setForm({ ...form, mailRef: e.target.value })}
+              />
+            </>
           )}
           <Input label={t('fields.sender')} value={form.sender} onChange={(e) => setForm({ ...form, sender: e.target.value })} />
           <Input label={t('fields.recipient')} value={form.recipient} onChange={(e) => setForm({ ...form, recipient: e.target.value })} />

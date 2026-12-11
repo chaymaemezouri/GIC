@@ -18,6 +18,8 @@ import enginsRoutes from './routes/engins.js';
 import dashboardRoutes from './routes/dashboard.js';
 import miscRoutes from './routes/misc.js';
 import documentsRoutes from './routes/documents.js';
+import appointmentRoutes from './routes/appointments.js';
+import { runAppointmentReminders } from './lib/appointmentReminders.js';
 import portalRoutes from './routes/portal.js';
 import messagingRoutes from './routes/messaging.js';
 import equipeInterneRoutes from './routes/equipeInterne.js';
@@ -141,6 +143,7 @@ app.use('/api/achats', achatsRoutes);
 app.use('/api/chantiers', chantiersRoutes);
 app.use('/api/engins', enginsRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/documents/appointments', appointmentRoutes);
 app.use('/api/documents', documentsRoutes);
 app.use('/api/portal', portalRoutes);
 app.use('/api/messaging', messagingRoutes);
@@ -214,8 +217,31 @@ const DELIVERY_COLUMNS = [
   'ALTER TABLE "Property" ADD COLUMN coordY TEXT',
   'ALTER TABLE "Chantier" ADD COLUMN coordX TEXT',
   'ALTER TABLE "Chantier" ADD COLUMN coordY TEXT',
+  'ALTER TABLE "Chantier" ADD COLUMN managerStaffId TEXT',
   'ALTER TABLE "ArchiveEntry" ADD COLUMN kind TEXT DEFAULT \'bureau\'',
   'ALTER TABLE "ArchiveEntry" ADD COLUMN accessCode TEXT',
+  'ALTER TABLE "ArchiveEntry" ADD COLUMN mailRef TEXT',
+  `CREATE TABLE IF NOT EXISTS "Appointment" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "workspaceId" TEXT NOT NULL DEFAULT 'demo',
+    "title" TEXT NOT NULL,
+    "startsAt" DATETIME NOT NULL,
+    "contactName" TEXT,
+    "phone" TEXT,
+    "email" TEXT,
+    "channel" TEXT NOT NULL DEFAULT 'email',
+    "notify" INTEGER NOT NULL DEFAULT 0,
+    "remindBeforeMinutes" INTEGER NOT NULL DEFAULT 60,
+    "place" TEXT,
+    "note" TEXT,
+    "reminderSentAt" DATETIME,
+    "reminderStatus" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  'ALTER TABLE "Appointment" ADD COLUMN endsAt DATETIME',
+  'ALTER TABLE "Appointment" ADD COLUMN status TEXT DEFAULT \'planifie\'',
+  'ALTER TABLE "Appointment" ADD COLUMN clientId TEXT',
 ];
 
 async function ensureDeliveryColumns(client: typeof prisma) {
@@ -235,7 +261,14 @@ app.listen(port, () => {
     .then(() => prisma.$queryRawUnsafe('PRAGMA synchronous=NORMAL'))
     .then(() => prisma.$queryRawUnsafe('PRAGMA busy_timeout=8000'))
     .catch((err) => console.error('SQLite', err));
-  ensureDeliveryColumns(prisma).catch((err) => console.error('Colonnes livraison', err));
+  ensureDeliveryColumns(prisma)
+    .then(() => runAppointmentReminders())
+    .then(() => {
+      setInterval(() => {
+        runAppointmentReminders().catch((err) => console.error('Rappels rendez-vous', err));
+      }, 60_000);
+    })
+    .catch((err) => console.error('Colonnes livraison', err));
   ensureWorkspaceColumns(prisma).catch((err) => console.error('Espaces de travail', err));
   repairPointageSessionExclusions()
     .catch((err) => console.error('Réparation exclusions pointage', err))

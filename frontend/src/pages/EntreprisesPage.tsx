@@ -129,9 +129,12 @@ export default function EntreprisesPage() {
       columns: [
         { label: t('columns.reference'), value: (row) => row.reference },
         { label: t('columns.companyName'), value: (row) => row.companyName },
-        { label: t('fields.phone'), value: (row) => row.phone, optional: true },
+        { label: t('fields.phone'), value: (row) => row.phone },
         { label: t('fields.email'), value: (row) => row.email },
+        { label: t('fields.address'), value: (row) => row.address },
         { label: t('fields.ice'), value: (row) => row.ice },
+        { label: t('fields.bank'), value: (row) => row.bankName },
+        { label: t('fields.rib'), value: (row) => row.rib },
         { label: t('pages.entrepriseSubcontracts'), value: (row) => row.engagements ?? 0, align: 'center' },
         { label: t('pages.entreprisesFinished'), value: (row) => row.finished ?? 0, align: 'center' },
       ],
@@ -142,7 +145,10 @@ export default function EntreprisesPage() {
   async function doImport(e: React.FormEvent) {
     e.preventDefault();
     try {
-      if (importMode === 'xlsx' && !importFile) return;
+      if (importMode === 'xlsx' && !importFile) {
+        setImportResult(t('msg.importFileRequired'));
+        return;
+      }
       const res: { created: number; skipped: number; errors: string[] } = importMode === 'xlsx'
         ? await uploadForm('/entreprises/import/xlsx', (() => {
           const fd = new FormData();
@@ -153,7 +159,7 @@ export default function EntreprisesPage() {
           method: 'POST',
           body: JSON.stringify({ csv: importCsv }),
         });
-      const detail = (res.errors || []).slice(0, 3).join(' · ');
+      const detail = (res.errors || []).join(' · ');
       setImportResult(`${t('msg.createdSkipped', { created: res.created, skipped: res.skipped })}${detail ? ` — ${detail}` : ''}`);
       if (res.created > 0) {
         setQ('');

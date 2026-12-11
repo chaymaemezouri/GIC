@@ -56,6 +56,17 @@ async function duplicateDesignationMessage(name: unknown, projectId: string | nu
   return taken ? 'Désignation en double dans ce projet, elle existe déjà.' : null;
 }
 
+async function duplicateTitleMessage(titleNumber: unknown, exceptId?: string) {
+  const key = designationKey(titleNumber);
+  if (!key) return null;
+  const rows = await prisma.property.findMany({
+    where: { NOT: { titleNumber: null } },
+    select: { id: true, titleNumber: true },
+  });
+  const taken = rows.some((row) => row.id !== exceptId && designationKey(row.titleNumber) === key);
+  return taken ? 'N° de titre en double, il existe déjà.' : null;
+}
+
 function buildPropertyWhere(q: string, status: string, projectId: string) {
   return {
     AND: [
@@ -333,7 +344,7 @@ router.get('/projects', async (req, res) => {
   const sort = String(req.query.sort || 'createdAt');
   const order = req.query.order === 'asc' ? 'asc' : 'desc';
   const page = Math.max(1, Number(req.query.page) || 1);
-  const limit = Math.min(100, Math.max(5, Number(req.query.limit) || 20));
+  const limit = Math.min(500, Math.max(5, Number(req.query.limit) || 20));
   const skip = (page - 1) * limit;
   const orderBy =
     sort === 'name'
@@ -351,7 +362,7 @@ router.get('/projects', async (req, res) => {
       include: {
         _count: { select: { properties: true, tranches: true, images: true } },
         location: true,
-        client: { select: { id: true, firstName: true, lastName: true, reference: true, email: true, phone1: true, phone2: true } },
+        client: { select: { id: true, firstName: true, lastName: true, reference: true, email: true, phone1: true, phone2: true, identityNumber: true, address: true } },
       },
       orderBy,
       skip,
@@ -603,7 +614,7 @@ router.get('/projects/:id/tree', async (req, res) => {
     where: { id: req.params.id },
     include: {
       location: true,
-      client: { select: { id: true, firstName: true, lastName: true, reference: true, email: true, phone1: true, phone2: true } },
+      client: { select: { id: true, firstName: true, lastName: true, reference: true, email: true, phone1: true, phone2: true, identityNumber: true, address: true } },
       images: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] },
       chantiers: {
         orderBy: { name: 'asc' },
@@ -680,7 +691,7 @@ router.get('/projects/:id', async (req, res) => {
     where: { id: req.params.id },
     include: {
       location: true,
-      client: { select: { id: true, firstName: true, lastName: true, reference: true, email: true, phone1: true, phone2: true } },
+      client: { select: { id: true, firstName: true, lastName: true, reference: true, email: true, phone1: true, phone2: true, identityNumber: true, address: true } },
       images: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] },
       _count: { select: { properties: true, tranches: true, images: true, chantiers: true } },
       properties: {
@@ -1212,7 +1223,7 @@ router.get('/properties', async (req, res) => {
   const sort = String(req.query.sort || 'createdAt');
   const order = req.query.order === 'asc' ? 'asc' : 'desc';
   const page = Math.max(1, Number(req.query.page) || 1);
-  const limit = Math.min(100, Math.max(5, Number(req.query.limit) || 20));
+  const limit = Math.min(500, Math.max(5, Number(req.query.limit) || 20));
   const skip = (page - 1) * limit;
   const orderBy =
     sort === 'name'
@@ -1235,7 +1246,7 @@ router.get('/properties', async (req, res) => {
           orderBy: { createdAt: 'desc' },
           take: 1,
           include: {
-            client: { select: { id: true, firstName: true, lastName: true, reference: true, phone1: true, phone2: true } },
+            client: { select: { id: true, firstName: true, lastName: true, reference: true, phone1: true, phone2: true, email: true, identityNumber: true, address: true } },
           },
         },
         rentals: {
@@ -1243,7 +1254,7 @@ router.get('/properties', async (req, res) => {
           orderBy: { createdAt: 'desc' },
           take: 1,
           include: {
-            client: { select: { id: true, firstName: true, lastName: true, reference: true, phone1: true, phone2: true } },
+            client: { select: { id: true, firstName: true, lastName: true, reference: true, phone1: true, phone2: true, email: true, identityNumber: true, address: true } },
           },
         },
       },
@@ -1373,6 +1384,8 @@ router.post('/properties', async (req, res) => {
   const projectId = await resolvePropertyProjectId(body.projectId, body.floorId);
   const duplicateName = await duplicateDesignationMessage(body.name, projectId);
   if (duplicateName) return res.status(400).json({ message: duplicateName });
+  const duplicateTitle = await duplicateTitleMessage(body.titleNumber);
+  if (duplicateTitle) return res.status(400).json({ message: duplicateTitle });
   if (!String(body.floorId || '').trim()) {
     return res.status(400).json({ message: 'La hiérarchie est obligatoire' });
   }
@@ -1495,6 +1508,10 @@ router.put('/properties/:id', async (req, res) => {
       existing.id,
     );
     if (duplicateName) return res.status(400).json({ message: duplicateName });
+  }
+  if ('titleNumber' in data) {
+    const duplicateTitle = await duplicateTitleMessage(data.titleNumber, existing.id);
+    if (duplicateTitle) return res.status(400).json({ message: duplicateTitle });
   }
   if (needsContract && !clientId) {
     const active = deal === 'vente'

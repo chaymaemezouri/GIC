@@ -202,7 +202,7 @@ export default function LocationDetailPage() {
         }
       } else {
         const fd = new FormData();
-        fd.append('rentalId', id || '');
+        fd.append('rentalId', rental?.id || id || '');
         fd.append('amount', payForm.amount);
         fd.append('date', payForm.date);
         fd.append('operationType', payForm.operationType);

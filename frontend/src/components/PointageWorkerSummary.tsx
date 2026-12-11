@@ -6,7 +6,6 @@ import { api, formatDate, formatMad, type PaginatedResponse } from '../lib/api';
 import { escHtml } from '../lib/companyPrint';
 import { appAlert, appConfirm } from '../lib/dialog';
 import { printRows, type PrintFilter } from '../lib/listPrint';
-import { overtimeHoursFromPay, overtimePay } from '../lib/overtime';
 import { workforceDetailPathForCategory } from '../lib/workforceScope';
 import {
   Btn, Card, EmptyState, Input, KpiCard, MacActionBtn, MacDateInput, MacSearch, MacSelect, Modal, Select, TableWrap, Td, Textarea, Th,
@@ -58,7 +57,7 @@ type Line = {
   workforce: { dailySalary: number };
 };
 
-type RowEdit = { days: string; dayRate: string; advance: string; overtimeHours: string };
+type RowEdit = { days: string; dayRate: string; advance: string; bonus: string };
 
 const DAY_STEP = 0.125;
 
@@ -217,7 +216,7 @@ export default function PointageWorkerSummary({
       days: fmtDays(l.dayValue ?? l.totalDay ?? 0),
       dayRate: String(l.dayRate ?? l.workforce.dailySalary ?? ''),
       advance: String(l.advance ?? 0),
-      overtimeHours: String(overtimeHoursFromPay(l.bonus ?? 0, l.dayRate ?? l.workforce.dailySalary ?? 0)),
+      bonus: String(l.bonus ?? 0),
     };
   }
 
@@ -300,26 +299,6 @@ export default function PointageWorkerSummary({
     return t('rental.toPay');
   }
 
-  function advanceCeiling(saved: number, sum: number) {
-    return Math.max(saved, sum);
-  }
-
-  function onAdvanceChange(raw: string, saved: number, sum: number) {
-    if (raw.trim() === '') return raw;
-    const n = Number(raw);
-    if (!Number.isFinite(n)) return raw;
-    const ceiling = advanceCeiling(saved, sum);
-    if (n > ceiling) return String(ceiling);
-    return raw;
-  }
-
-  function settleAdvance(raw: string, saved: number, sum: number) {
-    const n = Number(raw);
-    const ceiling = advanceCeiling(saved, sum);
-    const value = Number.isFinite(n) ? n : saved;
-    return String(Math.round(Math.min(Math.max(value, saved), ceiling) * 100) / 100);
-  }
-
   async function saveLine(l: Line, validatedValue?: boolean) {
     const e = rowFor(l);
     await api(`/chantiers/pointage/${l.id}`, {
@@ -327,7 +306,7 @@ export default function PointageWorkerSummary({
       body: JSON.stringify({
         dayValue: num(e.days),
         advance: num(e.advance),
-        overtimeHours: num(e.overtimeHours),
+        bonus: num(e.bonus),
         ...(validatedValue != null ? { validated: validatedValue } : {}),
       }),
     });
@@ -419,7 +398,7 @@ export default function PointageWorkerSummary({
       days += d;
       brut += d * (l.workforce.dailySalary || 0);
       advances += num(e.advance);
-      bonuses += overtimePay(num(e.overtimeHours), l.workforce.dailySalary || 0);
+      bonuses += num(e.bonus);
     }
     return { days, brut, advances, bonuses, remaining: Math.max(0, brut + bonuses - advances) };
   }, [lines, drafts]);
@@ -453,8 +432,8 @@ export default function PointageWorkerSummary({
       ],
       columns: [
         { label: t('columns.worker'), value: (i) => `${workerLabel(i.workforce)}${i.workforce.category ? ` (${i.workforce.category})` : ''}` },
-        { label: t('fields.phone1'), value: (i) => i.workforce.phone1, optional: true },
-        { label: t('fields.phone2'), value: (i) => i.workforce.phone2, optional: true },
+        { label: t('fields.phone1'), value: (i) => i.workforce.phone1 },
+        { label: t('fields.phone2'), value: (i) => i.workforce.phone2 },
         {
           label: t('pointageMgmt.pointagesCount'),
           value: (i) => `${i.lines}${i.validatedLines < i.lines ? ` (${t('msg.pendingCount', { count: i.lines - i.validatedLines })})` : ''}`,
@@ -477,7 +456,7 @@ export default function PointageWorkerSummary({
     const days = (l: Line) => num(rowFor(l).days);
     const rate = (l: Line) => l.workforce.dailySalary || 0;
     const advance = (l: Line) => num(rowFor(l).advance);
-    const bonus = (l: Line) => overtimePay(num(rowFor(l).overtimeHours), l.workforce.dailySalary || 0);
+    const bonus = (l: Line) => num(rowFor(l).bonus);
     const sum = (list: Line[], fn: (l: Line) => number) => list.reduce((s, l) => s + fn(l), 0);
     const picked = lines.filter((l) => lineSelection.isSelected(l.id));
     printRows<Line>({
@@ -768,47 +747,34 @@ export default function PointageWorkerSummary({
                         </Td>
                         <Td mac className="mac-table-muted">{formatMad(l.workforce.dailySalary || 0)}</Td>
                         <Td mac>
-                          {(() => {
-                            const wage = lineWage(l, e);
-                            const saved = l.advance || 0;
-                            return (
-                              <>
-                                <input
-                                  className={cellClass(locked)}
-                                  type="number"
-                                  min={saved}
-                                  max={advanceCeiling(saved, wage.sum)}
-                                  step="0.01"
-                                  readOnly={locked}
-                                  value={e.advance}
-                                  onChange={(ev) => patch(l, { advance: onAdvanceChange(ev.target.value, saved, wage.sum) })}
-                                  onBlur={(ev) => patch(l, { advance: settleAdvance(ev.currentTarget.value, saved, wage.sum) })}
-                                />
-                              </>
-                            );
-                          })()}
+                          <input
+                            className={cellClass(locked)}
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            readOnly={locked}
+                            value={e.advance}
+                            onChange={(ev) => patch(l, { advance: ev.target.value })}
+                          />
                         </Td>
                         <Td mac>
                           <input
                             className={cellClass(locked)}
                             type="number"
                             min={0}
-                            step={1}
+                            step="0.01"
                             readOnly={locked}
                             title={t('msg.overtimeFormula')}
-                            value={e.overtimeHours}
-                            onChange={(ev) => patch(l, { overtimeHours: ev.target.value })}
+                            value={e.bonus}
+                            onChange={(ev) => patch(l, { bonus: ev.target.value })}
                           />
-                          <span className="mt-0.5 block text-[10px] text-gic-muted">
-                            {formatMad(overtimePay(num(e.overtimeHours), l.workforce.dailySalary || 0))}
-                          </span>
                         </Td>
                         <Td mac className="font-medium">
-                          {formatMad(amountDue(lineWage(l, e).sum, num(e.advance), overtimePay(num(e.overtimeHours), lineWage(l, e).rate)))}
+                          {formatMad(amountDue(lineWage(l, e).sum, num(e.advance), num(e.bonus)))}
                         </Td>
                         <Td mac>
                           {(() => {
-                            const due = amountDue(lineWage(l, e).sum, num(e.advance), overtimePay(num(e.overtimeHours), lineWage(l, e).rate));
+                            const due = amountDue(lineWage(l, e).sum, num(e.advance), num(e.bonus));
                             const state = payState(due, num(e.advance));
                             const chip = state === 'paid' ? 'mac-chip-green' : state === 'partial' ? 'mac-chip-orange' : 'mac-chip-blue';
                             return (

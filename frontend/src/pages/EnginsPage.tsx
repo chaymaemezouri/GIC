@@ -9,6 +9,7 @@ import {
 import {
   api, downloadCsv, downloadExcel, fetchChantierList, formatDate, formatMad, type PaginatedResponse,
 } from '../lib/api';
+import { chantierChoice } from '../lib/filterChoice';
 import {
   Btn, Card, EmptyState, Input, KpiCard, MacActionBtn, MacDateInput, MacSearch, MacSelect,
   Modal, PageHeader, Pagination, Select, Tabs, TableWrap, Td, Th,
@@ -135,7 +136,7 @@ function EnginsView({ kind, view }: { kind: KindParam; view: View }) {
     total: 0, disponibles: 0, affectes: 0, enMaintenance: 0, horsService: 0, materiels: 0, enginsCount: 0,
     personnel: 0, loue: 0, missionsTotal: 0, paperExpiring: 0, paperExpired: 0, genres: [],
   });
-  const [chantiers, setChantiers] = useState<{ id: string; name: string }[]>([]);
+  const [chantiers, setChantiers] = useState<{ id: string; name: string; address?: string | null; status?: string | null; managerName?: string | null; project?: { name?: string | null; city?: string | null } | null }[]>([]);
   const [q, setQ] = useState(searchParams.get('q') || '');
   const [statusFilter, setStatusFilter] = useState(searchParams.get('status') || '');
   const [genreFilter, setGenreFilter] = useState(searchParams.get('genre') || '');
@@ -270,7 +271,7 @@ function EnginsView({ kind, view }: { kind: KindParam; view: View }) {
   }
 
   useEffect(() => {
-    fetchChantierList<{ id: string; name: string }>().then(setChantiers);
+    fetchChantierList<{ id: string; name: string; address?: string | null; status?: string | null; managerName?: string | null; project?: { name?: string | null; city?: string | null } | null }>().then(setChantiers);
   }, []);
 
   useEffect(() => {
@@ -649,15 +650,17 @@ function EnginsView({ kind, view }: { kind: KindParam; view: View }) {
                   <MacDateInput value={dateFrom} onChange={setDateFrom} placeholder={t('fields.from')} className="w-36 shrink-0"  onSubmit={() => { setPage(1); load(1); }}/>
                   <MacDateInput value={dateTo} onChange={setDateTo} placeholder={t('fields.to')} className="w-36 shrink-0"  onSubmit={() => { setPage(1); load(1); }}/>
                   <MacSelect
+                    searchable
                     value={enginFilter}
                     onChange={setEnginFilter}
                     options={[{ value: '', label: t('common.allEquipment') }, ...enginOptions.map((e) => ({ value: e.id, label: enginChoiceLabel(e) }))]}
                     className="w-48 shrink-0"
                   />
                   <MacSelect
+                    searchable
                     value={chantierFilter}
                     onChange={setChantierFilter}
-                    options={[{ value: '', label: t('common.allSites') }, ...chantiers.map((c) => ({ value: c.id, label: c.name }))]}
+                    options={[{ value: '', label: t('common.allSites') }, ...chantiers.map(chantierChoice)]}
                     className="w-40 shrink-0"
                   />
                 </>

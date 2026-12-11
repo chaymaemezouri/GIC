@@ -12,7 +12,8 @@ import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import { useI18n } from '../i18n/I18nContext';
 import { DocumentScanButton } from '../components/DocumentScanner';
 import { DocumentExpiryField } from '../components/DocumentExpiryField';
-import { DocView, PdfPages, SheetView, printOriginalFile, requestPdfPreview } from '../components/PdfPreview';
+import { DocView, downloadStampedFile, PdfPages, SheetView, printOriginalFile, requestPdfPreview } from '../components/PdfPreview';
+import { recordPrint } from '../lib/printLog';
 import { ZoomImage } from '../components/PhotoLightbox';
 import {
   daysUntilExpiry,
@@ -296,14 +297,12 @@ export default function DocumentDetailPage() {
           <a href={url} target="_blank" rel="noreferrer">
             <Btn variant="secondary" icon={ExternalLink}>{t('actions.open')}</Btn>
           </a>
-          <a href={url} download={d.name}>
-            <Btn variant="secondary" icon={Download}>{t('common.download')}</Btn>
-          </a>
+          <Btn variant="secondary" icon={Download} onClick={() => { void downloadStampedFile(url, d.name); }}>{t('common.download')}</Btn>
           <div className="mac-action-group ml-0.5">
             <MacActionBtn icon={copied ? CheckCircle2 : Copy} tone="blue" title={t('docs.copyLink')} onClick={copyLink} />
             <MacActionBtn icon={RefreshCw} tone="gray" title={t('projectDocs.replace')} onClick={() => replaceInputRef.current?.click()} />
             <DocumentScanButton variant="icon" onFile={(file) => onReplaceFile(file)} />
-            <MacActionBtn icon={Printer} tone="gray" title={t('common.print')} onClick={() => printOriginalFile(url)} />
+            <MacActionBtn icon={Printer} tone="gray" title={t('common.print')} onClick={() => { printOriginalFile(url); if (id) recordPrint(d.name, [{ entity: 'Document', id }]); }} />
             <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={openEdit} />
             <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={confirmDelete} />
           </div>
@@ -417,9 +416,7 @@ export default function DocumentDetailPage() {
               <p className="mac-info-label mb-2">{t('fields.file')}</p>
               <div className="flex flex-wrap gap-2">
                 <Btn variant="secondary" icon={ExternalLink} onClick={() => requestPdfPreview(url, false, d.name)}>{t('actions.openDocument')}</Btn>
-                <a href={url} download={d.name}>
-                  <Btn variant="secondary" icon={Download}>{t('common.download')}</Btn>
-                </a>
+                <Btn variant="secondary" icon={Download} onClick={() => { void downloadStampedFile(url, d.name); }}>{t('common.download')}</Btn>
                 <Btn variant="secondary" icon={copied ? CheckCircle2 : Copy} onClick={copyLink}>
                   {copied ? t('docs.linkCopied') : t('docs.copyLink')}
                 </Btn>
@@ -440,9 +437,7 @@ export default function DocumentDetailPage() {
                 <p className="text-[12px] text-gic-muted mt-1">{t('docs.noPreviewHint')}</p>
                 <div className="flex justify-center gap-2 mt-4">
                   <Btn icon={ExternalLink} onClick={() => requestPdfPreview(url, false, d.name)}>{t('actions.open')}</Btn>
-                  <a href={url} download={d.name}>
-                    <Btn variant="secondary" icon={Download}>{t('common.download')}</Btn>
-                  </a>
+                  <Btn variant="secondary" icon={Download} onClick={() => { void downloadStampedFile(url, d.name); }}>{t('common.download')}</Btn>
                 </div>
               </div>
             ) : isImage ? (

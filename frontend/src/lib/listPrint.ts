@@ -10,7 +10,7 @@ export type PrintColumn<T> = {
   align?: 'right' | 'center';
   /** Valeur affichée en pied de colonne (ex. somme formatée). */
   total?: (rows: T[]) => string;
-  /** Case proposée dans l’impression, décochée par défaut (ex. téléphones). */
+  /** Case proposée dans l’impression, décochée par défaut. */
   optional?: boolean;
 };
 

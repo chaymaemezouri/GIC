@@ -2,8 +2,8 @@ import type { LucideIcon } from 'lucide-react';
 import {
   LayoutDashboard, Users, UserCircle, Building2, MapPin, Handshake, Home,
   Wallet, CreditCard, Calculator, Truck, ShoppingCart, HardHat, Cog,
-  Clock, Banknote, TrendingUp, TrendingDown, FolderOpen, Archive, Settings, Shield,
-  BookOpen, UserCog, FileSearch, Bell, Car, Coins, Contact, BadgeCheck,
+  Clock, Banknote, TrendingUp, TrendingDown, FolderOpen, Archive, Settings, Shield, CalendarClock,
+  BookOpen, UserCog, FileSearch, Bell, Printer, Car, Coins, Contact, BadgeCheck,
   Package, CalendarRange, PieChart, Warehouse, Undo2, Gauge, ArrowLeftRight,
 } from 'lucide-react';
 import { isNavPathVisible } from './featureFlags';
@@ -120,6 +120,8 @@ export const navbarGroups: NavGroup[] = [
     icon: FolderOpen,
     items: [
       { to: '/documents', label: 'nav.documents', icon: FolderOpen },
+      { to: '/rendez-vous', label: 'nav.appointments', icon: CalendarClock },
+      { to: '/impressions', label: 'nav.prints', icon: Printer },
       { to: '/notifications', label: 'nav.notifications', icon: Bell },
     ],
   },

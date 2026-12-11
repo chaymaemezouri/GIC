@@ -104,26 +104,28 @@ export function paymentFormToFormData(f: PaymentFormData, editMode = false) {
   return fd;
 }
 
-type SaleOption = {
+type DealPlace = {
   id: string;
   reference: string;
   remaining: number;
   projectId?: string | null;
-  property?: { projectId?: string | null } | null;
-  client?: { firstName: string; lastName: string };
-};
-
-type RentalOption = {
-  id: string;
-  reference: string;
-  remaining: number;
-  projectId?: string | null;
-  property?: { projectId?: string | null } | null;
+  property?: {
+    name?: string | null;
+    projectId?: string | null;
+    project?: { name?: string | null } | null;
+  } | null;
   client?: { firstName: string; lastName: string };
 };
 
 function optionProjectId(row: { projectId?: string | null; property?: { projectId?: string | null } | null }) {
   return row.projectId || row.property?.projectId || '';
+}
+
+function dealOptionLabel(row: DealPlace, remainingLabel: string) {
+  const property = String(row.property?.name || '').trim();
+  const project = String(row.property?.project?.name || '').trim();
+  const client = row.client ? `${row.client.firstName} ${row.client.lastName}`.trim() : '';
+  return [property, project, row.reference, client].filter(Boolean).join(' — ') + ` (${remainingLabel})`;
 }
 
 export function PaymentFormFields({
@@ -136,8 +138,8 @@ export function PaymentFormFields({
 }: {
   form: PaymentFormData;
   setForm: (f: PaymentFormData) => void;
-  sales: SaleOption[];
-  rentals: RentalOption[];
+  sales: DealPlace[];
+  rentals: DealPlace[];
   editMode?: boolean;
   /** Recharge les ventes et locations du projet choisi (liste des encaissements). */
   loadByProject?: boolean;
@@ -145,8 +147,8 @@ export function PaymentFormFields({
   const { t } = useI18n();
   const [projectId, setProjectId] = useState('');
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
-  const [projectSales, setProjectSales] = useState<SaleOption[] | null>(null);
-  const [projectRentals, setProjectRentals] = useState<RentalOption[] | null>(null);
+  const [projectSales, setProjectSales] = useState<DealPlace[] | null>(null);
+  const [projectRentals, setProjectRentals] = useState<DealPlace[] | null>(null);
   const sourceSales = projectId && projectSales ? projectSales : sales;
   const sourceRentals = projectId && projectRentals ? projectRentals : rentals;
   const payableSales = sourceSales.filter((s) => s.remaining > 0 && (!projectId || optionProjectId(s) === projectId));
@@ -165,10 +167,10 @@ export function PaymentFormFields({
       return;
     }
     let cancelled = false;
-    api<PaginatedResponse<SaleOption>>(`/transactions/sales?limit=100&projectId=${encodeURIComponent(projectId)}&sort=reference&order=asc`)
+    api<PaginatedResponse<DealPlace>>(`/transactions/sales?limit=500&projectId=${encodeURIComponent(projectId)}&sort=reference&order=asc`)
       .then((res) => { if (!cancelled) setProjectSales(res.items || []); })
       .catch(() => { if (!cancelled) setProjectSales([]); });
-    api<PaginatedResponse<RentalOption>>(`/transactions/rentals?limit=100&projectId=${encodeURIComponent(projectId)}&sort=reference&order=asc`)
+    api<PaginatedResponse<DealPlace>>(`/transactions/rentals?limit=500&projectId=${encodeURIComponent(projectId)}&sort=reference&order=asc`)
       .then((res) => { if (!cancelled) setProjectRentals(res.items || []); })
       .catch(() => { if (!cancelled) setProjectRentals([]); });
     return () => { cancelled = true; };
@@ -221,9 +223,7 @@ export function PaymentFormFields({
               <option value="">{t('fields.selectSale')}</option>
               {payableSales.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.reference}
-                  {s.client ? ` — ${s.client.firstName} ${s.client.lastName}` : ''}
-                  {' '}({t('fields.remainingParen', { amount: Number(s.remaining).toLocaleString('fr-MA') })})
+                  {dealOptionLabel(s, t('fields.remainingParen', { amount: Number(s.remaining).toLocaleString('fr-MA') }))}
                 </option>
               ))}
             </Select>
@@ -239,9 +239,7 @@ export function PaymentFormFields({
               <option value="">{t('fields.selectRental')}</option>
               {payableRentals.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.reference}
-                  {r.client ? ` — ${r.client.firstName} ${r.client.lastName}` : ''}
-                  {' '}({t('fields.remainingParen', { amount: Number(r.remaining).toLocaleString('fr-MA') })})
+                  {dealOptionLabel(r, t('fields.remainingParen', { amount: Number(r.remaining).toLocaleString('fr-MA') }))}
                 </option>
               ))}
             </Select>

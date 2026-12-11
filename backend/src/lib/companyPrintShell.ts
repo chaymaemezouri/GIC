@@ -19,10 +19,14 @@ function safeColor(value?: string | null) {
   return /^(#[0-9a-f]{3,8}|rgb\([\d\s,.%]+\)|hsl\([\d\s,.%]+\))$/i.test(color) ? color : '#007aff';
 }
 
+export function printStampText(value: Date = new Date()) {
+  const account = getPrintAccount().trim() || '—';
+  return `Imprimé le ${formatPrintDate(value)} · Compte : ${account}`;
+}
+
 function printStampHtml() {
-  const account = getPrintAccount().trim();
-  const when = `Imprimé le ${esc(formatPrintDate())}`;
-  return account ? `${when}<br/>Compte : ${esc(account)}` : when;
+  const account = getPrintAccount().trim() || '—';
+  return `Imprimé le ${esc(formatPrintDate())}<br/>Compte : ${esc(account)}`;
 }
 
 function formatPrintDate(value: Date = new Date()): string {
@@ -30,6 +34,8 @@ function formatPrintDate(value: Date = new Date()): string {
     day: '2-digit',
     month: 'long',
     year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
   }).format(value);
 }
 
@@ -60,7 +66,7 @@ export function wrapCompanyPrintHtml(opts: {
 <html lang="fr"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width"/>
 <title>${esc(title)}</title>
 <style>
-  @page{size:A4;margin:14mm 13mm 16mm}
+  @page{size:A4;margin:14mm 13mm 22mm}
   *{box-sizing:border-box}
   :root{--accent:${accent};--ink:#1d1d1f;--muted:#666;--line:#d9d9de;--soft:#f7f7f9}
   body{margin:0;color:var(--ink);font:11px/1.45 "Segoe UI",Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -80,7 +86,7 @@ export function wrapCompanyPrintHtml(opts: {
   td{padding:6px;border-bottom:1px solid #e8e8ec;vertical-align:top}tbody tr:nth-child(even){background:#fcfcfd}
   .mono{font-family:Consolas,monospace}.muted{color:var(--muted)}.totals{margin-top:14px}.totals p{margin:4px 0}
   .total{font-weight:700;text-align:right;margin-top:12px}
-  .print-footer{margin-top:20px;padding-top:9px;border-top:1px solid var(--line);display:flex;gap:12px;justify-content:space-between;color:var(--muted);font-size:9px}
+  .print-footer{position:fixed;right:0;bottom:0;left:0;margin-top:20px;padding-top:9px;border-top:1px solid var(--line);display:flex;gap:12px;justify-content:space-between;color:var(--muted);font-size:9px;background:#fff}
   .footer-copy{max-width:62%}.legal{margin-top:3px}.printed-at{text-align:right;line-height:1.45}
   .sign{margin:26px 0 8px;text-align:right}.sign-box{display:inline-block;width:210px;text-align:center;color:var(--muted)}.sign-line{margin-top:45px;border-top:1px solid var(--ink);padding-top:5px}
   .sign-slots{display:flex;justify-content:space-between;gap:16px;margin-top:28px}.sign-slot{flex:1;max-width:200px;text-align:center;color:var(--muted);font-size:10px}

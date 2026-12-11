@@ -51,6 +51,17 @@ export type PaginatedClients<T = Record<string, unknown>> = {
 
 export type PaginatedResponse<T = Record<string, unknown>> = PaginatedClients<T>;
 
+async function collectPages<T>(load: (page: number) => Promise<PaginatedResponse<T>>) {
+  const first = await load(1);
+  const items = [...(first.items || [])];
+  const pages = Math.min(Number(first.pages) || 1, 40);
+  for (let page = 2; page <= pages; page += 1) {
+    const next = await load(page);
+    items.push(...(next.items || []));
+  }
+  return items;
+}
+
 /** Liste clients — compatible avec l'API paginée */
 export async function fetchClientList<T = Record<string, unknown>>(
   params: { limit?: number; page?: number; sort?: string; q?: string; type?: string } = {}
@@ -61,8 +72,11 @@ export async function fetchClientList<T = Record<string, unknown>>(
   if (params.sort) qs.set('sort', params.sort);
   if (params.q) qs.set('q', params.q);
   if (params.type) qs.set('type', params.type);
-  const res = await api<PaginatedClients<T>>(`/clients?${qs}`);
-  return res.items;
+  qs.set('limit', '100');
+  return collectPages<T>((page) => {
+    qs.set('page', String(page));
+    return api<PaginatedClients<T>>(`/clients?${qs}`);
+  });
 }
 
 /** Liste projets — compatible avec l'API paginée */
@@ -77,8 +91,11 @@ export async function fetchProjectList<T = Record<string, unknown>>(
   if (params.status) qs.set('status', params.status);
   if (params.locationId) qs.set('locationId', params.locationId);
   if (params.ownershipType) qs.set('ownershipType', params.ownershipType);
-  const res = await api<PaginatedResponse<T>>(`/immobilier/projects?${qs}`);
-  return res.items;
+  qs.set('limit', '100');
+  return collectPages<T>((page) => {
+    qs.set('page', String(page));
+    return api<PaginatedResponse<T>>(`/immobilier/projects?${qs}`);
+  });
 }
 
 /** Liste mandants — compatible avec l'API paginée */
@@ -106,8 +123,11 @@ export async function fetchAgentList<T = Record<string, unknown>>(
   if (params.q) qs.set('q', params.q);
   if (params.linked) qs.set('linked', params.linked);
   if (params.active) qs.set('active', params.active);
-  const res = await api<PaginatedResponse<T>>(`/agents?${qs}`);
-  return res.items;
+  qs.set('limit', '100');
+  return collectPages<T>((page) => {
+    qs.set('page', String(page));
+    return api<PaginatedResponse<T>>(`/agents?${qs}`);
+  });
 }
 
 /** Liste biens — compatible avec l'API paginée */
@@ -121,8 +141,11 @@ export async function fetchPropertyList<T = Record<string, unknown>>(
   if (params.q) qs.set('q', params.q);
   if (params.status) qs.set('status', params.status);
   if (params.projectId) qs.set('projectId', params.projectId);
-  const res = await api<PaginatedResponse<T>>(`/immobilier/properties?${qs}`);
-  return res.items;
+  qs.set('limit', '100');
+  return collectPages<T>((page) => {
+    qs.set('page', String(page));
+    return api<PaginatedResponse<T>>(`/immobilier/properties?${qs}`);
+  });
 }
 
 /** Liste ventes — compatible avec l'API paginée */
@@ -165,8 +188,11 @@ export async function fetchSupplierList<T = Record<string, unknown>>(
   if (params.sort) qs.set('sort', params.sort);
   if (params.q) qs.set('q', params.q);
   if (params.active) qs.set('active', params.active);
-  const res = await api<PaginatedResponse<T>>(`/achats/suppliers?${qs}`);
-  return res.items;
+  qs.set('limit', '100');
+  return collectPages<T>((page) => {
+    qs.set('page', String(page));
+    return api<PaginatedResponse<T>>(`/achats/suppliers?${qs}`);
+  });
 }
 
 /** Liste chantiers — compatible avec l'API paginée */
@@ -179,8 +205,11 @@ export async function fetchChantierList<T = Record<string, unknown>>(
   if (params.sort) qs.set('sort', params.sort);
   if (params.q) qs.set('q', params.q);
   if (params.status) qs.set('status', params.status);
-  const res = await api<PaginatedResponse<T>>(`/chantiers?${qs}`);
-  return res.items;
+  qs.set('limit', '100');
+  return collectPages<T>((page) => {
+    qs.set('page', String(page));
+    return api<PaginatedResponse<T>>(`/chantiers?${qs}`);
+  });
 }
 
 /** Liste ouvriers — compatible dropdowns (actifs) */

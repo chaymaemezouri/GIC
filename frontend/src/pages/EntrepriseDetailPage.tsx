@@ -9,7 +9,7 @@ import {
 } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import {
-  isStOpen, stScopeLine, SubcontractContractView,
+  isStOpen, stScopeLine, SubcontractContractView, SubcontractPaymentsTable,
   type StFollow, type Subcontractor,
 } from '../components/ChantierExtraPanels';
 import { useI18n } from '../i18n/I18nContext';
@@ -43,7 +43,7 @@ export default function EntrepriseDetailPage() {
   const navigate = useNavigate();
   const [item, setItem] = useState<EntrepriseDetail | null>(null);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState<'contrats' | 'infos'>('contrats');
+  const [tab, setTab] = useState<'contrats' | 'paiements' | 'infos'>('contrats');
   const [editOpen, setEditOpen] = useState(false);
   const [form, setForm] = useState(emptyForm());
   const [detail, setDetail] = useState<Subcontractor | null>(null);
@@ -156,6 +156,14 @@ export default function EntrepriseDetailPage() {
   }
 
   const rows = item.subcontractors || [];
+  const payRows = rows.flatMap((sub) => (sub.payments || []).map((pay) => ({
+    ...pay,
+    chantierId: sub.chantierId || sub.chantier?.id || '',
+    subcontractorId: sub.id,
+    chantierName: sub.chantier?.name,
+    contractLabel: stScopeLine(sub, t('msg.wholeSite'), t('detail.subcontractWhole')),
+  })));
+  const payCount = payRows.length;
   const totals = item.totals || {
     count: rows.length,
     amount: 0,
@@ -263,15 +271,24 @@ export default function EntrepriseDetailPage() {
         nav={
           <DetailSectionNav
             active={tab}
-            onChange={(next) => setTab(next as 'contrats' | 'infos')}
+            onChange={(next) => setTab(next as 'contrats' | 'paiements' | 'infos')}
             ariaLabel={t('detail.sectionsEntrepriseAria')}
             items={[
               { id: 'contrats', label: t('pages.entrepriseSubcontracts'), icon: Building2, badge: totals.count },
+              { id: 'paiements', label: t('detail.paymentsTitle'), icon: Wallet, badge: payCount },
               { id: 'infos', label: t('tabs.informations'), icon: Hash },
             ]}
           />
         }
       >
+        {tab === 'paiements' && (
+          <SubcontractPaymentsTable
+            rows={payRows}
+            showContract
+            onChanged={() => load()}
+          />
+        )}
+
         {tab === 'infos' && (
           <div className="mac-section-card grid gap-4 text-[12px] sm:grid-cols-2">
             <div><p className="text-gic-muted">{t('columns.reference')}</p><p className="font-medium">{item.reference}</p></div>
@@ -332,7 +349,16 @@ export default function EntrepriseDetailPage() {
                     </div>
                   </div>
                 </div>
-                <SubcontractContractView item={detail} onSetProgress={setFollowProgress} onAddPayment={addPayment} />
+                <SubcontractContractView
+                  item={detail}
+                  onSetProgress={setFollowProgress}
+                  onAddPayment={addPayment}
+                  onPaymentsChanged={(next) => {
+                    const chantierId = detail.chantierId || detail.chantier?.id;
+                    setDetail({ ...next, chantierId, chantier: detail.chantier });
+                    load();
+                  }}
+                />
               </>
             ) : rows.length === 0 ? (
               <div className="mac-section-card py-10 text-center text-[12px] text-gic-muted">

@@ -3,7 +3,7 @@ import { appAlert, appConfirm } from '../lib/dialog';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Plus, Upload, Download, Printer, Eye, Trash2, Pencil, FileText, FolderOpen,
+  Plus, Upload, Download, Printer, Eye, Trash2, Pencil, FileText, FolderOpen, CalendarClock,
   AlertTriangle, Inbox, Send, SlidersHorizontal, Check, ArrowUp, ArrowDown,
 } from 'lucide-react';
 import { api, downloadCsv, downloadExcel, uploadDocument, uploadForm, formatDate, formatMad, type PaginatedResponse } from '../lib/api';
@@ -475,6 +475,7 @@ export default function DocumentsPage() {
         subtitle={tab === 'bureau' ? t('pages.bureauSubtitle') : t('pages.documentsSubtitle')}
         actions={
           <>
+            <Btn variant="secondary" icon={CalendarClock} onClick={() => navigate('/rendez-vous')}>{t('nav.appointments')}</Btn>
             <Btn variant="secondary" icon={Download} onClick={exportCsv}>{t('common.csv')}</Btn>
             <Btn variant="secondary" icon={Download} onClick={exportExcel}>{t('common.excel')}</Btn>
             <div className="mac-action-group">

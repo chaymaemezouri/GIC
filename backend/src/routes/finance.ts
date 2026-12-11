@@ -259,6 +259,35 @@ router.put('/accounts/:id', async (req, res) => {
   res.json(account);
 });
 
+router.delete('/accounts/:id', async (req, res) => {
+  const id = String(req.params.id);
+  const existing = await prisma.cashAccount.findUnique({
+    where: { id },
+    include: { _count: { select: { movements: true } } },
+  });
+  if (!existing) return res.status(404).json({ message: 'Compte introuvable' });
+  let linked = existing._count.movements;
+  try {
+    const rows = await prisma.$queryRawUnsafe<Array<{ n: number | bigint }>>(
+      `SELECT (
+        (SELECT COUNT(*) FROM PurchasePayment WHERE cashAccountId = ?) +
+        (SELECT COUNT(*) FROM Payment WHERE cashAccountId = ?)
+      ) AS n`,
+      id,
+      id,
+    );
+    linked += Number(rows[0]?.n || 0);
+  } catch {
+    linked = existing._count.movements;
+  }
+  if (linked > 0) {
+    return res.status(400).json({ message: 'Ce compte a des mouvements — suppression impossible' });
+  }
+  await prisma.cashAccount.delete({ where: { id } });
+  await audit(req, 'suppression', 'CashAccount', id, existing.name);
+  res.json({ ok: true });
+});
+
 router.get('/movements/stats', async (req, res) => {
   const { accountId, q, mode, type, holderUserId, dateFrom, dateTo } = movementQueryFilters(req);
   const where = buildMovementWhere(accountId, q, dateFrom, dateTo, mode, type, holderUserId);

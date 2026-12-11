@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { nextContractPaymentReceipt, nextReference } from '../lib/references.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -14,6 +14,7 @@ import { sendExcel } from '../lib/exportExcel.js';
 import { sendPdfTable } from '../lib/exportPdf.js';
 import { assertBankAccount, removeAutomaticMovement, syncEncaissementMovement } from '../lib/cashSync.js';
 import { upload } from '../lib/upload.js';
+import { DEMO_WORKSPACE, runWithWorkspace } from '../lib/workspace.js';
 import { entityTypeVariants } from '../lib/documentEntity.js';
 import { addMonths, monthKey, monthLabelFr, startOfMonth } from '../lib/rentMonths.js';
 import {
@@ -516,7 +517,7 @@ router.get('/sales', async (req, res) => {
   const sort = String(req.query.sort || 'createdAt');
   const order = req.query.order === 'asc' ? 'asc' : 'desc';
   const page = Math.max(1, Number(req.query.page) || 1);
-  const limit = Math.min(100, Math.max(5, Number(req.query.limit) || 20));
+  const limit = Math.min(500, Math.max(5, Number(req.query.limit) || 20));
   const skip = (page - 1) * limit;
   const orderBy =
     sort === 'reference'
@@ -530,8 +531,8 @@ router.get('/sales', async (req, res) => {
     prisma.sale.findMany({
       where,
       include: {
-        client: { select: { id: true, reference: true, firstName: true, lastName: true, phone1: true, phone2: true } },
-        property: { select: { id: true, reference: true, name: true, projectId: true } },
+        client: { select: { id: true, reference: true, firstName: true, lastName: true, phone1: true, phone2: true, email: true, identityNumber: true, address: true } },
+        property: { select: { id: true, reference: true, name: true, projectId: true, project: { select: { id: true, name: true } } } },
         payments: { orderBy: { date: 'desc' }, take: 1 },
         _count: { select: { schedules: true } },
       },
@@ -1172,7 +1173,7 @@ router.get('/rentals', async (req, res) => {
   const sort = String(req.query.sort || 'createdAt');
   const order = req.query.order === 'asc' ? 'asc' : 'desc';
   const page = Math.max(1, Number(req.query.page) || 1);
-  const limit = Math.min(100, Math.max(5, Number(req.query.limit) || 20));
+  const limit = Math.min(500, Math.max(5, Number(req.query.limit) || 20));
   const skip = (page - 1) * limit;
   const orderBy =
     sort === 'reference'
@@ -1186,8 +1187,8 @@ router.get('/rentals', async (req, res) => {
     prisma.rental.findMany({
       where,
       include: {
-        client: { select: { id: true, reference: true, firstName: true, lastName: true, phone1: true, phone2: true } },
-        property: { select: { id: true, reference: true, name: true, projectId: true } },
+        client: { select: { id: true, reference: true, firstName: true, lastName: true, phone1: true, phone2: true, email: true, identityNumber: true, address: true } },
+        property: { select: { id: true, reference: true, name: true, projectId: true, project: { select: { id: true, name: true } } } },
         payments: { orderBy: { date: 'desc' }, take: 1 },
       },
       orderBy,
@@ -2084,7 +2085,7 @@ router.get('/payments', async (req, res) => {
   const sort = String(req.query.sort || 'date');
   const order = req.query.order === 'asc' ? 'asc' : 'desc';
   const page = Math.max(1, Number(req.query.page) || 1);
-  const limit = Math.min(100, Math.max(5, Number(req.query.limit) || 20));
+  const limit = Math.min(500, Math.max(5, Number(req.query.limit) || 20));
   const skip = (page - 1) * limit;
   const dateFrom = req.query.dateFrom ? new Date(String(req.query.dateFrom)) : null;
   const dateTo = req.query.dateTo ? new Date(String(req.query.dateTo)) : null;
@@ -2105,7 +2106,7 @@ router.get('/payments', async (req, res) => {
           select: {
             id: true,
             reference: true,
-            client: { select: { id: true, firstName: true, lastName: true, reference: true, phone1: true, phone2: true } },
+            client: { select: { id: true, firstName: true, lastName: true, reference: true, phone1: true, phone2: true, email: true, identityNumber: true, address: true } },
             property: { select: propertyReceiptSelect },
           },
         },
@@ -2113,7 +2114,7 @@ router.get('/payments', async (req, res) => {
           select: {
             id: true,
             reference: true,
-            client: { select: { id: true, firstName: true, lastName: true, reference: true, phone1: true, phone2: true } },
+            client: { select: { id: true, firstName: true, lastName: true, reference: true, phone1: true, phone2: true, email: true, identityNumber: true, address: true } },
             property: { select: propertyReceiptSelect },
           },
         },
@@ -2374,6 +2375,37 @@ router.delete('/payments/:id', async (req, res) => {
   res.json({ ok: true });
 });
 
+/** Découpe un règlement de vente à échéancier sur les échéances impayées, dans l'ordre. */
+async function saleScheduleAllocations(saleId: string, amount: number) {
+  const sale = await prisma.sale.findUnique({
+    where: { id: saleId },
+    select: {
+      paymentPlan: true,
+      schedules: {
+        orderBy: { dueDate: 'asc' },
+        include: { payments: { select: { amount: true } } },
+      },
+    },
+  });
+  const schedules = sale?.schedules || [];
+  const bySchedule = sale?.paymentPlan === 'echeancier' || (!sale?.paymentPlan && schedules.length > 0);
+  if (!bySchedule || schedules.length === 0) {
+    return [{ scheduleId: null as string | null, amount: roundMad(amount) }];
+  }
+  const slices: { scheduleId: string | null; amount: number }[] = [];
+  let left = roundMad(amount);
+  for (const schedule of schedules) {
+    if (left <= 0.009) break;
+    const reste = roundMad(Math.max(0, Number(schedule.amount) - schedulePaidTotal(schedule.payments)));
+    if (reste <= 0.009) continue;
+    const take = roundMad(Math.min(left, reste));
+    slices.push({ scheduleId: schedule.id, amount: take });
+    left = roundMad(left - take);
+  }
+  if (left > 0.009) slices.push({ scheduleId: null, amount: left });
+  return slices.length ? slices : [{ scheduleId: null, amount: roundMad(amount) }];
+}
+
 function parsePaymentDate(raw: unknown): Date | { error: string } {
   const text = String(raw ?? '').trim();
   if (!text) return { error: 'La date du paiement est obligatoire' };
@@ -2385,7 +2417,18 @@ function parsePaymentDate(raw: unknown): Date | { error: string } {
   return date;
 }
 
-router.post('/payments', upload.single('proof'), async (req, res) => {
+function inUserWorkspace(req: Request, res: Response, next: (err?: unknown) => void, run: (req: Request, res: Response) => Promise<unknown>) {
+  const user = req.user;
+  runWithWorkspace(user?.workspaceId || DEMO_WORKSPACE, user?.role || '', () => {
+    void run(req, res).catch(next);
+  }, user?.email || '');
+}
+
+router.post('/payments', upload.single('proof'), (req, res, next) => {
+  inUserWorkspace(req, res, next, postPayment);
+});
+
+async function postPayment(req: Request, res: Response) {
   let { saleId, rentalId, amount, nature, operationType, bank, payerName, operationNo, internalRef } = req.body;
   if ((!saleId && !rentalId) || amount == null) {
     return res.status(400).json({ message: 'Transaction et montant obligatoires' });
@@ -2397,8 +2440,9 @@ router.post('/payments', upload.single('proof'), async (req, res) => {
     return res.status(400).json({ message: 'Montant invalide' });
   }
   if (saleId) {
-    const sale = await prisma.sale.findUnique({ where: { id: saleId } });
-    if (!sale || ['résiliée', 'annulée'].includes(sale.status)) {
+    const sale = await prisma.sale.findUnique({ where: { id: String(saleId) } });
+    if (!sale) return res.status(404).json({ message: 'Vente introuvable' });
+    if (['résiliée', 'annulée'].includes(sale.status)) {
       return res.status(400).json({ message: 'Vente non éligible au paiement' });
     }
     if (sale.status === 'soldée' || Number(sale.remaining) <= 0) {
@@ -2439,31 +2483,45 @@ router.post('/payments', upload.single('proof'), async (req, res) => {
   const linked = saleId
     ? await prisma.sale.findUnique({ where: { id: saleId }, select: { reference: true } })
     : await prisma.rental.findUnique({ where: { id: rentalId }, select: { reference: true } });
-  const receiptNo = saleId
-    ? await nextSaleReceipt(saleId, linked?.reference || 'VENTE')
-    : await nextRentalReceipt(String(rentalId), linked?.reference || 'LOCATION');
   const proofFile = req.file ? `/uploads/${req.file.filename}` : null;
   const paymentDate = parsePaymentDate(req.body.date);
   if ('error' in paymentDate) return res.status(400).json({ message: paymentDate.error });
-  let payment;
+  const saleSlices = saleId
+    ? await saleScheduleAllocations(String(saleId), Number(amount))
+    : [{ scheduleId: null as string | null, amount: Number(amount) }];
+  let createdPayments: { id: string; receiptNo: string; scheduleId: string | null }[] = [];
   try {
-  payment = await prisma.$transaction(async (tx) => {
-    const created = await tx.payment.create({
-      data: {
-        receiptNo,
-        saleId: saleId || null,
-        rentalId: rentalId || null,
-        amount: Number(amount),
-        nature,
-        operationType,
-        bank,
-        payerName,
-        operationNo: operationNoNorm,
-        internalRef: internalRefNorm,
-        proofFile,
-        date: paymentDate,
-      },
-    });
+  createdPayments = await prisma.$transaction(async (tx) => {
+    const createdRows: { id: string; receiptNo: string; scheduleId: string | null }[] = [];
+    for (let i = 0; i < (saleId ? saleSlices.length : 1); i += 1) {
+      const slice = saleId ? saleSlices[i] : { scheduleId: null as string | null, amount: Number(amount) };
+      const taken = await tx.payment.findMany({
+        where: saleId ? { saleId } : { rentalId },
+        select: { receiptNo: true },
+      });
+      const sliceReceipt = await nextContractPaymentReceipt(
+        linked?.reference || (saleId ? 'VENTE' : 'LOCATION'),
+        taken.map((row) => row.receiptNo),
+      );
+      const row = await tx.payment.create({
+        data: {
+          receiptNo: sliceReceipt,
+          saleId: saleId || null,
+          rentalId: rentalId || null,
+          scheduleId: slice.scheduleId,
+          amount: slice.amount,
+          nature: nature || (slice.scheduleId ? 'echeance' : null),
+          operationType,
+          bank,
+          payerName,
+          operationNo: i === 0 ? operationNoNorm : null,
+          internalRef: i === 0 ? internalRefNorm : null,
+          proofFile: i === 0 ? proofFile : null,
+          date: paymentDate,
+        },
+      });
+      createdRows.push({ id: row.id, receiptNo: row.receiptNo, scheduleId: row.scheduleId });
+    }
     if (saleId) {
       const sale = await tx.sale.findUnique({ where: { id: saleId } });
       if (!sale) throw new Error('Vente introuvable');
@@ -2487,27 +2545,31 @@ router.post('/payments', upload.single('proof'), async (req, res) => {
         data: { totalPaid, remaining: Math.max(0, rental.remaining - Number(amount)) },
       });
     }
-    return created;
+    return createdRows;
   });
   } catch (e) {
     const uniqueMsg = uniquePaymentViolationMessage(e);
     if (uniqueMsg) return res.status(400).json({ message: uniqueMsg });
     throw e;
   }
-  await prisma.$executeRawUnsafe(`UPDATE Payment SET cashAccountId = ? WHERE id = ?`, bankAccount.accountId, payment.id);
+  for (const row of createdPayments) {
+    await prisma.$executeRawUnsafe(`UPDATE Payment SET cashAccountId = ? WHERE id = ?`, bankAccount.accountId, row.id);
+    if (row.scheduleId) await refreshScheduleFromPayments(row.scheduleId);
+    await audit(req, 'création', 'Payment', row.id, row.receiptNo);
+    const full = await prisma.payment.findUnique({
+      where: { id: row.id },
+      include: { sale: { select: { reference: true } }, rental: { select: { reference: true } } },
+    });
+    if (full) await syncEncaissementMovement(full, req);
+  }
   if (rentalId) await recalculateRentalBalances(rentalId);
-  await audit(req, 'création', 'Payment', payment.id, receiptNo);
-  const full = await prisma.payment.findUnique({
-    where: { id: payment.id },
-    include: { sale: { select: { reference: true } }, rental: { select: { reference: true } } },
-  });
-  if (full) await syncEncaissementMovement(full, req);
+  const first = createdPayments[0];
   await notifyAllAdmins(
     'Encaissement enregistré',
-    `Reçu ${receiptNo} — ${Number(amount).toLocaleString('fr-MA')} MAD`,
+    `Reçu ${first?.receiptNo || ''} — ${Number(amount).toLocaleString('fr-MA')} MAD`,
     { link: '/encaissements', type: 'info' }
   );
-  res.status(201).json(payment);
-});
+  res.status(201).json(first);
+}
 
 export default router;

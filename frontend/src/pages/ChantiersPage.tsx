@@ -6,7 +6,8 @@ import {
   Plus, Pencil, Eye, Download, Printer, Trash2, HardHat, TrendingUp, Users, ShoppingCart,
   SlidersHorizontal, Check, ArrowUp, ArrowDown,
 } from 'lucide-react';
-import { api, downloadCsv, formatDate, formatMad, type PaginatedResponse } from '../lib/api';
+import { api, downloadCsv, fetchProjectList, formatDate, formatMad, type PaginatedResponse } from '../lib/api';
+import { projectChoice } from '../lib/filterChoice';
 import {
   Btn, Card, EmptyState, KpiCard, MacActionBtn, MacSearch, MacSelect,
   Modal, PageHeader, Pagination, StatusPill, TableWrap, Td, Th,
@@ -30,6 +31,8 @@ type Chantier = {
   photo?: string | null;
   startDate?: string;
   endDate?: string;
+  budgetAchats?: number | null;
+  remark?: string | null;
   project?: { id: string; name: string; city?: string | null };
   _count?: { assignments: number; purchases: number; missions: number };
 };
@@ -70,7 +73,7 @@ export default function ChantiersPage() {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [deleteMotif, setDeleteMotif] = useState('');
   const [form, setForm] = useState<ChantierFormData>(emptyChantierForm());
-  const [projects, setProjects] = useState<ProjectOption[]>([]);
+  const [projects, setProjects] = useState<(ProjectOption & { reference?: string | null; address?: string | null; client?: { firstName?: string | null; lastName?: string | null } | null; location?: { name?: string | null } | null })[]>([]);
   const [chefs, setChefs] = useState<ChefOption[]>([]);
   const [projectFilter, setProjectFilter] = useState('');
   const [loading, setLoading] = useState(true);
@@ -121,8 +124,8 @@ export default function ChantiersPage() {
   }, [projectFilter]);
 
   useEffect(() => {
-    api<{ items: ProjectOption[] }>('/immobilier/projects?limit=100&sort=name&order=asc')
-      .then((r) => setProjects(r.items))
+    fetchProjectList<ProjectOption & { reference?: string | null; address?: string | null; client?: { firstName?: string | null; lastName?: string | null } | null; location?: { name?: string | null } | null }>({ sort: 'name' })
+      .then(setProjects)
       .catch(() => {});
     api<ChefOption[]>('/chantiers/chefs').then(setChefs).catch(() => {});
   }, []);
@@ -170,7 +173,7 @@ export default function ChantiersPage() {
       startDate: f.startDate || null,
       endDate: f.endDate || null,
       managerName: f.managerName || null,
-      managerUserId: f.managerUserId || null,
+      managerStaffId: f.managerStaffId || null,
       workerCount: Number(f.workerCount || 0),
       remark: f.remark || null,
       status: f.status,
@@ -231,7 +234,9 @@ export default function ChantiersPage() {
         { label: t('columns.project'), value: (c) => c.project?.name },
         { label: t('columns.address'), value: (c) => c.address },
         { label: t('columns.start'), value: (c) => (c.startDate ? formatDate(c.startDate) : '') },
+        { label: t('fields.endDatePlanned'), value: (c) => (c.endDate ? formatDate(c.endDate) : '') },
         { label: t('columns.chef'), value: (c) => c.managerName },
+        { label: t('fields.budgetPurchases'), value: (c) => (c.budgetAchats ? formatMad(c.budgetAchats) : ''), align: 'right' },
         { label: t('columns.staff'), value: (c) => c._count?.assignments ?? 0, align: 'center' },
         { label: t('columns.purchases'), value: (c) => c._count?.purchases ?? 0, align: 'center' },
         { label: t('columns.progress'), value: (c) => `${Math.min(100, Math.round(c.progressPct || 0))}%`, align: 'right' },
@@ -324,12 +329,12 @@ export default function ChantiersPage() {
               onClick={() => setOrder((o) => (o === 'asc' ? 'desc' : 'asc'))}
             />
             <MacSelect
-              searchable={false}
+              searchable
               value={projectFilter}
               onChange={setProjectFilter}
               options={[
                 { value: '', label: t('common.allProjects') },
-                ...projects.map((p) => ({ value: p.id, label: p.name })),
+                ...projects.map(projectChoice),
               ]}
               className="w-44 shrink-0"
             />

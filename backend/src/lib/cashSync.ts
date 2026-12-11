@@ -195,7 +195,7 @@ export async function syncSubcontractPaymentMovement(
     accountId: await readStoredAccount('SubcontractorPayment', payment.id),
     debit: payment.amount,
     credit: 0,
-    remarkExtra: [phase ? `Phase : ${phase}` : '', reference ? `Réf. ${reference}` : ''].filter(Boolean).join(' · ') || undefined,
+    remarkExtra: [phase ? `Phase : ${phase}` : '', reference ? `N° d'opération ${reference}` : ''].filter(Boolean).join(' · ') || undefined,
     req,
   });
   await syncOfficeCash({

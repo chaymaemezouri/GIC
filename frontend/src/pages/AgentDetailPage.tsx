@@ -16,7 +16,6 @@ import { useI18n } from '../i18n/I18nContext';import { EntityDocChecklist } fro
 import { AgentFormFields, emptyAgentForm, agentToForm, type AgentFormData } from '../components/AgentFormFields';
 import { omitPhotoFields, uploadEntityPhoto } from '../components/FormPhotoField';
 import MacProfilePhoto from '../components/MacProfilePhoto';
-import { phonePairText } from '../components/PhonePair';
 import ConversationsPanel from '../components/ConversationsPanel';
 import { ClientLinkPicker } from '../components/ClientLinkPicker';
 import { ClientClassPills } from '../components/ClientFormFields';
@@ -432,8 +431,8 @@ export default function AgentDetailPage() {
         label: t('tabs.linkedClients'),
         hint: lines(clients.length),
         html: printTable(
-          [t('columns.ref'), t('columns.name'), t('fields.phone1'), t('fields.email'), t('columns.cin')],
-          clients.map((c: any) => [c.reference, `${c.firstName || ''} ${c.lastName || ''}`.trim(), phonePairText(c.phone1, c.phone2), c.email, c.identityNumber]),
+          [t('columns.ref'), t('columns.name'), t('fields.phone1'), t('fields.phone2'), t('fields.email'), t('columns.cin'), t('fields.address')],
+          clients.map((c: any) => [c.reference, `${c.firstName || ''} ${c.lastName || ''}`.trim(), c.phone1, c.phone2, c.email, c.identityNumber, c.address]),
           empty,
         ),
       },

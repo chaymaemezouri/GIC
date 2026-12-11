@@ -31,6 +31,8 @@ type StaffRow = {
   email?: string | null;
   phone1?: string | null;
   phone2?: string | null;
+  cin?: string | null;
+  address?: string | null;
   jobTitle?: string | null;
   department?: string | null;
   monthlySalary?: number;
@@ -205,8 +207,11 @@ export default function EquipeInternePage() {
       columns: [
         { label: t('columns.ref'), value: (s) => s.reference || s.email },
         { label: t('columns.collaborator'), value: (s) => `${s.firstName} ${s.lastName}` },
-        { label: t('fields.phone1'), value: (s) => s.phone1, optional: true },
-        { label: t('fields.phone2'), value: (s) => s.phone2, optional: true },
+        { label: t('fields.phone1'), value: (s) => s.phone1 },
+        { label: t('fields.phone2'), value: (s) => s.phone2 },
+        { label: t('columns.email'), value: (s) => s.email },
+        { label: t('columns.cin'), value: (s) => s.cin },
+        { label: t('fields.address'), value: (s) => s.address },
         { label: t('columns.function'), value: (s) => s.jobTitle },
         { label: t('columns.service'), value: (s) => s.department },
         {

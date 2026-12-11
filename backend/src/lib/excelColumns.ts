@@ -28,11 +28,11 @@ function headerScore(row: unknown[]) {
   return cells.filter((h) => HEADER_HINTS.some((hint) => h === hint || h.startsWith(hint) || h.endsWith(hint))).length;
 }
 
-function columnIndex(header: string[], aliases: string[], avoid: string[]) {
+function columnIndex(header: string[], aliases: string[], avoid: string[], used?: Set<number>) {
   const cells = header.map(normHeader);
   const compact = cells.map((h) => h.replace(/ /g, ''));
   const avoidC = avoid.map((a) => normHeader(a).replace(/ /g, ''));
-  const blocked = (i: number) => avoidC.some((a) => a && compact[i].includes(a));
+  const blocked = (i: number) => used?.has(i) || avoidC.some((a) => a && compact[i].includes(a));
   const aliasesN = aliases.map((a) => normHeader(a));
   const aliasesC = aliasesN.map((a) => a.replace(/ /g, ''));
 
@@ -53,7 +53,18 @@ function columnIndex(header: string[], aliases: string[], avoid: string[]) {
 
 export function mapRows(buffer: Buffer, spec: ColumnSpec[]) {
   const wb = XLSX.read(buffer, { type: 'buffer' });
-  const sheet = wb.Sheets[wb.SheetNames[0]];
+  let sheet = wb.Sheets[wb.SheetNames[0]];
+  let bestRows = -1;
+  for (const name of wb.SheetNames) {
+    const candidate = wb.Sheets[name];
+    if (!candidate?.['!ref']) continue;
+    const range = XLSX.utils.decode_range(candidate['!ref']);
+    const count = range.e.r - range.s.r + 1;
+    if (count > bestRows) {
+      bestRows = count;
+      sheet = candidate;
+    }
+  }
   if (!sheet) return [];
   const raw = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '', raw: false });
   let headerAt = -1;
@@ -71,12 +82,13 @@ export function mapRows(buffer: Buffer, spec: ColumnSpec[]) {
   return data
     .map((row) => {
       const out: Record<string, string> = {};
+      const used = new Set<number>();
       for (const col of spec) {
-        if (!header) out[col.key] = cellText(row[col.fallback]);
-        else {
-          const i = columnIndex(header, col.aliases, col.avoid || []);
-          out[col.key] = i >= 0 ? cellText(row[i]) : '';
-        }
+        const index = header
+          ? columnIndex(header, col.aliases, col.avoid || [], used)
+          : (used.has(col.fallback) ? -1 : col.fallback);
+        if (index >= 0) used.add(index);
+        out[col.key] = index >= 0 ? cellText(row[index]) : '';
       }
       return out;
     })

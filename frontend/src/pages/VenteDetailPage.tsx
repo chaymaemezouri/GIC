@@ -379,8 +379,6 @@ export default function VenteDetailPage() {
   const firstAcompte = [...(sale.payments || [])]
     .filter((p: { nature?: string }) => /^(avance|acompte)$/i.test(String(p.nature || '')))
     .sort((a: { date?: string }, b: { date?: string }) => String(a.date || '').localeCompare(String(b.date || '')))[0];
-  const schedulePayments = (sale.payments || []).filter((p: { scheduleId?: string | null }) => p.scheduleId);
-  const freeAdvancePayments = (sale.payments || []).filter((p: { scheduleId?: string | null }) => !p.scheduleId);
   type SaleSchedule = { id: string; label?: string | null; dueDate: string; amount: number; status: string; payments?: { amount: number }[] };
   const scheduleById = new Map<string, SaleSchedule>(
     (sale.schedules || []).map((s: SaleSchedule) => [s.id, s] as [string, SaleSchedule]),
@@ -413,6 +411,36 @@ export default function VenteDetailPage() {
   function schedulePaidOf(s: { amount: number; status: string; payments?: { amount: number }[] }) {
     if (s.payments?.length) return s.payments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
     return s.status === 'paid' ? Number(s.amount || 0) : 0;
+  }
+
+  function coveredPaidOf(scheduleId: string, linkedPaid: number) {
+    const schedules = [...(sale.schedules || [])].sort(
+      (a: { dueDate: string }, b: { dueDate: string }) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime(),
+    );
+    const payments = (sale.payments || []) as { amount?: number; scheduleId?: string | null }[];
+    const ids = new Set(schedules.map((row: { id: string }) => row.id));
+    const linked = new Map<string, number>();
+    let loose = 0;
+    for (const pay of payments) {
+      const value = Number(pay.amount || 0);
+      if (!(value > 0)) continue;
+      if (pay.scheduleId && ids.has(pay.scheduleId)) {
+        linked.set(pay.scheduleId, (linked.get(pay.scheduleId) || 0) + value);
+      } else {
+        loose += value;
+      }
+    }
+    for (const row of schedules as Array<{ id: string; amount: number }>) {
+      let paid = linked.get(row.id) || 0;
+      const due = Number(row.amount || 0);
+      if (paid + 0.01 < due && loose > 0) {
+        const take = Math.min(due - paid, loose);
+        paid += take;
+        loose -= take;
+      }
+      if (row.id === scheduleId) return Math.max(linkedPaid, Math.round(paid * 100) / 100);
+    }
+    return linkedPaid;
   }
 
   return (
@@ -508,7 +536,7 @@ export default function VenteDetailPage() {
                 id: 'paiements',
                 label: bySchedule ? t('tabs.scheduleHistoryDetail') : t('tabs.paymentByAdvance'),
                 icon: Wallet,
-                badge: (bySchedule ? schedulePayments : freeAdvancePayments).length || sale.payments?.length || 0,
+                badge: sale.payments?.length || 0,
               },
               { id: 'documents', label: t('tabs.documents'), icon: FileText, badge: documents.length || sale.documents?.length || 0 },
               { id: 'historique', label: t('tabs.history'), icon: History },
@@ -696,7 +724,7 @@ export default function VenteDetailPage() {
                   {[...(sale.schedules as Array<{ id: string; label?: string | null; kind?: string | null; dueDate: string; amount: number; status: string; payments?: { amount: number }[] }>)]
                     .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime())
                     .map((s) => {
-                      const paid = Math.round(schedulePaidOf(s) * 100) / 100;
+                      const paid = Math.round(coveredPaidOf(s.id, schedulePaidOf(s)) * 100) / 100;
                       const reste = Math.round(Math.max(0, Number(s.amount) - paid) * 100) / 100;
                       const fullyPaid = reste <= 0.01 || s.status === 'paid';
                       const overdue = !fullyPaid && (s.status === 'overdue' || new Date(s.dueDate) < new Date());
@@ -716,7 +744,7 @@ export default function VenteDetailPage() {
                 </tbody>
               </TableWrap>
             )}
-            {schedulePayments.length > 0 && (
+            {(sale.payments || []).length > 0 && (
               <div className="space-y-2">
                 <p className="text-[12px] font-medium text-gic-ink tracking-tight">{t('rental.monthHistory')}</p>
                 <TableWrap mac>
@@ -736,7 +764,7 @@ export default function VenteDetailPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {schedulePayments.map((p: any) => (
+                    {(sale.payments || []).map((p: any) => (
                       <tr key={p.id}>
                         <Td mac><span className="mac-table-ref">{p.receiptNo}</span></Td>
                         <Td mac className="mac-table-muted">{scheduleLabelOf(p.scheduleId)}</Td>

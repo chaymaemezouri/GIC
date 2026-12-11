@@ -26,6 +26,8 @@ type Supplier = {
   phone1?: string;
   phone2?: string;
   email?: string;
+  address?: string | null;
+  ice?: string | null;
   cin?: string;
   source?: string;
   isActive: boolean;
@@ -249,9 +251,11 @@ export default function FournisseursPage() {
         { label: t('columns.contact'), value: (s) => s.contactName },
         { label: t('fields.if'), value: (s) => s.cin },
         { label: t('columns.source'), value: (s) => s.source },
-        { label: t('fields.phone1'), value: (s) => s.phone1, optional: true },
-        { label: t('fields.phone2'), value: (s) => s.phone2, optional: true },
+        { label: t('fields.phone1'), value: (s) => s.phone1 },
+        { label: t('fields.phone2'), value: (s) => s.phone2 },
         { label: t('columns.email'), value: (s) => s.email },
+        { label: t('fields.address'), value: (s) => s.address },
+        { label: t('fields.ice'), value: (s) => s.ice },
         { label: t('columns.purchases'), value: (s) => s._count?.purchases ?? 0, align: 'center' },
         { label: t('columns.portal'), value: (s) => (s.passwordHash ? t('status.activated') : s.email ? t('common.withoutAccess') : '') },
         { label: t('columns.status'), value: (s) => (s.isActive ? t('status.active') : t('status.inactive')) },

@@ -17,7 +17,7 @@ import { isCinIdentityType, requiredCinPhoneError } from '../lib/requiredContact
 import { applyBankField, applyRibField, parseRib } from '../lib/rib.js';
 import { matchesLabel, phoneNeedles } from '../lib/searchText.js';
 
-function buildClientWhere(q: string, type: string, archived = '') {
+function buildClientWhere(q: string, type: string, archived = '', agentId = '') {
   const archiveFilter =
     archived === 'true' ? { isArchived: true }
       : archived === 'all' ? {}
@@ -63,6 +63,7 @@ function buildClientWhere(q: string, type: string, archived = '') {
       type === 'prospect' ? { isProspect: true } : {},
       type === 'acheteur' ? { isBuyer: true } : {},
       type === 'locataire' ? { isTenant: true } : {},
+      agentId ? { agentId } : {},
     ],
   };
 }
@@ -75,7 +76,8 @@ router.get('/export/csv', async (req, res) => {
   const q = String(req.query.q || '').trim();
   const type = String(req.query.type || '');
   const archived = String(req.query.archived || '');
-  const where = buildClientWhere(q, type, archived);
+  const agentId = String(req.query.agentId || '');
+  const where = buildClientWhere(q, type, archived, agentId);
   const clients = await prisma.client.findMany({
     where,
     orderBy: { createdAt: 'desc' },
@@ -96,7 +98,8 @@ router.get('/export/xlsx', async (req, res) => {
   const q = String(req.query.q || '').trim();
   const type = String(req.query.type || '');
   const archived = String(req.query.archived || '');
-  const where = buildClientWhere(q, type, archived);
+  const agentId = String(req.query.agentId || '');
+  const where = buildClientWhere(q, type, archived, agentId);
   const clients = await prisma.client.findMany({
     where,
     orderBy: { createdAt: 'desc' },
@@ -149,7 +152,8 @@ router.get('/stats', async (req, res) => {
   const q = String(req.query.q || '').trim();
   const type = String(req.query.type || '');
   const archived = String(req.query.archived || '');
-  const where = buildClientWhere(q, type, archived);
+  const agentId = String(req.query.agentId || '');
+  const where = buildClientWhere(q, type, archived, agentId);
 
   const [total, prospects, buyers, tenants, archivedGlobal] = await Promise.all([
     prisma.client.count({ where }),
@@ -177,7 +181,8 @@ router.get('/', async (req, res) => {
         ? { reference: order as 'asc' | 'desc' }
         : { createdAt: order as 'asc' | 'desc' };
 
-  const where = buildClientWhere(q, type, archived);
+  const agentId = String(req.query.agentId || '');
+  const where = buildClientWhere(q, type, archived, agentId);
   const [clients, total] = await Promise.all([
     prisma.client.findMany({
       where,

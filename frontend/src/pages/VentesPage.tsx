@@ -6,7 +6,9 @@ import {
   Plus, Pencil, Eye, Download, Printer, Ban, Wallet, TrendingUp, FileText, AlertCircle,
   SlidersHorizontal, Check, ArrowUp, ArrowDown,
 } from 'lucide-react';
-import { api, downloadCsv, downloadExcel, downloadPdf, fetchClientList, fetchPropertyList, formatMad, uploadForm, type PaginatedResponse } from '../lib/api';
+import { api, downloadCsv, downloadExcel, downloadPdf, fetchClientList, fetchProjectList, fetchPropertyList, formatMad, uploadForm, type PaginatedResponse } from '../lib/api';
+import { personChoice, projectChoice, propertyChoice } from '../lib/filterChoice';
+import type { HierarchyFloor } from '../lib/propertyHierarchy';
 import {
   Btn, Card, EmptyState, Input, KpiCard, MacActionBtn, MacSearch, MacSelect,
   Modal, PageHeader, Pagination, Select, StatusPill, TableWrap, Td, Th,
@@ -31,9 +33,9 @@ type Sale = {
   totalPaid: number;
   remaining: number;
   pending?: boolean;
-  client: { id: string; firstName: string; lastName: string; reference: string; phone1?: string | null; phone2?: string | null };
+  client: { id: string; firstName: string; lastName: string; reference: string; phone1?: string | null; phone2?: string | null; email?: string | null; identityNumber?: string | null; address?: string | null };
   coClients?: PartyPerson[];
-  property: { id: string; name: string; reference: string };
+  property: { id: string; name: string; reference: string; project?: { id: string; name: string } | null };
   _count?: { schedules?: number };
 };
 
@@ -45,6 +47,7 @@ type CatalogProperty = {
   type?: string;
   paymentPlan?: string | null;
   price?: number | null;
+  project?: { id: string; name: string } | null;
 };
 
 function withUnsoldProperties(sales: Sale[], props: CatalogProperty[]): Sale[] {
@@ -69,7 +72,7 @@ function withUnsoldProperties(sales: Sale[], props: CatalogProperty[]): Sale[] {
       remaining: price,
       pending: true,
       client: { id: '', firstName: '', lastName: '', reference: '' },
-      property: { id: p.id, name: p.name, reference: p.reference },
+      property: { id: p.id, name: p.name, reference: p.reference, project: p.project || null },
     });
   }
   for (const s of sales) {
@@ -119,8 +122,8 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
   const [pages, setPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [stats, setStats] = useState<Stats>({ total: 0, soldees: 0, enCours: 0, encaisse: 0, reste: 0, volume: 0 });
-  const [clients, setClients] = useState<{ id: string; reference: string; firstName: string; lastName: string }[]>([]);
-  const [properties, setProperties] = useState<{ id: string; reference: string; name: string; status: string; type?: string; paymentPlan?: string | null; price?: number | null }[]>([]);
+  const [clients, setClients] = useState<{ id: string; reference: string; firstName: string; lastName: string; phone1?: string | null; phone2?: string | null; email?: string | null; identityNumber?: string | null }[]>([]);
+  const [properties, setProperties] = useState<{ id: string; reference: string; name: string; status: string; type?: string; paymentPlan?: string | null; price?: number | null; project?: { name?: string | null } | null; floor?: HierarchyFloor }[]>([]);
   const [q, setQ] = useState(embedded ? '' : (searchParams.get('q') || ''));
   const [statusFilter, setStatusFilter] = useState(embedded ? '' : (searchParams.get('status') || ''));
   const [payFilter, setPayFilter] = useState(embedded ? '' : (searchParams.get('pay') || ''));
@@ -128,6 +131,8 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
   const [planFilter, setPlanFilter] = useState(embedded ? '' : (searchParams.get('plan') || ''));
   const [clientFilter, setClientFilter] = useState(embedded ? '' : (searchParams.get('clientId') || ''));
   const [propertyFilter, setPropertyFilter] = useState(embedded ? '' : (searchParams.get('propertyId') || ''));
+  const [projectFilter, setProjectFilter] = useState(embedded || projectId ? '' : (searchParams.get('projectId') || ''));
+  const [projects, setProjects] = useState<{ id: string; name: string; reference?: string | null; city?: string | null; address?: string | null; status?: string | null; client?: { firstName?: string | null; lastName?: string | null } | null; location?: { name?: string | null; city?: string | null } | null }[]>([]);
   const [clientProperties, setClientProperties] = useState<{ id: string; reference: string; name: string }[]>([]);
   const [sort, setSort] = useState(embedded ? 'createdAt' : (searchParams.get('sort') || 'createdAt'));
   const [order, setOrder] = useState<SortOrder>(
@@ -157,12 +162,13 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
   const [error, setError] = useState('');
   const selection = useRowSelection<Sale>();
 
-  function buildStatsQuery(overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; pay?: string; mode?: string; plan?: string }) {
+  function buildStatsQuery(overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; projectId?: string; pay?: string; mode?: string; plan?: string }) {
     const qs = new URLSearchParams();
     const qVal = overrides?.q !== undefined ? overrides.q : q;
     const status = overrides?.status !== undefined ? overrides.status : statusFilter;
     const clientId = overrides?.clientId !== undefined ? overrides.clientId : clientFilter;
     const propertyId = overrides?.propertyId !== undefined ? overrides.propertyId : propertyFilter;
+    const pickedProject = projectId || (overrides?.projectId !== undefined ? overrides.projectId : projectFilter);
     const pay = overrides?.pay !== undefined ? overrides.pay : payFilter;
     const mode = overrides?.mode !== undefined ? overrides.mode : modeFilter;
     const plan = overrides?.plan !== undefined ? overrides.plan : planFilter;
@@ -173,18 +179,19 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
     if (plan) qs.set('plan', plan);
     if (clientId) qs.set('clientId', clientId);
     if (propertyId) qs.set('propertyId', propertyId);
-    if (projectId) qs.set('projectId', projectId);
+    if (pickedProject) qs.set('projectId', pickedProject);
     return qs.toString();
   }
 
   function buildListQuery(
     pageNum = page,
-    overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; pay?: string; mode?: string; plan?: string; sort?: string; order?: SortOrder },
+    overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; projectId?: string; pay?: string; mode?: string; plan?: string; sort?: string; order?: SortOrder },
   ) {
     const qVal = overrides?.q !== undefined ? overrides.q : q;
     const status = overrides?.status !== undefined ? overrides.status : statusFilter;
     const clientId = overrides?.clientId !== undefined ? overrides.clientId : clientFilter;
     const propertyId = overrides?.propertyId !== undefined ? overrides.propertyId : propertyFilter;
+    const pickedProject = projectId || (overrides?.projectId !== undefined ? overrides.projectId : projectFilter);
     const pay = overrides?.pay !== undefined ? overrides.pay : payFilter;
     const mode = overrides?.mode !== undefined ? overrides.mode : modeFilter;
     const plan = overrides?.plan !== undefined ? overrides.plan : planFilter;
@@ -198,7 +205,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
     if (plan) qs.set('plan', plan);
     if (clientId) qs.set('clientId', clientId);
     if (propertyId) qs.set('propertyId', propertyId);
-    if (projectId) qs.set('projectId', projectId);
+    if (pickedProject) qs.set('projectId', pickedProject);
     qs.set('sort', sortVal);
     qs.set('order', orderVal);
     qs.set('page', String(pageNum));
@@ -208,7 +215,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
 
   function syncUrl(
     pageNum = page,
-    overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; pay?: string; mode?: string; plan?: string; sort?: string; order?: SortOrder },
+    overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; projectId?: string; pay?: string; mode?: string; plan?: string; sort?: string; order?: SortOrder },
   ) {
     if (embedded) return;
     const qVal = overrides?.q !== undefined ? overrides.q : q;
@@ -218,6 +225,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
     const plan = overrides?.plan !== undefined ? overrides.plan : planFilter;
     const clientId = overrides?.clientId !== undefined ? overrides.clientId : clientFilter;
     const propertyId = overrides?.propertyId !== undefined ? overrides.propertyId : propertyFilter;
+    const pickedProject = overrides?.projectId !== undefined ? overrides.projectId : projectFilter;
     const sortVal = overrides?.sort !== undefined ? overrides.sort : sort;
     const orderVal = overrides?.order !== undefined ? overrides.order : order;
     const qs = new URLSearchParams();
@@ -228,6 +236,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
     if (plan) qs.set('plan', plan);
     if (clientId) qs.set('clientId', clientId);
     if (propertyId) qs.set('propertyId', propertyId);
+    if (pickedProject) qs.set('projectId', pickedProject);
     if (sortVal !== 'createdAt') qs.set('sort', sortVal);
     if (orderVal !== defaultOrderForSort(sortVal)) qs.set('order', orderVal);
     if (pageNum > 1) qs.set('page', String(pageNum));
@@ -235,7 +244,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
   }
 
   function refreshProperties() {
-    fetchPropertyList<{ id: string; reference: string; name: string; status: string; type?: string; paymentPlan?: string | null; price?: number | null }>({
+    fetchPropertyList<{ id: string; reference: string; name: string; status: string; type?: string; paymentPlan?: string | null; price?: number | null; project?: { name?: string | null } | null; floor?: HierarchyFloor }>({
       limit: 500,
       ...(projectId ? { projectId } : {}),
     }).then(setProperties);
@@ -243,7 +252,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
 
   function load(
     pageNum = page,
-    overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; pay?: string; mode?: string; plan?: string; sort?: string; order?: SortOrder },
+    overrides?: { q?: string; status?: string; clientId?: string; propertyId?: string; projectId?: string; pay?: string; mode?: string; plan?: string; sort?: string; order?: SortOrder },
   ) {
     setLoading(true);
     setError('');
@@ -252,6 +261,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
       status: overrides?.status,
       clientId: overrides?.clientId,
       propertyId: overrides?.propertyId,
+      projectId: overrides?.projectId,
       pay: overrides?.pay,
       mode: overrides?.mode,
       plan: overrides?.plan,
@@ -290,8 +300,12 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
   }, [searchParams, embedded]);
 
   useEffect(() => {
-    fetchClientList<{ id: string; reference: string; firstName: string; lastName: string }>().then(setClients);
+    fetchClientList<{ id: string; reference: string; firstName: string; lastName: string; phone1?: string | null; phone2?: string | null; email?: string | null; identityNumber?: string | null }>().then(setClients);
     refreshProperties();
+    if (projectId) return;
+    fetchProjectList<{ id: string; name: string; reference?: string | null; city?: string | null; address?: string | null; status?: string | null; client?: { firstName?: string | null; lastName?: string | null } | null; location?: { name?: string | null; city?: string | null } | null }>({ sort: 'name' })
+      .then(setProjects)
+      .catch(() => setProjects([]));
   }, [projectId]);
 
   useEffect(() => {
@@ -403,6 +417,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
       filters: [
         [t('listPrint.search'), q],
         [t('columns.client'), client ? `${client.reference} — ${client.lastName}` : ''],
+        [t('fields.project'), projectFilter ? projects.find((p) => p.id === projectFilter)?.name : ''],
         [t('listPrint.status'), statusFilter && statusFilters.find((f) => f.id === statusFilter)?.label],
         [t('siteOps.paymentOverdue'), payFilter === 'retard' ? t('siteOps.paymentOverdue') : ''],
         [t('fields.paymentMode'), modeFilters.find((f) => f.id === modeFilter)?.label || ''],
@@ -411,9 +426,13 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
       columns: [
         { label: t('columns.ref'), value: (s) => s.reference },
         { label: t('columns.client'), value: (s) => partyLabel(s.client, s.coClients) },
-        { label: t('fields.phone1'), value: (s) => [s.client.phone1, ...(s.coClients || []).map((c) => c.phone1)].filter(Boolean).join(' / '), optional: true },
-        { label: t('fields.phone2'), value: (s) => [s.client.phone2, ...(s.coClients || []).map((c) => c.phone2)].filter(Boolean).join(' / '), optional: true },
+        { label: t('fields.phone1'), value: (s) => [s.client.phone1, ...(s.coClients || []).map((c) => c.phone1)].filter(Boolean).join(' / ') },
+        { label: t('fields.phone2'), value: (s) => [s.client.phone2, ...(s.coClients || []).map((c) => c.phone2)].filter(Boolean).join(' / ') },
+        { label: t('columns.email'), value: (s) => [s.client.email, ...(s.coClients || []).map((c) => c.email)].filter(Boolean).join(' / ') },
+        { label: t('columns.cin'), value: (s) => [s.client.identityNumber, ...(s.coClients || []).map((c) => c.identityNumber)].filter(Boolean).join(' / ') },
+        { label: t('fields.address'), value: (s) => [s.client.address, ...(s.coClients || []).map((c) => c.address)].filter(Boolean).join(' / ') },
         { label: t('columns.property'), value: (s) => s.property.name },
+        { label: t('fields.project'), value: (s) => s.property.project?.name || '—' },
         { label: t('columns.netPrice'), value: (s) => formatMad(s.netPrice), align: 'right', total: (rows) => formatMad(rows.reduce((sum, s) => sum + Number(s.netPrice || 0), 0)) },
         { label: t('columns.paid'), value: (s) => formatMad(s.totalPaid), align: 'right', total: (rows) => formatMad(rows.reduce((sum, s) => sum + Number(s.totalPaid || 0), 0)) },
         { label: t('columns.remaining'), value: (s) => formatMad(s.remaining), align: 'right', total: (rows) => formatMad(rows.reduce((sum, s) => sum + Number(s.remaining || 0), 0)) },
@@ -453,7 +472,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
     { id: 'echeancier', label: t('tabs.paymentBySchedule') },
   ];
 
-  const hasActiveFilters = !!statusFilter || !!payFilter || !!modeFilter || !!planFilter || !!clientFilter || !!propertyFilter || !!q;
+  const hasActiveFilters = !!statusFilter || !!payFilter || !!modeFilter || !!planFilter || !!clientFilter || !!propertyFilter || !!projectFilter || !!q;
   const propertyChoices = clientFilter && clientProperties.length > 0 ? clientProperties : properties;
 
   const headerActions = (
@@ -514,6 +533,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
               placeholder={t('msg.searchRefClientProperty')}
             />
             <MacSelect
+              searchable
               value={clientFilter}
               onChange={(v) => {
                 setClientFilter(v);
@@ -523,12 +543,29 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
               }}
               options={[
                 { value: '', label: t('common.allClients') },
-                ...clients.map((c) => ({ value: c.id, label: `${c.firstName} ${c.lastName}`.trim() })),
+                ...clients.map(personChoice),
               ]}
               className="w-48 shrink-0"
             />
+            {!projectId && (
+              <MacSelect
+                searchable
+                value={projectFilter}
+                onChange={(v) => {
+                  setProjectFilter(v);
+                  setPage(1);
+                  load(1, { projectId: v });
+                }}
+                options={[
+                  { value: '', label: t('common.allProjects') },
+                  ...projects.map(projectChoice),
+                ]}
+                className="w-48 shrink-0"
+              />
+            )}
             {propertyChoices.length > 1 && (
               <MacSelect
+                searchable
                 value={propertyFilter}
                 onChange={(v) => {
                   setPropertyFilter(v);
@@ -537,7 +574,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
                 }}
                 options={[
                   { value: '', label: t('common.allProperties') },
-                  ...propertyChoices.map((p) => ({ value: p.id, label: p.name })),
+                  ...propertyChoices.map(propertyChoice),
                 ]}
                 className="w-56 shrink-0"
               />
@@ -677,9 +714,10 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
                           setPlanFilter('');
                           setClientFilter('');
                           setPropertyFilter('');
+                          setProjectFilter('');
                           setQ('');
                           setPage(1);
-                          load(1, { q: '', status: '', pay: '', mode: '', plan: '', clientId: '', propertyId: '' });
+                          load(1, { q: '', status: '', pay: '', mode: '', plan: '', clientId: '', propertyId: '', projectId: '' });
                           setShowFilters(false);
                         }}
                       >
@@ -718,6 +756,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
                 <Th mac>{embedded ? t('columns.contractRef') : t('columns.ref')}</Th>
                 <Th mac>{t('columns.client')}</Th>
                 <Th mac>{t('columns.property')}</Th>
+                <Th mac>{t('fields.project')}</Th>
                 <Th mac>{t('columns.netPrice')}</Th>
                 <Th mac>{t('columns.paid')}</Th>
                 <Th mac>{t('columns.remaining')}</Th>
@@ -758,6 +797,7 @@ export default function VentesPage({ projectId, embedded, onChanged }: VentesPag
                   <Td mac className="mac-table-muted">
                     <Link to={`/biens/${s.property.id}`} className="hover:text-[#007aff]" onClick={(e) => e.stopPropagation()}>{s.property.name}</Link>
                   </Td>
+                  <Td mac className="mac-table-muted">{s.property.project?.name || '—'}</Td>
                   <Td mac>{formatMad(s.netPrice)}</Td>
                   <Td mac className="text-gic-emerald">{formatMad(s.totalPaid)}</Td>
                   <Td mac className={s.remaining > 0 ? 'text-gic-coral font-medium' : ''}>{formatMad(s.remaining)}</Td>

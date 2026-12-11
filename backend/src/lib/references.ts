@@ -19,6 +19,7 @@ const REFERENCE_COLUMNS: Record<string, Array<[table: string, column: string]>> 
   ENG: [['Engin', 'code']],
   MAT: [['Engin', 'code']],
   PAY: [['Payment', 'receiptNo']],
+  BO: [['ArchiveEntry', 'registerNo']],
 };
 
 function formatReference(prefix: string, year: number, value: number) {

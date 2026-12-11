@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { getDocument, GlobalWorkerOptions, type PDFDocumentLoadingTask } from 'pdfjs-dist';
 import { Download, Printer, X } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
+import { formatPrintDate } from '../lib/companyPrint';
+import { printStampHtml } from '../lib/printAccount';
 
 GlobalWorkerOptions.workerSrc = `${import.meta.env.BASE_URL}pdfjs/pdf.worker.min.js`;
 
@@ -55,16 +57,139 @@ function shownName(src: string, title?: string) {
   return `${label}${ext}`;
 }
 
-async function saveNamed(src: string, filename: string) {
-  const res = await fetch(src);
-  if (!res.ok) return;
-  const blob = await res.blob();
+function blobToDataUrl(blob: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+function escStamp(value: unknown) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function stampMarkup() {
+  return printStampHtml(escStamp, formatPrintDate());
+}
+
+const STAMP_STYLE = `
+  @page{margin:12mm 12mm 18mm}
+  body{margin:0;color:#1d1d1f;font:12px/1.45 "Segoe UI",Arial,sans-serif}
+  .toolbar{display:flex;gap:8px;margin:0 0 12px}
+  .toolbar button{border:1px solid #d9d9de;background:#fff;border-radius:7px;padding:7px 12px;cursor:pointer}
+  img.page,img.file{display:block;max-width:100%;height:auto;margin:0 auto 12px;background:#fff}
+  table{width:100%;border-collapse:collapse;font-size:11px}
+  td{border:1px solid #e8e8ec;padding:4px 6px;vertical-align:top}
+  .stamp{margin-top:16px;padding-top:8px;border-top:1px solid #d9d9de;text-align:right;color:#666;font-size:9px;line-height:1.45}
+  @media print{
+    .toolbar{display:none}
+    .stamp{position:fixed;right:0;bottom:0;left:0;margin:0;padding:6px 0 0;background:#fff}
+  }`;
+
+function stampedShell(title: string, body: string) {
+  const safeTitle = escStamp(title);
+  const stamp = stampMarkup();
+  return `<!doctype html><html lang="fr"><head><meta charset="utf-8"/><title>${safeTitle}</title><style>${STAMP_STYLE}</style></head><body>
+    <div class="toolbar"><button onclick="window.print()">Imprimer / PDF</button><button onclick="window.close()">Fermer</button></div>
+    ${body}
+    <footer class="stamp">${stamp}</footer>
+  </body></html>`;
+}
+
+function saveHtml(filename: string, html: string) {
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
+  const base = filename.replace(/\.[^.]+$/, '') || 'document';
   a.href = url;
-  a.download = filename;
+  a.download = `${base}.html`;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+function openStamped(title: string, body: string, downloadName?: string) {
+  const html = stampedShell(title, body);
+  if (downloadName) {
+    saveHtml(downloadName, html);
+    return;
+  }
+  const win = window.open('', '_blank');
+  if (!win) return;
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+  win.focus();
+  win.print();
+}
+
+async function pdfPageImages(src: string) {
+  const res = await fetch(isPdfFile(src) ? rawPdfUrl(src) : src);
+  if (!res.ok) throw new Error('missing');
+  const data = await res.arrayBuffer();
+  const bytes = new Uint8Array(data);
+  const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8;
+  const png = bytes[0] === 0x89 && bytes[1] === 0x50;
+  if (jpeg || png) {
+    const url = await blobToDataUrl(new Blob([data], { type: jpeg ? 'image/jpeg' : 'image/png' }));
+    return [`<img class="file" src="${url}" alt="" />`];
+  }
+  const task = getDocument({
+    data: data.slice(0),
+    wasmUrl: `${import.meta.env.BASE_URL}pdfjs/`,
+    useSystemFonts: true,
+  });
+  const pdf = await task.promise;
+  const images: string[] = [];
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const viewport = page.getViewport({ scale: 1.4 });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+    await page.render({ canvas, viewport }).promise;
+    images.push(`<img class="page" src="${canvas.toDataURL('image/jpeg', 0.82)}" alt="" />`);
+  }
+  return images;
+}
+
+async function stampedBody(src: string) {
+  const path = (previewFilePath(src) || uploadPathname(src) || src).split('?')[0];
+  if (isPdfFile(path)) return (await pdfPageImages(path)).join('');
+  if (PREVIEW_EXT.test(path)) {
+    const res = await fetch(path);
+    if (!res.ok) throw new Error('missing');
+    const url = await blobToDataUrl(await res.blob());
+    return `<img class="file" src="${url}" alt="" />`;
+  }
+  if (isSheetFile(path)) {
+    const res = await fetch(`${path}?view=1`);
+    if (!res.ok) throw new Error('preview');
+    const data = await res.json() as { sheets?: { name: string; rows: string[][] }[] };
+    return (data.sheets || []).map((sheet) => {
+      const rows = sheet.rows.map((row) => `<tr>${row.map((cell) => `<td>${escStamp(cell)}</td>`).join('')}</tr>`).join('');
+      return `<h2>${escStamp(sheet.name)}</h2><table>${rows}</table>`;
+    }).join('');
+  }
+  if (isWordFile(path)) {
+    const res = await fetch(`${path}?view=1`);
+    if (!res.ok) throw new Error('preview');
+    const data = await res.json() as { html?: string };
+    return data.html || '';
+  }
+  const safe = escStamp(path);
+  return `<p><a href="${safe}">${safe}</a></p>`;
+}
+
+/** Télécharge le document avec le compte, la date et l'heure en pied de page. */
+export async function downloadStampedFile(src: string, filename: string) {
+  const body = await stampedBody(src);
+  openStamped(filename, body, filename);
 }
 
 export function pdfFilePath(href: string) {
@@ -93,49 +218,13 @@ export function requestPdfPreview(src: string, print = false, title?: string) {
   window.dispatchEvent(new CustomEvent(EVENT, { detail: { src: path, print: false, title } }));
 }
 
-/** Imprime le fichier déposé tel quel, sans feuille d'en-tête ni référence. */
+/** Imprime le fichier avec le compte, la date et l'heure en pied de page. */
 export function printOriginalFile(src: string) {
   const path = (previewFilePath(src) || uploadPathname(src) || src).split('?')[0];
-  if (isPdfFile(path)) {
-    printPdfFrame(rawPdfUrl(path));
-    return;
-  }
-  if (PREVIEW_EXT.test(path)) {
-    printImageAsIs(path);
-    return;
-  }
-  window.dispatchEvent(new CustomEvent(EVENT, { detail: { src: path, print: true } }));
-}
-
-function printPdfFrame(url: string) {
-  const frame = document.createElement('iframe');
-  frame.setAttribute('aria-hidden', 'true');
-  frame.style.cssText = 'position:fixed;width:1px;height:1px;border:0;opacity:0;pointer-events:none';
-  frame.src = url;
-  document.body.appendChild(frame);
-  frame.onload = () => {
-    window.setTimeout(() => {
-      frame.contentWindow?.focus();
-      frame.contentWindow?.print();
-    }, 400);
-    window.setTimeout(() => frame.remove(), 60000);
-  };
-}
-
-function printImageAsIs(url: string) {
-  const win = window.open('', '_blank');
-  if (!win) return;
-  const safe = url.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-  win.document.write(`<!doctype html><html><head><title></title><style>
-    @page { margin: 0; size: auto; }
-    html, body { margin: 0; background: #fff; }
-    img { display: block; width: auto; height: auto; }
-  </style></head><body><img src="${safe}" alt="" /></body></html>`);
-  win.document.close();
-  const img = win.document.querySelector('img');
-  if (!img) return;
-  if (img.complete) win.print();
-  else img.addEventListener('load', () => win.print());
+  const title = shownName(path);
+  void stampedBody(path).then((body) => openStamped(title, body)).catch(() => {
+    window.dispatchEvent(new CustomEvent(EVENT, { detail: { src: path, print: true } }));
+  });
 }
 
 type SheetData = { name: string; rows: string[][] };
@@ -429,7 +518,6 @@ export function PdfPreviewHost() {
 
   if (!item) return null;
   const name = shownName(item.src, item.title);
-  const downloadUrl = isPdfFile(item.src) ? rawPdfUrl(item.src) : item.src.split('?')[0];
   const sheet = isSheetFile(item.src);
   const word = isWordFile(item.src);
   const previewable = isPdfFile(item.src) || sheet || word || PREVIEW_EXT.test(item.src.split('?')[0]);
@@ -443,14 +531,10 @@ export function PdfPreviewHost() {
       }`}</style>
       <div className="pdf-preview-bar flex items-center gap-2 px-4 py-3 text-white" onClick={(e) => e.stopPropagation()}>
         <p className="min-w-0 flex-1 truncate text-[13px] font-medium">{name}</p>
-        <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[12px] hover:bg-white/20" onClick={() => { void saveNamed(downloadUrl, name); }}>
+        <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[12px] hover:bg-white/20" onClick={() => { void downloadStampedFile(item.src, name); }}>
           <Download size={14} /> {t('common.download')}
         </button>
-        <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[12px] hover:bg-white/20" onClick={() => {
-          const path = item.src.split('?')[0];
-          if (isPdfFile(path) || (PREVIEW_EXT.test(path) && !isSheetFile(path) && !isWordFile(path))) printOriginalFile(item.src);
-          else window.print();
-        }}>
+        <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[12px] hover:bg-white/20" onClick={() => printOriginalFile(item.src)}>
           <Printer size={14} /> {t('common.print')}
         </button>
         <button type="button" className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/10 hover:bg-white/20" onClick={() => setItem(null)} title={t('common.close')}>

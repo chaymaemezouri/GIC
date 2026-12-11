@@ -1,4 +1,4 @@
-type HierarchyFloor = {
+export type HierarchyFloor = {
   name?: string | null;
   lot?: {
     name?: string | null;

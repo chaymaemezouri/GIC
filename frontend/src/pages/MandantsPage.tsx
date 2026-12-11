@@ -30,6 +30,7 @@ type Mandant = {
   email?: string;
   phone1?: string;
   phone2?: string;
+  address?: string | null;
   identityType?: string;
   identityNumber?: string;
   _count?: { clients: number };
@@ -178,16 +179,18 @@ export default function MandantsPage() {
     try {
       let res: { created: number; skipped: number; errors: string[]; duplicates?: ImportDuplicateItem[] };
       if (importMode === 'xlsx') {
-        if (!importFile) return;
+        if (!importFile) {
+          setImportResult(t('msg.importFileRequired'));
+          return;
+        }
         const fd = new FormData();
         fd.append('file', importFile);
         res = await uploadForm('/mandants/import/xlsx', fd);
-        setImportFile(null);
       } else {
         res = await api('/mandants/import/csv', { method: 'POST', body: JSON.stringify({ csv: importCsv }) });
         setImportCsv('');
       }
-      const detail = (res.errors || []).slice(0, 3).join(' · ');
+      const detail = (res.errors || []).join(' · ');
       setImportResult(`${t('msg.createdSkipped', { created: res.created, skipped: res.skipped })}${detail ? ` — ${detail}` : ''}`);
       setDuplicates(res.duplicates || []);
       if (res.errors?.length) await alertCinDuplicateLines(res.errors);
@@ -232,8 +235,9 @@ export default function MandantsPage() {
         { label: t('columns.fullName'), value: (m) => `${m.firstName} ${m.lastName}` },
         { label: t('columns.identity'), value: (m) => [m.identityType, m.identityNumber].filter(Boolean).join(' ') },
         { label: t('columns.email'), value: (m) => m.email },
-        { label: t('fields.phone1'), value: (m) => m.phone1, optional: true },
-        { label: t('fields.phone2'), value: (m) => m.phone2, optional: true },
+        { label: t('fields.phone1'), value: (m) => m.phone1 },
+        { label: t('fields.phone2'), value: (m) => m.phone2 },
+        { label: t('fields.address'), value: (m) => m.address },
         { label: t('columns.linkedClients'), value: (m) => m._count?.clients ?? 0, align: 'right' },
       ],
       rows: selection.count ? selection.rows : () => fetchAllRows<Mandant>('/mandants', buildQuery(1)),

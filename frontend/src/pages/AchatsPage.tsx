@@ -7,6 +7,7 @@ import {
   SlidersHorizontal, Check, ArrowUp, ArrowDown, Layers, BadgeCheck,
 } from 'lucide-react';
 import { api, downloadCsv, downloadExcel, fetchSupplierList, fetchChantierList, formatDate, formatMad, openPrintUrl, type PaginatedResponse } from '../lib/api';
+import { chantierChoice, supplierChoice } from '../lib/filterChoice';
 import { recordPrint } from '../lib/printLog';
 import {
   Btn, Card, EmptyState, Input, KpiCard, MacActionBtn, MacDateInput, MacSearch, MacSelect,
@@ -22,7 +23,7 @@ import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection'
 import { useCreateQuery } from '../hooks/useCreateQuery';
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useI18n } from '../i18n/I18nContext';
-import { PURCHASE_STATUSES, PURCHASE_TYPES, type PurchaseDetail, type PurchaseType } from '../lib/purchases';
+import { PURCHASE_STATUSES, PURCHASE_TYPES, nextPurchaseStatus, statusIndex, type PurchaseDetail, type PurchaseStatus, type PurchaseType } from '../lib/purchases';
 
 type Purchase = {
   id: string;
@@ -40,7 +41,9 @@ type Purchase = {
   paymentStatus: string;
   deliveryStatus: string;
   expectedDeliveryDate?: string | null;
-  supplier?: { id: string; companyName: string; reference: string };
+  requester?: string | null;
+  paymentMode?: string | null;
+  supplier?: { id: string; companyName: string; reference: string; phone1?: string | null; phone2?: string | null; ice?: string | null; email?: string | null };
   chantier?: { id: string; name: string };
   tranche?: string | null;
   _count?: { lines: number; deliveries: number; payments: number };
@@ -49,7 +52,19 @@ type Purchase = {
 type Stats = Record<string, number> & { total: number; enCours: number; amount: number; paid: number; remaining: number; advances: number };
 type PurchaseListResponse = PaginatedResponse<Purchase> & { totals: { amount: number; paid: number; remaining: number } };
 type Filters = { status: string; supplierId: string; chantierId: string; tranche: string; paymentStatus: string; deliveryStatus: string };
-type ChantierOption = { id: string; name: string; project?: { id: string; name: string } | null };
+type ChantierOption = { id: string; name: string; address?: string | null; status?: string | null; managerName?: string | null; project?: { id: string; name: string; city?: string | null; reference?: string | null } | null };
+
+function listStepDone(p: Purchase, step: PurchaseStatus) {
+  const delivered = p.deliveryStatus === 'livre';
+  const reached = (status: PurchaseStatus) => statusIndex(p.status) >= statusIndex(status);
+  if (step === 'elabore') return true;
+  if (step === 'soumis') return reached('soumis');
+  if (step === 'livre') return delivered;
+  if (step === 'valide') return delivered && reached('valide');
+  if (step === 'paye') return delivered && p.paymentStatus === 'paye' && reached('paye');
+  if (step === 'facture') return delivered && reached('facture');
+  return delivered && p.status === 'archive';
+}
 
 const PAGE_SIZE = 20;
 
@@ -76,7 +91,7 @@ export default function AchatsPage() {
   const [pages, setPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [stats, setStats] = useState<Stats | null>(null);
-  const [suppliers, setSuppliers] = useState<{ id: string; companyName: string; reference: string }[]>([]);
+  const [suppliers, setSuppliers] = useState<{ id: string; companyName: string; reference: string; phone1?: string | null; phone2?: string | null; email?: string | null; ice?: string | null; city?: string | null }[]>([]);
   const [chantiers, setChantiers] = useState<ChantierOption[]>([]);
   const [filterTranches, setFilterTranches] = useState<{ id: string; name: string }[]>([]);
   const [formTranches, setFormTranches] = useState<{ id: string; name: string }[]>([]);
@@ -111,6 +126,7 @@ export default function AchatsPage() {
   const [desLabel, setDesLabel] = useState('');
   const [desFamilyId, setDesFamilyId] = useState('');
   const [loading, setLoading] = useState(true);
+  const [stepBusy, setStepBusy] = useState('');
   const [error, setError] = useState('');
   const selection = useRowSelection<Purchase>();
 
@@ -157,9 +173,22 @@ export default function AchatsPage() {
   }
 
   function loadRefs() {
-    fetchSupplierList<{ id: string; companyName: string; reference: string }>().then(setSuppliers);
+    fetchSupplierList<{ id: string; companyName: string; reference: string; phone1?: string | null; phone2?: string | null; email?: string | null; ice?: string | null; city?: string | null }>().then(setSuppliers);
     fetchChantierList<ChantierOption>().then(setChantiers);
     api('/achats/families').then(setFamilies);
+  }
+
+  async function validateStep(row: Purchase, step: PurchaseStatus) {
+    if (listStepDone(row, step) || stepBusy) return;
+    setStepBusy(`${row.id}:${step}`);
+    try {
+      await api(`/achats/purchases/${row.id}/steps`, { method: 'POST', body: JSON.stringify({ step }) });
+      load();
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    } finally {
+      setStepBusy('');
+    }
   }
 
   useEffect(() => {
@@ -382,6 +411,10 @@ export default function AchatsPage() {
         { label: t('columns.date'), value: (p) => new Date(p.date).toLocaleDateString('fr-MA') },
         { label: t('columns.designation'), value: (p) => p.designation },
         { label: t('columns.supplier'), value: (p) => p.supplier?.companyName },
+        { label: t('fields.phone1'), value: (p) => [p.supplier?.phone1, p.supplier?.phone2].filter(Boolean).join(' · ') },
+        { label: t('fields.ice'), value: (p) => p.supplier?.ice },
+        { label: t('purchase.fields.requester'), value: (p) => p.requester },
+        { label: t('purchase.fields.expectedDelivery'), value: (p) => (p.expectedDeliveryDate ? formatDate(p.expectedDeliveryDate) : '') },
         { label: t('purchase.list.chantierTranche'), value: (p) => [p.chantier?.name, p.tranche].filter(Boolean).join(' · ') },
         { label: t('purchase.fields.totalTtc'), value: (p) => formatMad(p.totalPrice), align: 'right', total: (rows) => sum(rows, (p) => p.totalPrice) },
         { label: t('purchase.analytics.paid'), value: (p) => formatMad(p.paidAmount), align: 'right', total: (rows) => sum(rows, (p) => p.paidAmount) },
@@ -499,9 +532,10 @@ export default function AchatsPage() {
               />
             )}
             <MacSelect
+              searchable
               value={filters.chantierId}
               onChange={(v) => applyFilters({ chantierId: v })}
-              options={[{ value: '', label: t('common.allSites') }, ...chantiers.map((c) => ({ value: c.id, label: c.name }))]}
+              options={[{ value: '', label: t('common.allSites') }, ...chantiers.map(chantierChoice)]}
               className="w-40 shrink-0"
             />
             {filters.chantierId && (
@@ -513,11 +547,12 @@ export default function AchatsPage() {
               />
             )}
             <MacSelect
+              searchable
               value={filters.supplierId}
               onChange={(v) => applyFilters({ supplierId: v })}
               options={[
                 { value: '', label: t('common.allSuppliers') },
-                ...suppliers.map((s) => ({ value: s.id, label: s.companyName })),
+                ...suppliers.map(supplierChoice),
               ]}
               className="w-44 shrink-0"
             />
@@ -639,6 +674,7 @@ export default function AchatsPage() {
                     <Th mac>{t('purchase.fields.totalTtc')}</Th>
                     <Th mac>{t('purchase.list.payment')}</Th>
                     <Th mac>{t('purchase.list.delivery')}</Th>
+                    <Th mac>{t('purchase.workflow.steps')}</Th>
                     <Th mac>{t('columns.status')}</Th>
                     <Th mac className="mac-th-actions" aria-label={t('common.actions')} />
                   </tr>
@@ -675,6 +711,30 @@ export default function AchatsPage() {
                         {p.remaining > 0 && <p className="text-[10px] text-gic-muted">{t('purchase.list.remainingShort', { amount: formatMad(p.remaining) })}</p>}
                       </Td>
                       <Td mac><PurchaseDeliveryPill status={p.deliveryStatus} /></Td>
+                      <Td mac onClick={(e) => e.stopPropagation()}>
+                        <div className="flex max-w-[220px] flex-wrap gap-x-2 gap-y-1">
+                          {PURCHASE_STATUSES.map((step) => {
+                            const done = listStepDone(p, step);
+                            const next = nextPurchaseStatus(p.status);
+                            const enabled = !done && !stepBusy && (step === 'livre'
+                              ? statusIndex(p.status) >= statusIndex('soumis')
+                              : step === next);
+                            return (
+                              <label key={step} className="inline-flex items-center gap-1 text-[10px] text-gic-muted">
+                                <input
+                                  type="checkbox"
+                                  className="purchase-step-check"
+                                  checked={done}
+                                  disabled={!enabled && !done}
+                                  aria-label={t(`purchase.status.${step}`)}
+                                  onChange={() => { if (enabled) void validateStep(p, step); }}
+                                />
+                                {t(`purchase.status.${step}`)}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </Td>
                       <Td mac><PurchaseStatusPill status={p.status} /></Td>
                       <Td mac className="mac-td-actions" onClick={(e) => e.stopPropagation()}>
                         <div className="mac-actions">

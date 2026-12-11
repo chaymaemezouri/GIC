@@ -435,7 +435,7 @@ export function MacSelect({
   label?: string;
   value: string;
   onChange: (value: string) => void;
-  options: { value: string; label: string; keywords?: string; disabled?: boolean }[];
+  options: { value: string; label: string; detail?: string; keywords?: string; disabled?: boolean }[];
   placeholder?: string;
   className?: string;
   searchable?: boolean;
@@ -458,7 +458,8 @@ export function MacSelect({
   function updateMenuPos() {
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
-    const width = Math.max(rect.width, searchable ? 220 : rect.width);
+    const rich = searchable || options.some((option) => option.detail);
+    const width = Math.max(rect.width, rich ? 360 : rect.width);
     let left = rect.left;
     if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - width - 8);
     const spaceBelow = window.innerHeight - rect.bottom;
@@ -514,7 +515,7 @@ export function MacSelect({
 
   const needle = foldSearch(query.trim());
   const shown = searchable && needle
-    ? options.filter((o) => foldSearch(`${o.label} ${o.keywords || ''}`).includes(needle))
+    ? options.filter((o) => foldSearch(`${o.label} ${o.detail || ''} ${o.keywords || ''}`).includes(needle))
     : options;
 
   const menu = open ? (
@@ -569,7 +570,10 @@ export function MacSelect({
               setOpen(false);
             }}
           >
-            <span className="truncate">{o.label}</span>
+            <span className="mac-select-option-text">
+              <span>{o.label}</span>
+              {o.detail && <span className="mac-select-option-detail">{o.detail}</span>}
+            </span>
             {active && <Check size={13} strokeWidth={2.5} className="mac-select-check shrink-0" />}
           </button>
         );
@@ -589,6 +593,7 @@ export function MacSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={ariaLabel}
+        title={selected?.detail ? `${display} — ${selected.detail}` : display}
       >
         <span className="mac-select-value truncate">{display}</span>
         <ChevronDown size={12} strokeWidth={2.25} className={`mac-select-chevron${open ? ' rotate-180' : ''}`} />

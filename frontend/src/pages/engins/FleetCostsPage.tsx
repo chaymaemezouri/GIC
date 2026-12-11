@@ -5,6 +5,7 @@ import { api, downloadCsv, fetchProjectList, formatDate, formatMad } from '../..
 import { requestPrintChoice } from '../../components/PrintChoiceModal';
 import { sectionsFromHeadings } from '../../lib/printBlocks';
 import { enginChoiceLabel, enginLabel, queryString, todayISO, yearStartISO } from '../../lib/engins';
+import { chantierChoice, projectChoice } from '../../lib/filterChoice';
 import { buildFiltersHtml } from '../../lib/listPrint';
 import { useI18n } from '../../i18n/I18nContext';
 import { Btn, Card, MacDateInput, MacSelect, PageHeader, Tabs } from '../../components/ui';
@@ -74,8 +75,8 @@ export default function FleetCostsPage() {
       />
       <Card padding={false} className="overflow-visible">
         <div className="flex flex-wrap items-center gap-2 p-3">
-          <MacSelect searchable={false} value={filters.projectId} onChange={(v) => set({ projectId: v })} className="w-44 shrink-0" options={[{ value: '', label: t('fleet.filters.allProjects') }, ...projects.map((p) => ({ value: p.id, label: p.name }))]} />
-          <MacSelect value={filters.chantierId} onChange={(v) => set({ chantierId: v, tranche: '' })} className="w-44 shrink-0" options={[{ value: '', label: t('fleet.filters.allChantiers') }, ...chantiers.map((c) => ({ value: c.id, label: c.name }))]} />
+          <MacSelect searchable value={filters.projectId} onChange={(v) => set({ projectId: v })} className="w-44 shrink-0" options={[{ value: '', label: t('fleet.filters.allProjects') }, ...projects.map((p) => projectChoice(p))]} />
+          <MacSelect searchable value={filters.chantierId} onChange={(v) => set({ chantierId: v, tranche: '' })} className="w-44 shrink-0" options={[{ value: '', label: t('fleet.filters.allChantiers') }, ...chantiers.map((c) => chantierChoice(c))]} />
           {filters.chantierId && (
             <MacSelect value={filters.tranche} onChange={(v) => set({ tranche: v })} className="w-40 shrink-0" options={[{ value: '', label: t('fleet.filters.allTranches') }, ...tranches.map((tr) => ({ value: tr.name, label: tr.name }))]} />
           )}

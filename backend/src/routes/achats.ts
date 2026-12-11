@@ -359,6 +359,7 @@ router.get('/suppliers/:id/account', async (req, res) => {
       purchaseId: string;
       purchaseReference: string;
       designation: string;
+      operationNo: string | null;
       mode: string | null;
       debit: number;
       credit: number;
@@ -376,6 +377,7 @@ router.get('/suppliers/:id/account', async (req, res) => {
         purchaseId: purchase.id,
         purchaseReference: purchase.reference,
         designation: purchase.designation,
+        operationNo: null,
         mode: null,
         debit: 0,
         credit: total,
@@ -391,6 +393,7 @@ router.get('/suppliers/:id/account', async (req, res) => {
         purchaseId: purchase.id,
         purchaseReference: purchase.reference,
         designation: purchase.designation,
+        operationNo: String(payment.reference || '').trim() || null,
         mode: payment.mode,
         debit: roundMoney(Number(payment.amount || 0)),
         credit: 0,
@@ -399,7 +402,34 @@ router.get('/suppliers/:id/account', async (req, res) => {
       });
     }
     return rows;
-  }).sort((a, b) => +new Date(a.date) - +new Date(b.date) || (a.kind === 'achat' ? -1 : 1));
+  });
+  const grouped = new Map<string, (typeof balance)[number]>();
+  const balanceRows = [];
+  for (const row of balance) {
+    const operationNo = String(row.operationNo || '').trim();
+    if (row.kind !== 'paiement' || !operationNo) {
+      balanceRows.push(row);
+      continue;
+    }
+    const day = new Date(row.date).toISOString().slice(0, 10);
+    const key = `${operationNo.toLowerCase()}|${day}`;
+    const existing = grouped.get(key);
+    if (!existing) {
+      grouped.set(key, { ...row, operationNo });
+      continue;
+    }
+    existing.debit = roundMoney(existing.debit + row.debit);
+    if (!existing.purchaseReference.split(', ').includes(row.purchaseReference)) {
+      existing.purchaseReference = `${existing.purchaseReference}, ${row.purchaseReference}`;
+    }
+    if (!existing.designation.split(' · ').includes(row.designation)) {
+      existing.designation = `${existing.designation} · ${row.designation}`;
+    }
+    existing.id = `batch-${key}`;
+    existing.purchaseId = '';
+  }
+  for (const row of grouped.values()) balanceRows.push(row);
+  balanceRows.sort((a, b) => +new Date(a.date) - +new Date(b.date) || (a.kind === 'achat' ? -1 : 1));
   const debit = roundMoney(balance.reduce((sum, row) => sum + row.debit, 0));
   const credit = roundMoney(balance.reduce((sum, row) => sum + row.credit, 0));
   res.json({
@@ -410,7 +440,7 @@ router.get('/suppliers/:id/account', async (req, res) => {
     toReceive: roundMoney(Math.max(0, ordered - received)),
     payments,
     deliveries,
-    balance,
+    balance: balanceRows,
     debit,
     credit,
     solde: roundMoney(credit - debit),

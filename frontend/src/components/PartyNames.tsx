@@ -7,6 +7,9 @@ export type PartyPerson = {
   reference?: string | null;
   phone1?: string | null;
   phone2?: string | null;
+  email?: string | null;
+  identityNumber?: string | null;
+  address?: string | null;
 };
 
 export function partyLabel(

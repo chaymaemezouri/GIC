@@ -74,6 +74,8 @@ export function formatPrintDate(value: Date | string | number = new Date()): str
     day: '2-digit',
     month: 'long',
     year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
   }).format(date);
 }
 
@@ -122,7 +124,7 @@ export function buildPrintDocumentHtml({
 <html lang="fr"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width"/>
 <title>${escHtml(title)}</title>
 <style>
-  @page{size:A4${landscape ? ' landscape' : ''};margin:14mm 13mm 16mm}
+  @page{size:A4${landscape ? ' landscape' : ''};margin:14mm 13mm 22mm}
   *{box-sizing:border-box}
   :root{--accent:${accent};--ink:#1d1d1f;--muted:#666;--line:#d9d9de;--soft:#f7f7f9}
   body{margin:0;color:var(--ink);font:11px/1.45 "Segoe UI",Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -144,7 +146,7 @@ export function buildPrintDocumentHtml({
   th{text-align:left;text-transform:uppercase;letter-spacing:.025em;color:#555;background:var(--soft);border-bottom:1.5px solid var(--accent);padding:6px}
   td{padding:6px;border-bottom:1px solid #e8e8ec;vertical-align:top}tbody tr:nth-child(even){background:#fcfcfd}
   .mono{font-family:Consolas,monospace}.muted{color:var(--muted)}.intro{white-space:pre-wrap;margin-bottom:16px}
-  .print-footer{margin-top:20px;padding-top:9px;border-top:1px solid var(--line);display:flex;gap:12px;justify-content:space-between;color:var(--muted);font-size:9px}
+  .print-footer{position:fixed;right:0;bottom:0;left:0;margin-top:20px;padding-top:9px;border-top:1px solid var(--line);display:flex;gap:12px;justify-content:space-between;color:var(--muted);font-size:9px;background:#fff}
   .footer-copy{max-width:62%}.legal{margin-top:3px}.printed-at{text-align:right;line-height:1.45}
   .sign{margin:26px 0 8px;text-align:right}.sign-box{display:inline-block;width:210px;text-align:center;color:var(--muted)}.sign-line{margin-top:45px;border-top:1px solid var(--ink);padding-top:5px}
   .sign-slots{display:flex;justify-content:space-between;gap:16px;margin-top:28px}.sign-slot{flex:1;max-width:200px;text-align:center;color:var(--muted);font-size:10px}

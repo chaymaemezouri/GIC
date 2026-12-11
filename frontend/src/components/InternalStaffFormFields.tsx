@@ -365,7 +365,7 @@ export function InternalStaffFormFields({
       </Select>
       <CnssField label={t('fields.cnss')} value={form.cnssNumber} onChange={(cnssNumber) => setForm({ ...form, cnssNumber })} />
       <p className="sm:col-span-2 text-[11px] font-semibold text-gic-violet uppercase tracking-wide pt-1">{t('fields.sectionBankDetails')}</p>
-      <BankField label={`${t('fields.bankName')} *`} value={form.bankName} onChange={(bankName) => setForm({ ...form, bankName })} required />
+      <BankField label={t('fields.bankName')} value={form.bankName} onChange={(bankName) => setForm({ ...form, bankName })} />
       <RibField label={t('fields.rib')} value={form.rib} onChange={(rib) => setForm({ ...form, rib })} />
       <Textarea label={t('fields.hrRemark')} value={form.remark} onChange={(e) => setForm({ ...form, remark: e.target.value })} rows={2} className="sm:col-span-2" />
     </div>

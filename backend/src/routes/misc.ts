@@ -15,6 +15,38 @@ const router = Router();
 router.use(requireAuth);
 router.use(requirePermission);
 
+router.get('/prints', async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(100, Math.max(5, Number(req.query.limit) || 25));
+  const where = {
+    action: 'impression',
+    ...(q
+      ? {
+          OR: [
+            { details: { contains: q } },
+            { entity: { contains: q } },
+            { entityId: { contains: q } },
+            { user: { is: { firstName: { contains: q } } } },
+            { user: { is: { lastName: { contains: q } } } },
+            { user: { is: { email: { contains: q } } } },
+          ],
+        }
+      : {}),
+  };
+  const [items, total] = await Promise.all([
+    prisma.auditLog.findMany({
+      where,
+      include: { user: { select: { firstName: true, lastName: true, email: true } } },
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+    prisma.auditLog.count({ where }),
+  ]);
+  res.json({ items, total, page, limit, pages: Math.ceil(total / limit) || 1 });
+});
+
 router.post('/prints', async (req, res) => {
   const title = String(req.body?.title || '').trim().slice(0, 180) || 'Impression';
   const targets = Array.isArray(req.body?.targets) ? req.body.targets : [];

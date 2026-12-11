@@ -16,7 +16,6 @@ export function setPrintAccount(user: {
 }
 
 export function printStampHtml(esc: (value: unknown) => string, when: string) {
-  const account = label.trim();
-  const line = `Imprimé le ${esc(when)}`;
-  return account ? `${line}<br/>Compte : ${esc(account)}` : line;
+  const account = label.trim() || '—';
+  return `Imprimé le ${esc(when)}<br/>Compte : ${esc(account)}`;
 }

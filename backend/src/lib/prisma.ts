@@ -1,4 +1,15 @@
 import { PrismaClient } from '@prisma/client';
-import { extendWithWorkspace } from './workspace.js';
+import { bindCurrentWorkspace, extendWithWorkspace } from './workspace.js';
 
-export const prisma = extendWithWorkspace(new PrismaClient());
+const base = extendWithWorkspace(new PrismaClient());
+const originalTransaction = base.$transaction.bind(base);
+
+base.$transaction = ((...args: unknown[]) => {
+  const first = args[0];
+  if (typeof first === 'function') {
+    args[0] = bindCurrentWorkspace(first as (...args: never[]) => unknown);
+  }
+  return (originalTransaction as (...inner: unknown[]) => unknown)(...args);
+}) as typeof base.$transaction;
+
+export const prisma = base;

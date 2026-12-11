@@ -24,9 +24,15 @@ export async function sendPdfTable(
   if (company.printFooterText) {
     lines.push('', company.printFooterText.replace(/\n/g, ' · '));
   }
-  const account = res.req.user?.email || '';
-  const when = new Intl.DateTimeFormat('fr-MA', { day: '2-digit', month: 'long', year: 'numeric' }).format(new Date());
-  lines.push('', account ? `Imprime le ${when} · Compte : ${account}` : `Imprime le ${when}`);
+  const account = res.req.user?.email || '—';
+  const when = new Intl.DateTimeFormat('fr-MA', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date());
+  lines.push('', `Imprimé le ${when} · Compte : ${account}`);
 
   let y = 800;
   const content: string[] = ['BT', '/F1 10 Tf', '50 800 Td'];

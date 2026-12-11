@@ -41,6 +41,13 @@ export function runWithWorkspace(workspaceId: string, role: string, next: () => 
   storage.run({ workspaceId: workspaceId || DEMO_WORKSPACE, role, account }, next);
 }
 
+/** Garde l'espace courant pendant un callback Prisma ($transaction le perd sinon). */
+export function bindCurrentWorkspace<T extends (...args: never[]) => unknown>(fn: T): T {
+  const store = storage.getStore();
+  if (!store) return fn;
+  return ((...args: Parameters<T>) => storage.run(store, () => fn(...args))) as T;
+}
+
 function isTenanted(model: string) {
   return !SHARED_MODELS.has(model);
 }

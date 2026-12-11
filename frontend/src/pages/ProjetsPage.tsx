@@ -26,7 +26,7 @@ type Project = {
   name: string;
   ownershipType?: string;
   clientId?: string;
-  client?: { id: string; firstName: string; lastName: string; reference: string };
+  client?: { id: string; firstName: string; lastName: string; reference: string; phone1?: string | null; phone2?: string | null; email?: string | null; identityNumber?: string | null; address?: string | null };
   city?: string;
   address?: string;
   photo?: string;
@@ -55,7 +55,7 @@ export default function ProjetsPage() {
   const [pages, setPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [stats, setStats] = useState<Stats>({ total: 0, actifs: 0, inactifs: 0, personnel: 0, clientProjects: 0, biens: 0, tranches: 0 });
-  const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
+  const [locations, setLocations] = useState<{ id: string; name: string; city?: string | null }[]>([]);
   const [importOpen, setImportOpen] = useState(false);
   const [importMode, setImportMode] = useState<'csv' | 'xlsx'>('csv');
   const [importCsv, setImportCsv] = useState('');
@@ -197,14 +197,17 @@ export default function ProjetsPage() {
     try {
       let res: { created: number; skipped: number; errors?: string[]; duplicates?: ImportDuplicateItem[] };
       if (importMode === 'xlsx') {
-        if (!importFile) return;
+        if (!importFile) {
+          setImportResult(t('msg.importFileRequired'));
+          return;
+        }
         const fd = new FormData();
         fd.append('file', importFile);
         res = await uploadForm('/immobilier/projects/import/xlsx', fd);
       } else {
         res = await api('/immobilier/projects/import/csv', { method: 'POST', body: JSON.stringify({ csv: importCsv }) });
       }
-      const detail = (res.errors || []).slice(0, 3).join(' · ');
+      const detail = (res.errors || []).join(' · ');
       setImportResult(`${t('msg.createdSkipped', { created: res.created, skipped: res.skipped })}${detail ? ` — ${detail}` : ''}`);
       setDuplicates(res.duplicates || []);
       if (res.created > 0) {
@@ -250,6 +253,11 @@ export default function ProjetsPage() {
         { label: t('columns.project'), value: (p) => p.name },
         { label: t('columns.type'), value: (p) => projectOwnershipLabel(p.ownershipType, t) },
         { label: t('columns.client'), value: (p) => (p.client ? `${p.client.firstName} ${p.client.lastName}` : '') },
+        { label: t('fields.phone1'), value: (p) => p.client?.phone1 },
+        { label: t('fields.phone2'), value: (p) => p.client?.phone2 },
+        { label: t('columns.email'), value: (p) => p.client?.email },
+        { label: t('columns.cin'), value: (p) => p.client?.identityNumber },
+        { label: t('fields.address'), value: (p) => p.client?.address },
         { label: t('columns.city'), value: (p) => p.city },
         { label: t('columns.localization'), value: (p) => p.location?.name },
         { label: t('columns.remark'), value: (p) => p.remark },
@@ -388,7 +396,7 @@ export default function ProjetsPage() {
                         load(1, { locationId: l.id });
                       }}
                     >
-                      <span>{l.name}</span>
+                      <span>{l.city ? `${l.name} — ${l.city}` : l.name}</span>
                       {locationFilter === l.id && <Check size={13} strokeWidth={2.5} className="mac-filter-menu-check" />}
                     </button>
                   ))}

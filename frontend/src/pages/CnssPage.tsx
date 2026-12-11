@@ -273,8 +273,8 @@ export default function CnssPage() {
       },
       columns: [
         { label: t('columns.name'), value: (person) => `${person.firstName} ${person.lastName}` },
-        { label: t('fields.phone1'), value: (person) => person.phone1 || '', optional: true },
-        { label: t('fields.phone2'), value: (person) => person.phone2 || '', optional: true },
+        { label: t('fields.phone1'), value: (person) => person.phone1 || '' },
+        { label: t('fields.phone2'), value: (person) => person.phone2 || '' },
         { label: t('columns.type'), value: (person) => scopeLabel(person) },
         { label: t('fields.cnssNumber'), value: (person) => person.cnssNumber || '' },
         { label: t('fields.paymentMode'), value: (person) => person.line?.paymentMode || '' },

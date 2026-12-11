@@ -25,6 +25,8 @@ export const AUDIT_ENTITY_PATHS: Record<string, (id: string) => string> = {
   User: (id) => `/utilisateurs/${id}`,
   InternalStaff: (id) => `/equipe-interne/${id}`,
   DropdownOption: () => '/referentiels',
+  Document: (id) => `/documents/${id}`,
+  ArchiveEntry: (id) => `/archives/${id}`,
 };
 
 /** Libellés FR pour le journal (évite les noms techniques Prisma). */
@@ -57,6 +59,7 @@ export const AUDIT_ENTITY_LABELS: Record<string, string> = {
   InternalStaff: 'Équipe interne',
   DropdownOption: 'Référentiel',
   Document: 'Document',
+  ArchiveEntry: 'Archive',
 };
 
 export function auditEntityLabel(entity: string) {

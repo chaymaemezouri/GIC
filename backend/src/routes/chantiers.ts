@@ -5,7 +5,6 @@ import { prisma } from '../lib/prisma.js';
 import { requireAuth } from '../middleware/auth.js';
 import { requirePermission } from '../middleware/permissions.js';
 import { audit } from '../lib/audit.js';
-import { parseAccessModules, ASSIGNABLE_MODULES } from '../lib/permissions.js';
 import { upload, uploadExcel } from '../lib/upload.js';
 import {
   TASKS_REFERENCE,
@@ -20,7 +19,7 @@ import { nextReference } from '../lib/references.js';
 import { attachSubcontractPaymentRefs, saveSubcontractPaymentReference } from '../lib/subcontractPaymentRef.js';
 import { parseRib } from '../lib/rib.js';
 import { parseCnss } from '../lib/cnss.js';
-import { roundSalaryAmount } from '../lib/salaryAmount.js';
+import { roundMoneyAmount, roundSalaryAmount } from '../lib/salaryAmount.js';
 import { overtimePay } from '../lib/overtime.js';
 import { matchesLabel } from '../lib/searchText.js';
 import { attachPlaceCoords, readCoordPair, savePlaceCoords } from '../lib/placeCoords.js';
@@ -44,7 +43,6 @@ import {
   resolveSessionForLine,
 } from '../lib/pointageSessions.js';
 import { createEntreprise, entrepriseMapByName } from '../lib/entreprises.js';
-import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 
 const router = Router();
@@ -748,13 +746,18 @@ function pointageBrut(
   return p.totalDay * pointageRate(p, dailySalary);
 }
 
-/** L'avance reste au moins égale au montant déjà enregistré, et au plus égale à jours × prix. */
-function boundAdvance(requested: number, saved: number, days: number, rate: number) {
-  const floor = Math.max(0, Number.isFinite(saved) ? saved : 0);
-  const wage = Math.max(0, Math.round(Math.max(0, days) * Math.max(0, rate) * 100) / 100);
-  const ceiling = Math.max(floor, wage);
-  const value = Number.isFinite(requested) ? requested : floor;
-  return Math.round(Math.min(Math.max(value, floor), ceiling) * 100) / 100;
+/** Avance saisie, en dirhams, sans plafond lié au tarif journalier. */
+function boundAdvance(requested: number) {
+  const value = Number(requested);
+  if (!Number.isFinite(value) || value < 0) return 0;
+  return Math.round(value * 100) / 100;
+}
+
+/** Heure sup saisie en dirhams. L'ancien champ en heures reste compris. */
+function pointageBonus(body: { bonus?: unknown; overtimeHours?: unknown }, rate: number, existing: number) {
+  if (body.bonus != null && body.bonus !== '') return boundAdvance(Number(body.bonus));
+  if (body.overtimeHours != null && body.overtimeHours !== '') return overtimePay(Number(body.overtimeHours), rate);
+  return existing;
 }
 
 type PayrollExtra = {
@@ -774,8 +777,8 @@ function sqlQuote(value: string) {
 
 function extraTotals(rows: Array<{ kind: string; amount: number }>) {
   return {
-    bonuses: roundSalaryAmount(rows.filter((row) => row.kind === 'bonus').reduce((s, row) => s + row.amount, 0)),
-    advances: roundSalaryAmount(rows.filter((row) => row.kind === 'advance').reduce((s, row) => s + row.amount, 0)),
+    bonuses: roundMoneyAmount(rows.filter((row) => row.kind === 'bonus').reduce((s, row) => s + row.amount, 0)),
+    advances: roundMoneyAmount(rows.filter((row) => row.kind === 'advance').reduce((s, row) => s + row.amount, 0)),
   };
 }
 
@@ -823,8 +826,8 @@ function computeSalary(
   pointages: Array<{ totalDay: number; advance: number; bonus: number; dayRate?: number | null }>
 ) {
   const totalDays = pointages.reduce((s, p) => s + p.totalDay, 0);
-  const advances = roundSalaryAmount(pointages.reduce((s, p) => s + p.advance, 0));
-  const bonuses = roundSalaryAmount(pointages.reduce((s, p) => s + p.bonus, 0));
+  const advances = roundMoneyAmount(pointages.reduce((s, p) => s + p.advance, 0));
+  const bonuses = roundMoneyAmount(pointages.reduce((s, p) => s + p.bonus, 0));
   const brut = roundSalaryAmount(pointages.reduce((s, p) => s + pointageBrut(p, dailySalary), 0));
   const net = Math.max(0, brut + bonuses - advances);
   return { totalDays, advances, bonuses, brut, net, pointageCount: pointages.length };
@@ -987,7 +990,7 @@ async function getSalaryRows(
     const matched = chantierId
       ? records.filter((r) => r.chantierId === siteKey)
       : records;
-    const amountPaid = roundSalaryAmount(matched.reduce((s, r) => s + r.amountPaid, 0));
+    const amountPaid = roundMoneyAmount(matched.reduce((s, r) => s + r.amountPaid, 0));
     const payroll = matched.find((r) => r.chantierId === siteKey) || matched[0];
     const netDue = computed.net;
     const remaining = Math.max(0, netDue - amountPaid);
@@ -1127,7 +1130,7 @@ router.post('/salaries/:workforceId/pay', async (req, res) => {
   const workforceId = String(req.params.workforceId);
   const periodYear = Number(req.body.periodYear) || new Date().getFullYear();
   const periodMonth = Number(req.body.periodMonth) || new Date().getMonth() + 1;
-  const amount = roundSalaryAmount(Number(req.body.amount));
+  const amount = roundMoneyAmount(Number(req.body.amount));
   const paymentMode = String(req.body.paymentMode || 'especes');
   const remark = req.body.remark ? String(req.body.remark) : null;
   const requestedSite = String(req.body.chantierId || '').trim();
@@ -1165,8 +1168,8 @@ router.post('/salaries/:workforceId/pay', async (req, res) => {
     to: periodEnd,
   });
   const extra = extraTotals(extras);
-  const bonuses = roundSalaryAmount(computed.bonuses + extra.bonuses);
-  const advances = roundSalaryAmount(computed.advances + extra.advances);
+  const bonuses = roundMoneyAmount(computed.bonuses + extra.bonuses);
+  const advances = roundMoneyAmount(computed.advances + extra.advances);
   const netDue = Math.max(0, computed.brut + bonuses - advances);
 
   if (netDue <= 0) {
@@ -1177,14 +1180,14 @@ router.post('/salaries/:workforceId/pay', async (req, res) => {
     where: { workforceId, periodYear, periodMonth },
   });
   const existing = periodRecords.find((r) => r.chantierId === siteKey && String(r.tranche || '') === trancheKey);
-  const paidElsewhere = roundSalaryAmount(periodRecords
+  const paidElsewhere = roundMoneyAmount(periodRecords
     .filter((r) => r.chantierId !== siteKey)
     .reduce((s, r) => s + r.amountPaid, 0));
-  const prevPaid = roundSalaryAmount(existing?.amountPaid ?? 0);
+  const prevPaid = roundMoneyAmount(existing?.amountPaid ?? 0);
   const amountPaid = prevPaid + amount;
   const cap = siteKey ? netDue : Math.max(0, netDue - paidElsewhere);
   const paidOnSite = siteKey && !trancheSpecified
-    ? roundSalaryAmount(periodRecords.filter((r) => r.chantierId === siteKey).reduce((s, r) => s + r.amountPaid, 0))
+    ? roundMoneyAmount(periodRecords.filter((r) => r.chantierId === siteKey).reduce((s, r) => s + r.amountPaid, 0))
     : prevPaid;
   const paidForCap = siteKey && !trancheSpecified ? paidOnSite : prevPaid;
   const nextForCap = paidForCap + amount;
@@ -1716,14 +1719,14 @@ router.get('/:id/payroll-lines', async (req, res) => {
         .reduce((s, row) => s + Math.max(0, Math.round((row.brut + row.bonuses - row.advances) * 100) / 100), 0);
       const lineDue = Math.max(0, netDue);
       const share = workerDue > 0 ? unallocated * (lineDue / workerDue) : 0;
-      const paid = roundSalaryAmount((record && String(record.tranche || '') ? record.amountPaid : 0) + share);
-      const dueRound = roundSalaryAmount(netDue);
+      const paid = roundMoneyAmount((record && String(record.tranche || '') ? record.amountPaid : 0) + share);
+      const dueRound = roundMoneyAmount(netDue);
       const remaining = Math.max(0, dueRound - paid);
       const status = dueRound <= 0 ? 'none' : remaining <= 0 ? 'paid' : paid > 0 ? 'partial' : 'pending';
       const ledger = (record?.payments || []).map((p) => ({
         id: p.id,
         recordId: record?.id,
-        amount: roundSalaryAmount(p.amount),
+        amount: roundMoneyAmount(p.amount),
         paidAt: p.paidAt,
         paymentMode: p.paymentMode,
         tranche: record?.tranche,
@@ -1735,7 +1738,7 @@ router.get('/:id/payroll-lines', async (req, res) => {
           .filter((r) => r.amountPaid > 0 && (!String(r.tranche || '') || String(r.tranche || '') === (b.monthly ? '' : b.tranche)))
           .map((r) => ({
             recordId: r.id,
-            amount: roundSalaryAmount(r.amountPaid),
+            amount: roundMoneyAmount(r.amountPaid),
             paidAt: r.paidAt,
             paymentMode: r.paymentMode,
             tranche: r.tranche,
@@ -2108,6 +2111,8 @@ async function enterTodayPointage(chantierId: string, workforceId: string, tranc
   const existing = await prisma.pointage.findFirst({
     where: { chantierId, workforceId, date: { gte: today, lte: dayEnd } },
   });
+  const elsewhere = await pointageOnDay(workforceId, today, existing?.id);
+  if (elsewhere && elsewhere.chantierId !== chantierId) return;
   if (existing) {
     if (!existing.validated && existing.sessionId !== session.id) {
       await prisma.pointage.update({
@@ -2130,6 +2135,32 @@ async function enterTodayPointage(chantierId: string, workforceId: string, tranc
       dayRate: storedDayRate(worker.dailySalary),
     },
   });
+}
+
+function pointageDayWindow(date: Date) {
+  const start = new Date(date);
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setHours(23, 59, 59, 999);
+  return { start, end };
+}
+
+/** Un ouvrier n'a qu'un pointage par journée, quel que soit le chantier. */
+async function pointageOnDay(workforceId: string, date: Date, exceptId?: string) {
+  const { start, end } = pointageDayWindow(date);
+  return prisma.pointage.findFirst({
+    where: {
+      workforceId,
+      date: { gte: start, lte: end },
+      ...(exceptId ? { NOT: { id: exceptId } } : {}),
+    },
+    include: { chantier: { select: { id: true, name: true } } },
+  });
+}
+
+function duplicateDayPointageMessage(name: string, chantierName?: string | null) {
+  const place = chantierName ? ` (${chantierName})` : '';
+  return `${name} est déjà pointé pour cette journée${place}. Un seul pointage par jour.`;
 }
 
 /** Retrait ou départ : la ligne non validée du jour quitte le pointage, et n'y revient pas toute seule. */
@@ -2242,10 +2273,11 @@ router.post('/pointage/sessions/ensure', async (req, res) => {
   const excluded = new Set([...parseExcludedWorkforceIds(session.excludedWorkforceIds), ...carriedExcluded]);
   const already = new Set(
     (await prisma.pointage.findMany({
-      where: { chantierId, date: { gte: dayStart, lte: dayEnd } },
+      where: { date: { gte: dayStart, lte: dayEnd } },
       select: { workforceId: true },
     })).map((row) => row.workforceId),
   );
+  const assignedToday = new Set(active.map((row) => row.workforceId));
   const lineCount = await prisma.pointage.count({ where: { sessionId: session.id } });
   const freshLines: Array<{
     date: Date;
@@ -2279,6 +2311,7 @@ router.post('/pointage/sessions/ensure', async (req, res) => {
       if (category && workerCategory !== category) continue;
       if (excludeCategory && workerCategory === excludeCategory) continue;
       if (!line.workforce.isActive || isMonthlyWorkforce(line.workforce)) continue;
+      if (!assignedToday.has(line.workforceId)) continue;
       pushLine(line.workforceId, storedDayRate(line.workforce.dailySalary), session.tranche || null);
     }
   }
@@ -2341,16 +2374,26 @@ router.post('/pointage/sessions', async (req, res) => {
       orderBy: { date: 'desc' },
       include: { lines: { include: { workforce: true } } },
     });
+    const copyWindow = pointageDayWindow(date);
     const alreadyPointed = new Set(
       (
         await prisma.pointage.findMany({
-          where: { chantierId, date },
+          where: { date: { gte: copyWindow.start, lte: copyWindow.end } },
           select: { workforceId: true },
         })
       ).map((p) => p.workforceId),
     );
+    const stillHere = new Set(
+      (await prisma.workforceAssignment.findMany({
+        where: { chantierId },
+        select: { workforceId: true, startDate: true, endDate: true, suspendedFrom: true, suspendedUntil: true },
+      }))
+        .filter((row) => coversPointageDay(row, date))
+        .map((row) => row.workforceId),
+    );
     for (const line of previous?.lines || []) {
       if (!line.workforce.isActive || isMonthlyWorkforce(line.workforce)) continue;
+      if (!stillHere.has(line.workforceId)) continue;
       if (alreadyPointed.has(line.workforceId)) continue;
       await prisma.pointage.create({
         data: {
@@ -2424,6 +2467,13 @@ router.post('/pointage/sessions/:id/lines', async (req, res) => {
       errors.push(`${name} est déjà pointé ce jour sur ce chantier${other.tranche ? ` (tranche ${other.tranche})` : ''}`);
       continue;
     }
+    if (!other) {
+      const elsewhere = await pointageOnDay(workforceId, session.date);
+      if (elsewhere) {
+        errors.push(duplicateDayPointageMessage(name, elsewhere.chantier?.name));
+        continue;
+      }
+    }
     const dv = parseDayValue(raw.dayValue ?? 1);
     const rate = storedDayRate(worker.dailySalary);
     const validated = raw.validated != null ? !!raw.validated : other?.validated ?? false;
@@ -2434,10 +2484,8 @@ router.post('/pointage/sessions/:id/lines', async (req, res) => {
       hours: dv * 8,
       totalDay: dv,
       dayRate: rate,
-      advance: boundAdvance(Number(raw.advance) || 0, other?.advance ?? 0, dv, rate != null && rate > 0 ? rate : worker.dailySalary || 0),
-      bonus: raw.overtimeHours != null && raw.overtimeHours !== ''
-        ? overtimePay(Number(raw.overtimeHours), rate != null && rate > 0 ? rate : worker.dailySalary || 0)
-        : Number(raw.bonus) || 0,
+      advance: boundAdvance(Number(raw.advance) || 0),
+      bonus: pointageBonus(raw, rate != null && rate > 0 ? rate : worker.dailySalary || 0, other?.bonus ?? 0),
       validated,
       validatedAt: validated ? other?.validatedAt || new Date() : null,
     };
@@ -2741,6 +2789,15 @@ router.post('/pointage', async (req, res) => {
     });
   }
   const pointageDate = parsePointageDate(String(date));
+  const sameDay = await pointageOnDay(String(workforceId), pointageDate);
+  if (sameDay && sameDay.chantierId !== cid) {
+    return res.status(400).json({
+      message: duplicateDayPointageMessage(
+        `${workerCheck.firstName} ${workerCheck.lastName}`,
+        sameDay.chantier?.name,
+      ),
+    });
+  }
   const dv = parseDayValue(dayValue);
   const hours = dv * 8;
   const totalDay = dv;
@@ -2772,8 +2829,8 @@ router.post('/pointage', async (req, res) => {
       hours,
       totalDay,
       dayRate: rate,
-      advance: Number(advance) || 0,
-      bonus: Number(bonus) || 0,
+      advance: boundAdvance(Number(advance) || 0),
+      bonus: pointageBonus(req.body, rate || workerCheck.dailySalary || 0, 0),
       validated: !!validated,
       validatedAt: validated ? new Date() : null,
     },
@@ -2783,8 +2840,8 @@ router.post('/pointage', async (req, res) => {
       hours,
       totalDay,
       dayRate: rate,
-      advance: Number(advance) || 0,
-      bonus: Number(bonus) || 0,
+      advance: boundAdvance(Number(advance) || 0),
+      bonus: pointageBonus(req.body, rate || workerCheck.dailySalary || 0, Number(bonus) || 0),
       validated: !!validated,
       validatedAt: validated ? new Date() : null,
     },
@@ -2822,6 +2879,12 @@ router.put('/pointage/:id', async (req, res) => {
   let sessionPatch: { sessionId: string | null; tranche: string | null } | null = null;
   if (nextChantierId !== existing.chantierId) {
     if (nextChantierId) {
+      const elsewhere = await pointageOnDay(existing.workforceId, existing.date, existing.id);
+      if (elsewhere) {
+        return res.status(400).json({
+          message: duplicateDayPointageMessage('Cet ouvrier', elsewhere.chantier?.name),
+        });
+      }
       const s = await resolveSessionForLine(nextChantierId, existing.date);
       sessionPatch = { sessionId: s.id, tranche: s.tranche || null };
     } else {
@@ -2843,15 +2906,8 @@ router.put('/pointage/:id', async (req, res) => {
       hours,
       totalDay,
       dayRate,
-      advance:       boundAdvance(
-        req.body.advance != null ? Number(req.body.advance) : existing.advance,
-        req.body.correct ? 0 : existing.advance,
-        totalDay,
-        rateUsed,
-      ),
-      bonus: req.body.overtimeHours != null && req.body.overtimeHours !== ''
-        ? overtimePay(Number(req.body.overtimeHours), rateUsed)
-        : req.body.bonus != null ? Number(req.body.bonus) : existing.bonus,
+      advance: boundAdvance(req.body.advance != null ? Number(req.body.advance) : existing.advance),
+      bonus: pointageBonus(req.body, rateUsed, existing.bonus),
       validated,
       validatedAt: validated ? (existing.validatedAt || new Date()) : null,
     },
@@ -2915,6 +2971,11 @@ router.put('/progress/:progressId', async (req, res) => {
     where: { id: req.params.progressId },
     data: data as never,
   });
+  const linkedSubs = await prisma.chantierSubcontractor.findMany({
+    where: { workProgressId: progress.id },
+    select: { id: true },
+  });
+  for (const row of linkedSubs) await refreshSubcontract(row.id);
   const all = await prisma.workProgress.findMany({ where: { chantierId: progress.chantierId } });
   const avg = all.length ? all.reduce((s, p) => s + p.percent, 0) / all.length : 0;
   await prisma.chantier.update({ where: { id: progress.chantierId }, data: { progressPct: avg } });
@@ -3121,66 +3182,135 @@ function dateOrderError(start: unknown, end: unknown) {
   return null;
 }
 
-/** Recopie le nom du compte GIC sur le chantier. */
-async function syncManagerName(data: { managerUserId?: string | null; managerName?: string | null }) {
-  if (!data.managerUserId) {
-    data.managerName = null;
-    return;
+const managerStaffSelect = {
+  id: true,
+  firstName: true,
+  lastName: true,
+  email: true,
+  jobTitle: true,
+  userId: true,
+} as const;
+
+/** Le chef choisi dans l'équipe interne. Le compte lié, s'il existe, garde l'accès chef. */
+async function takeManagerStaff(data: Record<string, unknown>) {
+  const hasStaff = Object.prototype.hasOwnProperty.call(data, 'managerStaffId');
+  const staffId = hasStaff ? (data.managerStaffId ? String(data.managerStaffId) : null) : undefined;
+  delete data.managerStaffId;
+  delete data.managerStaff;
+  if (!hasStaff) {
+    if ('managerUserId' in data) {
+      data.managerUserId = data.managerUserId ? String(data.managerUserId) : null;
+      if (!data.managerUserId) data.managerName = null;
+      else {
+        const user = await prisma.user.findUnique({
+          where: { id: String(data.managerUserId) },
+          select: { firstName: true, lastName: true },
+        });
+        data.managerName = user ? `${user.firstName} ${user.lastName}`.trim() : null;
+      }
+    }
+    return undefined;
   }
-  const user = await prisma.user.findUnique({
-    where: { id: data.managerUserId },
-    select: { firstName: true, lastName: true },
+  if (!staffId) {
+    data.managerUserId = null;
+    data.managerName = null;
+    return null;
+  }
+  const staff = await prisma.internalStaff.findUnique({
+    where: { id: staffId },
+    select: managerStaffSelect,
   });
-  data.managerName = user ? `${user.firstName} ${user.lastName}`.trim() : null;
+  if (!staff) {
+    const err = new Error('Ce membre ne figure pas dans l\'équipe interne');
+    (err as Error & { status?: number }).status = 400;
+    throw err;
+  }
+  data.managerName = `${staff.firstName} ${staff.lastName}`.trim();
+  data.managerUserId = staff.userId;
+  return staff.id;
+}
+
+async function writeManagerStaff(chantierId: string, staffId: string | null) {
+  await prisma.$executeRawUnsafe(
+    'UPDATE Chantier SET managerStaffId = ? WHERE id = ?',
+    staffId,
+    chantierId,
+  );
+}
+
+async function attachManagerStaff<T extends { id: string; managerUserId?: string | null }>(chantier: T) {
+  let managerStaffId: string | null = null;
+  try {
+    const rows = await prisma.$queryRawUnsafe<{ managerStaffId: string | null }[]>(
+      'SELECT managerStaffId FROM Chantier WHERE id = ?',
+      chantier.id,
+    );
+    managerStaffId = rows[0]?.managerStaffId || null;
+  } catch {
+    managerStaffId = null;
+  }
+  let managerStaff = managerStaffId
+    ? await prisma.internalStaff.findUnique({ where: { id: managerStaffId }, select: managerStaffSelect })
+    : null;
+  if (!managerStaff && chantier.managerUserId) {
+    managerStaff = await prisma.internalStaff.findFirst({
+      where: { userId: chantier.managerUserId },
+      select: managerStaffSelect,
+    });
+    if (managerStaff) managerStaffId = managerStaff.id;
+  }
+  return { ...chantier, managerStaffId, managerStaff };
 }
 
 router.get('/chefs', async (_req, res) => {
-  const users = await prisma.user.findMany({
-    where: { isActive: true, role: { in: ['CHEF_CHANTIER', 'ADMIN', 'SUPER_ADMIN'] } },
-    select: { id: true, firstName: true, lastName: true, email: true },
-    orderBy: { firstName: 'asc' },
+  const staff = await prisma.internalStaff.findMany({
+    where: { isActive: true },
+    select: { id: true, firstName: true, lastName: true, email: true, jobTitle: true },
+    orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
   });
-  res.json(users);
+  res.json(staff);
 });
 
-/** Création rapide d'un chef de chantier (compte utilisateur rôle CHEF_CHANTIER). */
+/** Ajoute un chef directement dans l'équipe interne. */
 router.post('/chefs', async (req, res) => {
   if (!['ADMIN', 'SUPER_ADMIN'].includes(String(req.user?.role))) {
-    return res.status(403).json({ message: 'Seul un administrateur peut créer un chef de chantier' });
+    return res.status(403).json({ message: 'Seul un administrateur peut ajouter un chef de chantier' });
   }
   const firstName = String(req.body.firstName || '').trim();
   const lastName = String(req.body.lastName || '').trim();
-  const email = String(req.body.email || '').trim().toLowerCase();
-  if (!firstName || !lastName || !email) {
-    return res.status(400).json({ message: 'Prénom, nom et email requis' });
+  if (!firstName || !lastName) {
+    return res.status(400).json({ message: 'Prénom et nom requis' });
   }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  const contactError = requiredCinPhoneError({
+    cin: { value: req.body.cin, required: true },
+    phone1: { value: req.body.phone1, required: true },
+  });
+  if (contactError) return res.status(400).json({ message: contactError });
+  const cin = String(req.body.cin || '').replace(/\s+/g, '').toUpperCase();
+  try {
+    await assertUniqueCin('staff', cin);
+  } catch (err) {
+    if (replyIfCinDuplicate(res, err)) return;
+    throw err;
+  }
+  const email = String(req.body.email || '').trim().toLowerCase();
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return res.status(400).json({ message: 'Email invalide' });
   }
-  const existing = await prisma.user.findUnique({ where: { email } });
-  if (existing) return res.status(400).json({ message: 'Email déjà utilisé' });
-  const provided = String(req.body.password || '');
-  if (provided && provided.length < 6) {
-    return res.status(400).json({ message: 'Mot de passe : 6 caractères minimum' });
-  }
-  const modules = parseAccessModules(req.body.modules) ?? [
-    'dashboard', 'ops', 'achats', 'logistique', 'documents', 'notifications',
-  ];
-  const allowed = modules.filter((id) => ASSIGNABLE_MODULES.includes(id as typeof ASSIGNABLE_MODULES[number]));
-  const password = provided || crypto.randomBytes(6).toString('base64url');
-  const user = await prisma.user.create({
+  const staff = await prisma.internalStaff.create({
     data: {
-      email,
       firstName,
       lastName,
-      role: 'CHEF_CHANTIER',
-      accessModules: JSON.stringify(allowed),
-      passwordHash: await bcrypt.hash(password, 10),
+      email: email || null,
+      cin,
+      phone1: String(req.body.phone1).trim(),
+      jobTitle: 'Chef de chantier',
+      reference: await nextReference('COL'),
     },
-    select: { id: true, firstName: true, lastName: true, email: true },
+    select: { id: true, firstName: true, lastName: true, email: true, jobTitle: true },
   });
-  await audit(req, 'création', 'User', user.id, `Chef de chantier ${user.firstName} ${user.lastName}`);
-  res.status(201).json({ ...user, generatedPassword: provided ? null : password });
+  await audit(req, 'création', 'InternalStaff', staff.id, `Chef de chantier ${staff.firstName} ${staff.lastName}`);
+  res.status(201).json(staff);
 });
 
 router.get('/stats', async (req, res) => {
@@ -3295,18 +3425,25 @@ router.post('/', async (req, res) => {
   if (dateErr) return res.status(400).json({ message: dateErr });
   data.workerCount = Number(data.workerCount || 0);
   data.projectId = normalizeProjectId(data.projectId);
-  if (data.managerUserId) data.managerUserId = String(data.managerUserId);
-  else data.managerUserId = null;
-  await syncManagerName(data);
+  let managerStaffId: string | null | undefined;
+  try {
+    managerStaffId = await takeManagerStaff(data);
+  } catch (err) {
+    const status = (err as { status?: number }).status;
+    if (status) return res.status(status).json({ message: err instanceof Error ? err.message : 'Chef invalide' });
+    throw err;
+  }
   if (data.budgetAchats != null) data.budgetAchats = data.budgetAchats ? Number(data.budgetAchats) : null;
   const coords = readCoordPair(data);
   if (coords.error) return res.status(400).json({ message: coords.error });
   delete data.coordX;
   delete data.coordY;
   const chantier = await prisma.chantier.create({ data });
+  if (managerStaffId !== undefined) await writeManagerStaff(chantier.id, managerStaffId);
   await savePlaceCoords('Chantier', chantier.id, coords.coordX, coords.coordY);
   await audit(req, 'création', 'Chantier', chantier.id, chantier.name);
-  res.status(201).json({ ...chantier, coordX: coords.coordX, coordY: coords.coordY });
+  const withChef = await attachManagerStaff(chantier);
+  res.status(201).json({ ...withChef, coordX: coords.coordX, coordY: coords.coordY });
 });
 
 function buildAvancementWhere(q: string, chantierId: string, status?: string) {
@@ -3706,6 +3843,17 @@ router.get('/:id', async (req, res) => {
   const pointedWorkersCount = cnssNonDeclare.length;
   const enginCosts = await chantierEnginCosts(id);
 
+  const paymentSums = await prisma.subcontractorPayment.groupBy({
+    by: ['subcontractorId'],
+    where: { subcontractor: { chantierId: id } },
+    _sum: { amount: true },
+  });
+  const paidBySub = new Map(paymentSums.map((row) => [row.subcontractorId, Number(row._sum.amount || 0)]));
+  const subcontractors = chantier.subcontractors.map((row) => ({
+    ...row,
+    paidAmount: paidBySub.has(row.id) ? paidBySub.get(row.id)! : Number(row.paidAmount || 0),
+  }));
+
   const overview = buildChantierOverview({
     id: chantier.id,
     budgetAchats: chantier.budgetAchats,
@@ -3722,10 +3870,12 @@ router.get('/:id', async (req, res) => {
     cnssNonDeclare: cnssNonDeclare.filter((p) => !p.workforce.declared && p.workforce.isActive).length,
     personnelCount,
     costEngins: enginCosts.total,
+    subcontractors,
   });
 
   await attachPlaceCoords('Chantier', [chantier]);
-  res.json({ ...chantier, overview, enginCosts, pointedWorkersCount });
+  const withChef = await attachManagerStaff(chantier);
+  res.json({ ...withChef, subcontractors, overview, enginCosts, pointedWorkersCount });
 });
 
 router.put('/:id', async (req, res) => {
@@ -3757,17 +3907,25 @@ router.put('/:id', async (req, res) => {
   if (data.progressPct != null) data.progressPct = Number(data.progressPct);
   if (data.budgetAchats != null) data.budgetAchats = data.budgetAchats ? Number(data.budgetAchats) : null;
   if ('projectId' in data) data.projectId = normalizeProjectId(data.projectId);
-  if ('managerUserId' in data) data.managerUserId = data.managerUserId ? String(data.managerUserId) : null;
-  if ('managerUserId' in data) await syncManagerName(data);
+  let managerStaffId: string | null | undefined;
+  try {
+    managerStaffId = await takeManagerStaff(data);
+  } catch (err) {
+    const status = (err as { status?: number }).status;
+    if (status) return res.status(status).json({ message: err instanceof Error ? err.message : 'Chef invalide' });
+    throw err;
+  }
   delete data.photo;
   const coords = ('coordX' in req.body || 'coordY' in req.body) ? readCoordPair(req.body) : null;
   if (coords?.error) return res.status(400).json({ message: coords.error });
   delete data.coordX;
   delete data.coordY;
   const chantier = await prisma.chantier.update({ where: { id }, data });
+  if (managerStaffId !== undefined) await writeManagerStaff(chantier.id, managerStaffId);
   if (coords) await savePlaceCoords('Chantier', chantier.id, coords.coordX, coords.coordY);
   await audit(req, 'modification', 'Chantier', id, chantier.name);
-  res.json({ ...chantier, ...(coords ? { coordX: coords.coordX, coordY: coords.coordY } : {}) });
+  const withChef = await attachManagerStaff(chantier);
+  res.json({ ...withChef, ...(coords ? { coordX: coords.coordX, coordY: coords.coordY } : {}) });
 });
 
 router.delete('/:id', async (req, res) => {
@@ -3942,7 +4100,12 @@ router.post('/:id/assign/:assignmentId/transfer', async (req, res) => {
     data: { chantierId: destId, tranche },
     include: { workforce: true, chantier: { select: { id: true, name: true } } },
   });
-  if (destId !== chantierId) await leaveTodayPointage(chantierId, assignment.workforceId);
+  if (destId !== chantierId) {
+    await prisma.workforceAssignment.deleteMany({
+      where: { workforceId: assignment.workforceId, chantierId, NOT: { id: assignmentId } },
+    });
+    await leaveTodayPointage(chantierId, assignment.workforceId);
+  }
   await enterTodayPointage(destId, assignment.workforceId, tranche);
   await audit(
     req,
@@ -4198,17 +4361,43 @@ function subcontractorInclude() {
   };
 }
 
+function phaseAnchor(phases: unknown, label: string | null) {
+  if (!Array.isArray(phases) || !label) return null;
+  const found = phases.find((phase) => String((phase as { label?: string }).label || '') === label) as { percent?: number } | undefined;
+  const anchor = Number(found?.percent);
+  return Number.isFinite(anchor) ? anchor : null;
+}
+
 async function refreshSubcontract(id: string) {
   const sub = await prisma.chantierSubcontractor.findUnique({
     where: { id },
-    include: { follows: true, payments: true },
+    include: { follows: true, payments: true, workProgress: { select: { percent: true, phases: true } } },
   });
   if (!sub) return null;
   const paidAmount = sub.payments.reduce((s, p) => s + p.amount, 0);
-  const progressPct = sub.follows.length
+  const followAvg = sub.follows.length
     ? Math.round(sub.follows.reduce((sum, f) => sum + Number(f.percent || 0), 0) / sub.follows.length)
-    : sub.progressPct;
-  const done = (progressPct || 0) >= 100;
+    : Number(sub.progressPct || 0);
+  const taskPercent = sub.workProgress ? Math.round(Number(sub.workProgress.percent) || 0) : null;
+  let progressPct = followAvg;
+  if (taskPercent != null) {
+    if (sub.scope === 'phase') {
+      const anchor = phaseAnchor(sub.workProgress?.phases, sub.phaseLabel);
+      progressPct = taskPercent >= 100 || (anchor != null && taskPercent >= anchor) ? 100 : followAvg;
+    } else {
+      progressPct = Math.max(followAvg, taskPercent);
+    }
+  }
+  if (progressPct >= 100) {
+    const pending = sub.follows.filter((follow) => Number(follow.percent) < 100);
+    if (pending.length) {
+      await prisma.subcontractFollow.updateMany({
+        where: { id: { in: pending.map((follow) => follow.id) } },
+        data: { percent: 100, validated: true, validatedAt: new Date() },
+      });
+    }
+  }
+  const done = progressPct >= 100;
   const updated = await prisma.chantierSubcontractor.update({
     where: { id },
     data: {
@@ -4223,11 +4412,18 @@ async function refreshSubcontract(id: string) {
 }
 
 router.get('/:id/subcontractors', async (req, res) => {
-  const items = await prisma.chantierSubcontractor.findMany({
+  const found = await prisma.chantierSubcontractor.findMany({
     where: { chantierId: String(req.params.id) },
     include: subcontractorInclude(),
     orderBy: { companyName: 'asc' },
   });
+  const items = [];
+  for (const item of found) {
+    const taskPercent = item.workProgress ? Math.round(Number(item.workProgress.percent) || 0) : null;
+    const behindLot = taskPercent != null && taskPercent > Number(item.progressPct || 0);
+    const next = behindLot ? await refreshSubcontract(item.id) : item;
+    if (next) items.push(next);
+  }
   const map = await entrepriseMapByName();
   const withRefs = await attachSubcontractPaymentRefs(items);
   res.json(withRefs.map((item) => ({
@@ -4321,6 +4517,12 @@ router.put('/:id/subcontractors/:subId/follows/:followId', async (req, res) => {
     where: { id: follow.id },
     data,
   });
+  if ((data.percent || 0) >= 100 && String(follow.label || '').trim().toLowerCase() === 'validation') {
+    await prisma.subcontractFollow.updateMany({
+      where: { subcontractorId: follow.subcontractorId },
+      data: { percent: 100, validated: true, validatedAt: new Date() },
+    });
+  }
   res.json(await refreshSubcontract(String(req.params.subId)));
 });
 
@@ -4361,7 +4563,7 @@ router.post('/:id/subcontractors/:subId/payments', async (req, res) => {
       remark: phaseRemark(req.body),
     },
   });
-  const reference = String(req.body.reference || '').trim();
+  const reference = String(req.body.operationNo || req.body.reference || '').trim();
   await saveSubcontractPaymentReference(created.id, reference || null);
   await prisma.$executeRawUnsafe(
     `UPDATE SubcontractorPayment SET cashAccountId = ? WHERE id = ?`,
@@ -4404,8 +4606,8 @@ router.put('/:id/subcontractors/:subId/payments/:payId', async (req, res) => {
     },
   });
   let reference = '';
-  if (req.body.reference !== undefined) {
-    reference = String(req.body.reference || '').trim();
+  if (req.body.operationNo !== undefined || req.body.reference !== undefined) {
+    reference = String(req.body.operationNo ?? req.body.reference ?? '').trim();
     await saveSubcontractPaymentReference(updated.id, reference || null);
   } else {
     try {
@@ -4458,6 +4660,12 @@ router.put('/:id/subcontractors/:subId', async (req, res) => {
       remark: req.body.remark !== undefined ? (req.body.remark ? String(req.body.remark).trim() : null) : undefined,
     },
   });
+  if (req.body.progressPct !== undefined && Number(req.body.progressPct) >= 100) {
+    await prisma.subcontractFollow.updateMany({
+      where: { subcontractorId: sub.id },
+      data: { percent: 100, validated: true, validatedAt: new Date() },
+    });
+  }
   res.json(await refreshSubcontract(sub.id));
 });
 

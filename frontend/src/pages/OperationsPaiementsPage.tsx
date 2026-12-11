@@ -32,6 +32,7 @@ type PayLine = {
   remaining: number;
   amount: string;
   invoiceNo: string;
+  operationNo: string;
   file: File | null;
   invoiced: boolean;
 };
@@ -57,6 +58,7 @@ export default function OperationsPaiementsPage() {
   const [payAccount, setPayAccount] = useState('');
   const [payMode, setPayMode] = useState('virement');
   const [payDate, setPayDate] = useState(today());
+  const [payOperationNo, setPayOperationNo] = useState('');
   const [payError, setPayError] = useState('');
   const [paying, setPaying] = useState(false);
 
@@ -90,12 +92,14 @@ export default function OperationsPaiementsPage() {
       remaining: row.remaining,
       amount: String(row.remaining),
       invoiceNo: '',
+      operationNo: '',
       file: null,
       invoiced: false,
     })));
     setPayAccount('');
     setPayMode('virement');
     setPayDate(today());
+    setPayOperationNo('');
     setPayError('');
     setPayOpen(true);
   }
@@ -116,10 +120,6 @@ export default function OperationsPaiementsPage() {
         setPayError(`${row.reference} — ${t('purchase.payments.errorAmount')}`);
         return;
       }
-      if (!row.invoiced && !row.file) {
-        setPayError(`${row.reference} — ${t('pages.opsInvoiceRequired')}`);
-        return;
-      }
     }
     setPaying(true);
     setPayError('');
@@ -127,8 +127,7 @@ export default function OperationsPaiementsPage() {
     const invoicedIds = new Set(payRows.filter((row) => row.invoiced).map((row) => row.id));
     try {
       for (const row of payRows) {
-        if (!invoicedIds.has(row.id)) {
-          if (!row.file) throw new Error(`${row.reference} — ${t('pages.opsInvoiceRequired')}`);
+        if (row.file && !invoicedIds.has(row.id)) {
           const fd = new FormData();
           fd.append('file', row.file);
           fd.append('category', 'facture_fournisseur');
@@ -146,6 +145,7 @@ export default function OperationsPaiementsPage() {
             date: payDate,
             mode: payMode,
             cashAccountId: payAccount,
+            reference: row.operationNo.trim() || payOperationNo.trim() || null,
             kind: Math.abs(amount - row.remaining) <= 0.01 ? 'solde' : 'complement',
           }),
         });
@@ -260,7 +260,7 @@ export default function OperationsPaiementsPage() {
       >
         <form id="ops-pay-form" onSubmit={confirmPay} className="space-y-4">
           <p className="text-[12px] text-gic-muted">{t('pages.opsPayHint')}</p>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <BankAccountField value={payAccount} onChange={setPayAccount} />
             <Select label={`${t('fields.mode')} *`} value={payMode} onChange={(e) => setPayMode(e.target.value)}>
               {PURCHASE_PAYMENT_MODES.map((mode) => (
@@ -268,6 +268,7 @@ export default function OperationsPaiementsPage() {
               ))}
             </Select>
             <Input label={t('fields.date')} type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} />
+            <Input label={t('fields.operationNo')} value={payOperationNo} onChange={(e) => setPayOperationNo(e.target.value)} />
           </div>
           <div className="space-y-3">
             {payRows.map((row) => (
@@ -287,12 +288,17 @@ export default function OperationsPaiementsPage() {
                   required
                 />
                 <Input
+                  label={t('fields.operationNo')}
+                  value={row.operationNo}
+                  onChange={(e) => patchPay(row.id, { operationNo: e.target.value })}
+                />
+                <Input
                   label={t('pages.opsInvoiceNo')}
                   value={row.invoiceNo}
                   onChange={(e) => patchPay(row.id, { invoiceNo: e.target.value })}
                 />
                 <label className="sm:col-span-2 block">
-                  <span className="mb-1 block text-[11px] font-medium text-gic-muted">{t('pages.opsInvoice')} *</span>
+                  <span className="mb-1 block text-[11px] font-medium text-gic-muted">{t('pages.opsInvoice')}</span>
                   {row.invoiced ? (
                     <span className="text-[12px] text-gic-emerald">{t('pages.opsInvoice')}</span>
                   ) : (
@@ -307,6 +313,9 @@ export default function OperationsPaiementsPage() {
               </div>
             ))}
           </div>
+          <p className="text-[13px] font-medium">
+            {t('common.total')} : {formatMad(payRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0))}
+          </p>
           {payError && <p className="text-[12px] text-gic-coral">{payError}</p>}
         </form>
       </Modal>

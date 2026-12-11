@@ -1508,9 +1508,27 @@ html[dir="rtl"] .shell-dropdown-right {
   cursor: default;
 }
 
+.mac-select-option-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  white-space: normal;
+}
+
+.mac-select-option-detail {
+  font-size: 10px;
+  line-height: 1.3;
+  color: #86868b;
+}
+
+.mac-select-option:hover .mac-select-option-detail {
+  color: rgba(255, 255, 255, 0.86);
+}
+
 .mac-select-option {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
   width: 100%;
@@ -2383,6 +2401,8 @@ button.mac-avatar img {
     0 0.5px 0 rgba(0, 0, 0, 0.04),
     0 12px 32px rgba(0, 0, 0, 0.16);
   z-index: 100;
+  max-height: min(70vh, 480px);
+  overflow-y: auto;
 }
 
 .mac-filter-menu-section {
@@ -7182,6 +7202,15 @@ td.mac-td-select {
   color: #6b7280;
 }
 .purchase-step-selected { box-shadow: inset 0 0 0 1.5px currentColor; }
+.purchase-step-check {
+  width: 14px;
+  height: 14px;
+  margin: 0 0 0 2px;
+  accent-color: #34c759;
+  cursor: pointer;
+  flex: none;
+}
+.purchase-step-check:disabled { cursor: default; }
 .purchase-step-num {
   display: inline-flex;
   align-items: center;
@@ -7219,3 +7248,140 @@ td.mac-td-select {
   padding: 5px 0;
 }
 .purchase-bar-row + .purchase-bar-row { border-top: 1px solid rgba(0, 0, 0, 0.05); }
+
+.rdv-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+  align-items: start;
+}
+.rdv-cal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 10px;
+}
+.rdv-cal-nav { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rdv-cal-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  text-transform: capitalize;
+}
+.rdv-cal-arrow, .rdv-cal-today, .rdv-day-add {
+  border: 0;
+  background: rgba(0, 0, 0, 0.04);
+  color: var(--color-gic-ink);
+  cursor: pointer;
+}
+.rdv-cal-arrow, .rdv-cal-today {
+  height: 30px;
+  border-radius: 999px;
+}
+.rdv-cal-arrow { width: 30px; display: grid; place-items: center; }
+.rdv-cal-today { padding: 0 12px; font-size: 12px; font-weight: 600; }
+.rdv-cal-arrow:hover, .rdv-cal-today:hover, .rdv-day-add:hover { background: rgba(0, 122, 255, 0.12); color: #007aff; }
+.rdv-cal { padding: 0 10px 12px; }
+.rdv-cal-week, .rdv-cal-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.rdv-cal-weekday {
+  padding: 6px 4px 8px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--color-gic-muted);
+  text-transform: capitalize;
+}
+.rdv-day {
+  min-height: 112px;
+  margin: 2px;
+  padding: 6px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid transparent;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rdv-day:hover { background: #f7f8fa; }
+.rdv-day.is-outside { opacity: 0.42; }
+.rdv-day.is-selected { border-color: #007aff; background: #f3f8ff; }
+.rdv-day-head { display: flex; align-items: center; justify-content: space-between; }
+.rdv-day-num {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.rdv-day.is-today .rdv-day-num { background: #007aff; color: #fff; }
+.rdv-day-add {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+}
+.rdv-day:hover .rdv-day-add, .rdv-day.is-selected .rdv-day-add { opacity: 1; }
+.rdv-day-items { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.rdv-pill {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+  border: 0;
+  border-radius: 7px;
+  padding: 2px 6px;
+  background: #ececf1;
+  color: #1d1d1f;
+  font-size: 11px;
+  cursor: pointer;
+}
+.rdv-pill span { font-weight: 700; margin-inline-end: 4px; }
+.rdv-pill.is-notify { background: #e8f2ff; color: #0058c2; }
+.rdv-pill.is-whatsapp.is-notify { background: #e8f9ed; color: #157a32; }
+.rdv-more { font-size: 10px; font-weight: 650; color: #007aff; padding-left: 4px; }
+.rdv-agenda-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.rdv-agenda-kicker { margin: 0; font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--color-gic-muted); }
+.rdv-agenda-title { margin: 2px 0 0; font-size: 16px; font-weight: 650; text-transform: capitalize; }
+.rdv-agenda-empty { margin: 8px 0 0; font-size: 12px; color: var(--color-gic-muted); }
+.rdv-agenda-list { display: flex; flex-direction: column; gap: 8px; }
+.rdv-agenda-item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px;
+  border-radius: 12px;
+  background: #f5f5f7;
+}
+.rdv-agenda-time { font-size: 13px; font-weight: 700; color: #007aff; min-width: 42px; }
+.rdv-agenda-name { margin: 0; font-size: 13px; font-weight: 650; }
+.rdv-agenda-meta { margin: 2px 0 0; font-size: 11px; color: var(--color-gic-muted); }
+.rdv-cal-tools, .rdv-view, .rdv-filters, .rdv-kpis { display: flex; align-items: center; gap: 8px; }
+.rdv-cal-toolbar { flex-wrap: wrap; }
+.rdv-view { padding: 2px; border-radius: 999px; background: rgba(0, 0, 0, 0.04); }
+.rdv-view button { border: 0; background: transparent; border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.rdv-view button.is-on { background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+.rdv-filters { padding: 0 16px 8px; }
+.rdv-filters .mac-search, .rdv-filters label { flex: 1; min-width: 160px; }
+.rdv-kpis { gap: 14px; padding: 0 16px 10px; font-size: 12px; color: var(--color-gic-muted); }
+.rdv-kpis strong { color: var(--color-gic-ink); font-size: 14px; }
+.rdv-pill.is-done { background: #e8f9ed; color: #157a32; }
+.rdv-pill.is-cancel { background: #f2f2f4; color: #86868b; text-decoration: line-through; }
+.rdv-cal.is-week .rdv-day { min-height: 168px; }
+.rdv-cal.is-day .rdv-cal-week { display: none; }
+.rdv-cal.is-day .rdv-cal-days { grid-template-columns: 1fr; }
+.rdv-cal.is-day .rdv-day { min-height: 280px; }
+@media (max-width: 980px) {
+  .rdv-layout { grid-template-columns: 1fr; }
+  .rdv-day { min-height: 84px; }
+  .rdv-pill { font-size: 10px; }
+  .rdv-day-add { opacity: 1; }
+}

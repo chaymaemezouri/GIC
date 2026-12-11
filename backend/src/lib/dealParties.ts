@@ -188,7 +188,7 @@ export async function attachCoClients<T extends { id: string }>(table: DealTable
   const clients = ids.length
     ? await prisma.client.findMany({
         where: { id: { in: ids } },
-        select: { id: true, reference: true, firstName: true, lastName: true, phone1: true, phone2: true },
+        select: { id: true, reference: true, firstName: true, lastName: true, phone1: true, phone2: true, email: true, identityNumber: true, address: true },
       })
     : [];
   const byId = new Map(clients.map((client) => [client.id, client]));

@@ -41,23 +41,29 @@ function mapRow(row: Record<string, unknown>): EntrepriseRow {
   };
 }
 
+function workspaceClause() {
+  return `IFNULL(workspaceId, 'demo') = ?`;
+}
+
 export async function listEntreprises(q = '', active = '') {
   const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
     `SELECT * FROM Entreprise
-     WHERE (? = '' OR companyName LIKE '%' || ? || '%' OR reference LIKE '%' || ? || '%' OR IFNULL(phone,'') LIKE '%' || ? || '%'
+     WHERE ${workspaceClause()}
+       AND (? = '' OR companyName LIKE '%' || ? || '%' OR reference LIKE '%' || ? || '%' OR IFNULL(phone,'') LIKE '%' || ? || '%'
             OR IFNULL(email,'') LIKE '%' || ? || '%' OR IFNULL(ice,'') LIKE '%' || ? || '%'
             OR IFNULL(address,'') LIKE '%' || ? || '%' OR IFNULL(bankName,'') LIKE '%' || ? || '%')
        AND (? = '' OR isActive = CASE WHEN ? = 'false' THEN 0 ELSE 1 END)
      ORDER BY companyName COLLATE NOCASE ASC`,
-    q, q, q, q, q, q, q, q, active, active,
+    getWorkspaceId(), q, q, q, q, q, q, q, q, active, active,
   );
   return rows.map(mapRow);
 }
 
 export async function getEntreprise(id: string) {
   const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
-    `SELECT * FROM Entreprise WHERE id = ? LIMIT 1`,
+    `SELECT * FROM Entreprise WHERE id = ? AND ${workspaceClause()} LIMIT 1`,
     id,
+    getWorkspaceId(),
   );
   return rows[0] ? mapRow(rows[0]) : null;
 }
@@ -75,8 +81,9 @@ export async function createEntreprise(data: {
   const parsedIce = parseIce(data.ice, false);
   if (parsedIce.error) throw new IceError(parsedIce.error);
   const existing = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
-    `SELECT * FROM Entreprise WHERE lower(companyName) = lower(?) LIMIT 1`,
+    `SELECT * FROM Entreprise WHERE lower(companyName) = lower(?) AND ${workspaceClause()} LIMIT 1`,
     data.companyName,
+    getWorkspaceId(),
   );
   if (existing[0]) return mapRow(existing[0]);
   await assertPhoneWrite(prisma, {
@@ -95,9 +102,10 @@ export async function createEntreprise(data: {
   const reference = await nextReference('ENT');
   const now = new Date().toISOString();
   await prisma.$executeRawUnsafe(
-    `INSERT INTO Entreprise (id, reference, companyName, phone, email, address, ice, bankName, rib, remark, isActive, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    `INSERT INTO Entreprise (id, workspaceId, reference, companyName, phone, email, address, ice, bankName, rib, remark, isActive, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
     id,
+    getWorkspaceId(),
     reference,
     data.companyName,
     data.phone || null,
@@ -151,7 +159,7 @@ export async function updateEntreprise(id: string, data: Partial<{
   const patch = Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined));
   const next = { ...current, ...patch, updatedAt: new Date() };
   await prisma.$executeRawUnsafe(
-    `UPDATE Entreprise SET companyName = ?, phone = ?, email = ?, address = ?, ice = ?, bankName = ?, rib = ?, remark = ?, isActive = ?, updatedAt = ? WHERE id = ?`,
+    `UPDATE Entreprise SET companyName = ?, phone = ?, email = ?, address = ?, ice = ?, bankName = ?, rib = ?, remark = ?, isActive = ?, updatedAt = ? WHERE id = ? AND ${workspaceClause()}`,
     next.companyName,
     next.phone,
     next.email,
@@ -163,12 +171,13 @@ export async function updateEntreprise(id: string, data: Partial<{
     next.isActive ? 1 : 0,
     next.updatedAt.toISOString(),
     id,
+    getWorkspaceId(),
   );
   return getEntreprise(id);
 }
 
 export async function deleteEntreprise(id: string) {
-  await prisma.$executeRawUnsafe(`DELETE FROM Entreprise WHERE id = ?`, id);
+  await prisma.$executeRawUnsafe(`DELETE FROM Entreprise WHERE id = ? AND ${workspaceClause()}`, id, getWorkspaceId());
 }
 
 export function engagementIsFinished(status: string | null | undefined, progressPct: number | null | undefined) {

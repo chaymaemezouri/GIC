@@ -34,6 +34,8 @@ const FleetDashboardPage = lazy(() => import('./pages/engins/FleetDashboardPage'
 const MaterielStockPage = lazy(() => import('./pages/engins/MaterielStockPage'));
 const FleetLayout = lazy(() => import('./components/engins/FleetLayout'));
 const DocumentsPage = lazy(() => import('./pages/DocumentsPage'));
+const ImpressionsPage = lazy(() => import('./pages/ImpressionsPage'));
+const RendezVousPage = lazy(() => import('./pages/RendezVousPage'));
 const ArchivesPage = lazy(() => import('./pages/ArchivesPage'));
 const DocumentDetailPage = lazy(() => import('./pages/DocumentDetailPage'));
 const ArchiveDetailPage = lazy(() => import('./pages/ArchiveDetailPage'));
@@ -204,6 +206,8 @@ export default function App() {
               </Route>
               <Route path="engins/:id" element={<EnginDetailPage />} />
               <Route path="documents" element={<DocumentsPage />} />
+              <Route path="rendez-vous" element={<RendezVousPage />} />
+              <Route path="impressions" element={<ImpressionsPage />} />
               <Route path="archives" element={<ArchivesPage />} />
               <Route path="documents/:id" element={<DocumentDetailPage />} />
               <Route path="archives/:id" element={<ArchiveDetailPage />} />

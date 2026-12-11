@@ -30,6 +30,7 @@ type Agent = {
   email?: string;
   phone1?: string;
   phone2?: string;
+  address?: string | null;
   isActive?: boolean;
   _count?: { clients: number };
 };
@@ -178,16 +179,18 @@ export default function AgentsPage() {
     try {
       let res: { created: number; skipped: number; errors: string[]; duplicates?: ImportDuplicateItem[] };
       if (importMode === 'xlsx') {
-        if (!importFile) return;
+        if (!importFile) {
+          setImportResult(t('msg.importFileRequired'));
+          return;
+        }
         const fd = new FormData();
         fd.append('file', importFile);
         res = await uploadForm('/agents/import/xlsx', fd);
-        setImportFile(null);
       } else {
         res = await api('/agents/import/csv', { method: 'POST', body: JSON.stringify({ csv: importCsv }) });
         setImportCsv('');
       }
-      const detail = (res.errors || []).slice(0, 3).join(' · ');
+      const detail = (res.errors || []).join(' · ');
       setImportResult(`${t('msg.createdSkipped', { created: res.created, skipped: res.skipped })}${detail ? ` — ${detail}` : ''}`);
       setDuplicates(res.duplicates || []);
       if (res.errors?.length) await alertCinDuplicateLines(res.errors);
@@ -231,8 +234,9 @@ export default function AgentsPage() {
         { label: t('columns.ref'), value: (a) => a.reference },
         { label: t('columns.agent'), value: (a) => `${a.firstName} ${a.lastName}` },
         { label: t('columns.email'), value: (a) => a.email },
-        { label: t('fields.phone1'), value: (a) => a.phone1, optional: true },
-        { label: t('fields.phone2'), value: (a) => a.phone2, optional: true },
+        { label: t('fields.phone1'), value: (a) => a.phone1 },
+        { label: t('fields.phone2'), value: (a) => a.phone2 },
+        { label: t('fields.address'), value: (a) => a.address },
         { label: t('columns.clients'), value: (a) => a._count?.clients ?? 0, align: 'right' },
         { label: t('columns.status'), value: (a) => (a.isActive === false ? t('status.inactive') : t('status.active')) },
       ],

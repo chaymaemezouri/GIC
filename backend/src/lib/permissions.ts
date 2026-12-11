@@ -154,6 +154,7 @@ const PATH_RULES: { prefix: string; module: PermissionModule }[] = [
   { prefix: '/maintenance', module: 'logistique' },
   { prefix: '/missions', module: 'logistique' },
   { prefix: '/documents', module: 'documents' },
+  { prefix: '/rendez-vous', module: 'documents' },
   { prefix: '/archives', module: 'documents' },
   { prefix: '/notifications', module: 'notifications' },
   { prefix: '/parametres', module: 'shared' },
@@ -191,6 +192,7 @@ export const NAV_ROUTE_PATHS = [
   '/utilisateurs',
   '/audit',
   '/documents',
+  '/rendez-vous',
   '/notifications',
 ] as const;
 
