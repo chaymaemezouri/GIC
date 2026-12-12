@@ -1871,11 +1871,11 @@ html[dir="rtl"] .shell-dropdown-right {
   text-align: left;
   padding: 10px 4px;
   font-size: 11px;
-  font-weight: 500;
-  color: #86868b;
+  font-weight: 600;
+  color: #6e6e73;
   letter-spacing: -0.01em;
-  background: rgba(0, 0, 0, 0.015);
-  border-bottom: 0.5px solid rgba(60, 60, 67, 0.12);
+  background: #f6f7f9;
+  border-bottom: 1px solid #e6e6eb;
 }
 
 .mac-table thead th.mac-th-actions,
@@ -1934,8 +1934,8 @@ html[dir="rtl"] .shell-dropdown-right {
   transition: background 0.12s;
 }
 
-.mac-table tbody tr:hover {
-  background: rgba(0, 0, 0, 0.025);
+.mac-table tbody tr:hover td {
+  background: #f3f7fd;
 }
 
 .mac-table tbody tr.purchase-row-rejected td {
@@ -7487,21 +7487,70 @@ td.mac-td-select {
   gap: 10px;
   align-items: flex-start;
   padding: 10px;
-  border-radius: 12px;
-  background: #f5f5f7;
+  border-radius: 10px;
+  background: #fff;
+  border: 1px solid #ececf0;
 }
+.rdv-agenda-item:hover { background: #f3f7fd; }
 .rdv-agenda-time { font-size: 13px; font-weight: 700; color: #007aff; min-width: 42px; }
 .rdv-agenda-name { margin: 0; font-size: 13px; font-weight: 650; }
 .rdv-agenda-meta { margin: 2px 0 0; font-size: 11px; color: var(--color-gic-muted); }
-.rdv-cal-tools, .rdv-view, .rdv-filters, .rdv-kpis { display: flex; align-items: center; gap: 8px; }
+.rdv-cal-tools, .rdv-view { display: flex; align-items: center; gap: 8px; }
 .rdv-cal-toolbar { flex-wrap: wrap; }
 .rdv-view { padding: 2px; border-radius: 999px; background: rgba(0, 0, 0, 0.04); }
 .rdv-view button { border: 0; background: transparent; border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
 .rdv-view button.is-on { background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
-.rdv-filters { padding: 0 16px 8px; }
-.rdv-filters .mac-search, .rdv-filters label { flex: 1; min-width: 160px; }
-.rdv-kpis { gap: 14px; padding: 0 16px 10px; font-size: 12px; color: var(--color-gic-muted); }
-.rdv-kpis strong { color: var(--color-gic-ink); font-size: 14px; }
+.rdv-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 16px;
+}
+.rdv-stat {
+  background: #fff;
+  border: 1px solid #ececf0;
+  border-top: 2px solid #007aff;
+  border-radius: 10px;
+  padding: 12px 14px 13px;
+}
+.rdv-stat strong {
+  display: block;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  color: #1d1d1f;
+  font-variant-numeric: tabular-nums;
+}
+.rdv-stat span {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #6e6e73;
+}
+.rdv-stat.is-week { border-top-color: #00c7be; }
+.rdv-stat.is-notify { border-top-color: #ff9500; }
+.rdv-filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 16px 14px;
+  padding: 10px;
+  background: #f6f7f9;
+  border: 1px solid #ececf0;
+  border-radius: 10px;
+}
+.rdv-filters .mac-search {
+  flex: 1 1 240px;
+  min-width: 0;
+  max-width: none;
+}
+.rdv-filters label {
+  flex: 0 1 220px;
+  min-width: 168px;
+  margin: 0;
+}
 .rdv-pill.is-done { background: #e8f9ed; color: #157a32; }
 .rdv-pill.is-cancel { background: #f2f2f4; color: #86868b; text-decoration: line-through; }
 .rdv-cal.is-week .rdv-day { min-height: 168px; }
@@ -7513,4 +7562,15 @@ td.mac-td-select {
   .rdv-day { min-height: 84px; }
   .rdv-pill { font-size: 10px; }
   .rdv-day-add { opacity: 1; }
+}
+@media (max-width: 640px) {
+  .rdv-stats { gap: 8px; }
+  .rdv-stat { padding: 10px 10px 11px; }
+  .rdv-stat strong { font-size: 18px; }
+  .rdv-stat span { font-size: 11px; }
+}
+@media (max-width: 480px) {
+  .rdv-filters { flex-wrap: wrap; }
+  .rdv-filters .mac-search,
+  .rdv-filters label { flex: 1 1 100%; min-width: 0; }
 }

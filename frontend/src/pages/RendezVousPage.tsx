@@ -374,7 +374,6 @@ export default function RendezVousPage() {
       <PageHeader
         mac
         title={t('appointments.title')}
-        subtitle={t('appointments.subtitle')}
         actions={(
           <>
             <Btn variant="secondary" icon={Printer} onClick={printAgenda}>{t('common.print')}</Btn>
@@ -382,6 +381,20 @@ export default function RendezVousPage() {
           </>
         )}
       />
+      <div className="rdv-stats">
+        <div className="rdv-stat">
+          <strong>{kpis.todayCount}</strong>
+          <span>{t('appointments.kpiToday')}</span>
+        </div>
+        <div className="rdv-stat is-week">
+          <strong>{kpis.weekCount}</strong>
+          <span>{t('appointments.kpiWeek')}</span>
+        </div>
+        <div className="rdv-stat is-notify">
+          <strong>{kpis.toNotify}</strong>
+          <span>{t('appointments.kpiNotify')}</span>
+        </div>
+      </div>
       <div className="rdv-layout">
         <Card padding={false}>
           <div className="rdv-cal-toolbar">
@@ -420,11 +433,6 @@ export default function RendezVousPage() {
               <option value="effectue">{t('appointments.status_effectue')}</option>
               <option value="annule">{t('appointments.status_annule')}</option>
             </Select>
-          </div>
-          <div className="rdv-kpis">
-            <span><strong>{kpis.todayCount}</strong> {t('appointments.kpiToday')}</span>
-            <span><strong>{kpis.weekCount}</strong> {t('appointments.kpiWeek')}</span>
-            <span><strong>{kpis.toNotify}</strong> {t('appointments.kpiNotify')}</span>
           </div>
           {loading ? (
             <p className="p-6 text-center text-[12px] text-gic-muted">{t('common.loading')}</p>

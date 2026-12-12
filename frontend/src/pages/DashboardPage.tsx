@@ -551,48 +551,35 @@ export default function DashboardPage() {
       </section>
 
       <section>
-        <SectionTitle>{t('dashboard.lastClients')}</SectionTitle>
         <Card padding={false}>
-          <table className="mac-table">
-            <thead>
-              <tr>
-                <th>{t('common.reference')}</th>
-                <th>{t('common.name')}</th>
-                <th className="hidden md:table-cell">{t('common.email')}</th>
-                <th>{t('common.type')}</th>
-                <th className="w-16" />
-              </tr>
-            </thead>
-            <tbody>
-              {loading && (
-                <tr><td colSpan={5} className="!text-center mac-table-muted !py-8">{t('common.loading')}</td></tr>
-              )}
-              {!loading && recentClients.length === 0 && (
-                <tr><td colSpan={5} className="!text-center mac-table-muted !py-8">{t('dashboard.noClients')}</td></tr>
-              )}
-              {recentClients.map((c) => (
-                <tr key={c.id}>
-                  <td>
-                    <Link to={`/clients/${c.id}`} className="mac-table-ref">{c.reference}</Link>
-                  </td>
-                  <td className="font-medium">{c.firstName} {c.lastName}</td>
-                  <td className="mac-table-muted hidden md:table-cell">{c.email || '—'}</td>
-                  <td>
-                    <ClientClassPills isBuyer={c.isBuyer} isProspect={c.isProspect} isTenant={c.isTenant} />
-                  </td>
-                  <td className="text-right">
-                    <Link to={`/clients/${c.id}`} className="mac-table-action">{t('common.sheet')}</Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="mac-panel-header">
+            <h3 className="mac-panel-title">{t('dashboard.lastClients')}</h3>
+            <Link to="/clients" className="mac-panel-action">{t('actions.open')}</Link>
+          </div>
+          {loading && <p className="text-[12px] text-gic-muted py-6 text-center">{t('common.loading')}</p>}
+          {!loading && recentClients.length === 0 && (
+            <p className="text-[12px] text-gic-muted py-6 text-center">{t('dashboard.noClients')}</p>
+          )}
+          {recentClients.map((c) => (
+            <Link key={c.id} to={`/clients/${c.id}`} className="mac-row" aria-label={t('common.sheet')}>
+              <div className="min-w-0">
+                <p className="mac-row-title truncate">{c.firstName} {c.lastName}</p>
+                <p className="mac-row-subtitle truncate">{[c.reference, c.email].filter(Boolean).join(' · ') || '—'}</p>
+              </div>
+              <div className="flex items-center gap-2.5 shrink-0">
+                <ClientClassPills isBuyer={c.isBuyer} isProspect={c.isProspect} isTenant={c.isTenant} />
+                <ChevronRight size={14} strokeWidth={2} className="mac-row-chevron" />
+              </div>
+            </Link>
+          ))}
         </Card>
       </section>
 
       <section>
-        <SectionTitle>{t('dashboard.otherToday')}</SectionTitle>
         <Card padding={false}>
+          <div className="mac-panel-header">
+            <h3 className="mac-panel-title">{t('dashboard.otherToday')}</h3>
+          </div>
           {loading && <p className="text-[12px] text-gic-muted py-6 text-center">{t('common.loading')}</p>}
           {!loading && todoItems.length === 0 && (
             <p className="text-[12px] text-gic-muted py-6 text-center">{t('dashboard.todayEmpty')}</p>

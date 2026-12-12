@@ -5,7 +5,7 @@ import { printPaymentReceipt, printPaymentsReceipt } from '../lib/printPayment';
 import { alertCinDuplicate, appAlert } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Plus, Trash2, Pencil, Printer, Save, X, FileText, ExternalLink, Mail, MessageCircle, CheckCircle2, TrendingUp, Wallet, Archive, ArchiveRestore, User, Phone, MapPin, Calendar, Hash, Briefcase, Users, CreditCard, ChevronRight, LayoutDashboard, Home, Building2, KeyRound, History } from 'lucide-react';
+import { Plus, Trash2, Pencil, Printer, Save, X, FileText, ExternalLink, Mail, MessageCircle, CheckCircle2, TrendingUp, Wallet, Archive, ArchiveRestore, User, Phone, MapPin, Calendar, Hash, Briefcase, Users, CreditCard, ChevronRight, Eye, LayoutDashboard, Home, Building2, KeyRound, History } from 'lucide-react';
 import { api, fetchAgentList, formatMad, formatDate, formatDateTime, uploadDocument, uploadForm } from '../lib/api';
 import {
   Btn, KpiCard, MacActionBtn, Modal, Select, StatusPill, TableWrap, Td, Th,
@@ -570,8 +570,8 @@ export default function ClientDetailPage() {
                           <Td mac className="text-gic-coral">{formatMad(tx.reste ?? 0)}</Td>
                           <Td mac><StatusPill status={tx.statut} quiet /></Td>
                           <Td mac className="mac-td-actions">
-                            <Link to={tx.link} className="mac-table-action inline-flex items-center gap-0.5">
-                              {t('common.view')} <ChevronRight size={12} />
+                            <Link to={tx.link} title={t('common.view')} aria-label={t('common.view')} className="mac-action-btn mac-action-btn-blue">
+                              <Eye size={14} strokeWidth={2.15} />
                             </Link>
                           </Td>
                         </tr>
@@ -695,16 +695,18 @@ export default function ClientDetailPage() {
                       <p className="text-[13px] font-medium text-gic-ink">{currentSale.reference}</p>
                       <p className="text-[12px] text-gic-muted">{currentSale.property?.name || '—'}</p>
                     </div>
-                    <StatusPill status={currentSale.status} quiet />
+                    <div className="flex items-center gap-2">
+                      <StatusPill status={currentSale.status} quiet />
+                      <Link to={`/ventes/${currentSale.id}`} title={t('actions.openFiche')} aria-label={t('actions.openFiche')} className="mac-action-btn mac-action-btn-blue">
+                        <Eye size={14} strokeWidth={2.15} />
+                      </Link>
+                    </div>
                   </div>
-                  <div className="grid sm:grid-cols-3 gap-3 text-[12px] mb-3">
+                  <div className="grid sm:grid-cols-3 gap-3 text-[12px]">
                     <div><p className="mac-info-label">{t('fields.netPrice')}</p><p className="mac-info-value">{formatMad(currentSale.netPrice)}</p></div>
                     <div><p className="mac-info-label">{t('columns.paid')}</p><p className="mac-info-value text-gic-emerald">{formatMad(currentSale.totalPaid)}</p></div>
                     <div><p className="mac-info-label">{t('fields.remaining')}</p><p className="mac-info-value text-gic-coral">{formatMad(currentSale.remaining)}</p></div>
                   </div>
-                  <Link to={`/ventes/${currentSale.id}`} className="mac-table-action inline-flex items-center gap-0.5">
-                    {t('actions.openFiche')} <ChevronRight size={12} />
-                  </Link>
                 </div>
               )}
               <TableWrap mac>
@@ -731,8 +733,8 @@ export default function ClientDetailPage() {
                       <Td mac className="text-gic-coral">{formatMad(s.remaining)}</Td>
                       <Td mac><StatusPill status={s.status} quiet /></Td>
                       <Td mac className="mac-td-actions">
-                        <Link to={`/ventes/${s.id}`} className="mac-table-action inline-flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
-                          {t('common.view')} <ChevronRight size={12} />
+                        <Link to={`/ventes/${s.id}`} title={t('common.view')} aria-label={t('common.view')} className="mac-action-btn mac-action-btn-blue" onClick={(e) => e.stopPropagation()}>
+                          <Eye size={14} strokeWidth={2.15} />
                         </Link>
                       </Td>
                     </tr>
@@ -763,16 +765,18 @@ export default function ClientDetailPage() {
                       <p className="text-[13px] font-medium text-gic-ink">{currentRental.reference}</p>
                       <p className="text-[12px] text-gic-muted">{currentRental.property?.name || '—'}</p>
                     </div>
-                    <StatusPill status={currentRental.status} quiet />
+                    <div className="flex items-center gap-2">
+                      <StatusPill status={currentRental.status} quiet />
+                      <Link to={`/locations/${currentRental.id}`} title={t('actions.openFiche')} aria-label={t('actions.openFiche')} className="mac-action-btn mac-action-btn-blue">
+                        <Eye size={14} strokeWidth={2.15} />
+                      </Link>
+                    </div>
                   </div>
-                  <div className="grid sm:grid-cols-3 gap-3 text-[12px] mb-3">
+                  <div className="grid sm:grid-cols-3 gap-3 text-[12px]">
                     <div><p className="mac-info-label">{t('rental.monthlyAmount')}</p><p className="mac-info-value">{formatMad(currentRental.monthlyRent)}</p></div>
                     <div><p className="mac-info-label">{t('columns.paid')}</p><p className="mac-info-value text-gic-emerald">{formatMad(currentRental.totalPaid)}</p></div>
                     <div><p className="mac-info-label">{t('fields.remaining')}</p><p className="mac-info-value text-gic-coral">{formatMad(currentRental.remaining)}</p></div>
                   </div>
-                  <Link to={`/locations/${currentRental.id}`} className="mac-table-action inline-flex items-center gap-0.5">
-                    {t('actions.openFiche')} <ChevronRight size={12} />
-                  </Link>
                 </div>
               )}
               <TableWrap mac>
@@ -799,8 +803,8 @@ export default function ClientDetailPage() {
                       <Td mac className="text-gic-coral">{formatMad(r.remaining)}</Td>
                       <Td mac><StatusPill status={r.status} quiet /></Td>
                       <Td mac className="mac-td-actions">
-                        <Link to={`/locations/${r.id}`} className="mac-table-action inline-flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
-                          {t('common.view')} <ChevronRight size={12} />
+                        <Link to={`/locations/${r.id}`} title={t('common.view')} aria-label={t('common.view')} className="mac-action-btn mac-action-btn-blue" onClick={(e) => e.stopPropagation()}>
+                          <Eye size={14} strokeWidth={2.15} />
                         </Link>
                       </Td>
                     </tr>
@@ -862,8 +866,8 @@ export default function ClientDetailPage() {
                     <Td mac className="text-gic-coral">{p.remaining != null && p.remaining > 0 ? formatMad(p.remaining) : '—'}</Td>
                     <Td mac><StatusPill status={p.saleStatus || p.status} quiet /></Td>
                     <Td mac className="mac-td-actions" onClick={(e) => e.stopPropagation()}>
-                      <Link to={`/biens/${p.id}`} className="mac-table-action inline-flex items-center gap-0.5">
-                        {t('actions.openFiche')} <ChevronRight size={12} />
+                      <Link to={`/biens/${p.id}`} title={t('actions.openFiche')} aria-label={t('actions.openFiche')} className="mac-action-btn mac-action-btn-blue">
+                        <Eye size={14} strokeWidth={2.15} />
                       </Link>
                     </Td>
                   </tr>
@@ -1004,7 +1008,9 @@ export default function ClientDetailPage() {
                     <p className="mac-row-subtitle">{m.identityNumber || '—'}</p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <Link to={`/mandants/${m.id}`} className="mac-table-action">{t('actions.openFiche')}</Link>
+                    <Link to={`/mandants/${m.id}`} title={t('actions.openFiche')} aria-label={t('actions.openFiche')} className="mac-action-btn mac-action-btn-blue">
+                      <Eye size={14} strokeWidth={2.15} />
+                    </Link>
                     <MacActionBtn icon={Trash2} tone="red" title={t('common.remove')} onClick={() => unlinkMandant(m.id)} />
                   </div>
                 </div>
