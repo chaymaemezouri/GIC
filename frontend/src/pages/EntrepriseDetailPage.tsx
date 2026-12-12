@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Building2, Hash, Mail, MapPin, Pencil, Phone, Printer, Trash2, Wallet } from 'lucide-react';
 import { api, formatMad } from '../lib/api';
+import { BankAccountField } from '../components/BankAccountField';
 import { printRows } from '../lib/listPrint';
 import { appAlert, appConfirm } from '../lib/dialog';
 import {
-  Btn, Card, Input, KpiCard, MacActionBtn, Modal, PageBackLink, TableWrap, Td, Textarea, Th,
+  Btn, Card, Input, KpiCard, MacActionBtn, Modal, PageBackLink, Select, TableWrap, Td, Textarea, Th,
 } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import {
@@ -47,6 +48,18 @@ export default function EntrepriseDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [form, setForm] = useState(emptyForm());
   const [detail, setDetail] = useState<Subcontractor | null>(null);
+  const [payOpen, setPayOpen] = useState(false);
+  const [payBusy, setPayBusy] = useState(false);
+  const [payForm, setPayForm] = useState({
+    subId: '',
+    amount: '',
+    date: '',
+    kind: 'avance',
+    paymentMode: 'especes',
+    reference: '',
+    cashAccountId: '',
+    phaseLabel: '',
+  });
 
   function load() {
     if (!id) return;
@@ -123,6 +136,65 @@ export default function EntrepriseDetailPage() {
       load();
     } catch (err) {
       await appAlert(err instanceof Error ? err.message : t('common.error'));
+    }
+  }
+
+  function resteOf(sub: Subcontractor) {
+    return Math.round(Math.max(0, Number(sub.amount || 0) - Number(sub.paidAmount || 0)) * 100) / 100;
+  }
+
+  function openCompanyPayment() {
+    const list = item?.subcontractors || [];
+    const first = list.find((row) => resteOf(row) > 0) || list[0];
+    setPayForm({
+      subId: first?.id || '',
+      amount: '',
+      date: '',
+      kind: 'avance',
+      paymentMode: 'especes',
+      reference: '',
+      cashAccountId: '',
+      phaseLabel: first?.follows?.[0]?.label || first?.phaseLabel || '',
+    });
+    setPayOpen(true);
+  }
+
+  function pickContract(subId: string) {
+    const sub = (item?.subcontractors || []).find((row) => row.id === subId);
+    setPayForm((current) => ({
+      ...current,
+      subId,
+      phaseLabel: sub?.follows?.[0]?.label || sub?.phaseLabel || '',
+      amount: current.kind === 'solde' && sub ? String(resteOf(sub) || '') : current.amount,
+    }));
+  }
+
+  async function submitCompanyPayment(e: React.FormEvent) {
+    e.preventDefault();
+    const sub = (item?.subcontractors || []).find((row) => row.id === payForm.subId);
+    const chantierId = sub?.chantierId || sub?.chantier?.id;
+    const amount = payForm.kind === 'solde' && sub ? resteOf(sub) : Number(payForm.amount);
+    if (!sub || !chantierId || !(amount > 0) || !payForm.date || !payForm.cashAccountId) return;
+    setPayBusy(true);
+    try {
+      await api(`/chantiers/${chantierId}/subcontractors/${sub.id}/payments`, {
+        method: 'POST',
+        body: JSON.stringify({
+          amount,
+          date: payForm.date,
+          kind: payForm.kind,
+          paymentMode: payForm.paymentMode,
+          reference: payForm.reference.trim(),
+          cashAccountId: payForm.cashAccountId,
+          phaseLabel: payForm.phaseLabel || null,
+        }),
+      });
+      setPayOpen(false);
+      load();
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    } finally {
+      setPayBusy(false);
     }
   }
 
@@ -286,6 +358,7 @@ export default function EntrepriseDetailPage() {
             rows={payRows}
             showContract
             onChanged={() => load()}
+            onAdd={rows.length ? openCompanyPayment : undefined}
           />
         )}
 
@@ -437,6 +510,95 @@ export default function EntrepriseDetailPage() {
           <Input label={t('fields.address')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
           <Textarea label={t('fields.remark')} value={form.remark} onChange={(e) => setForm({ ...form, remark: e.target.value })} />
         </form>
+      </Modal>
+
+      <Modal
+        open={payOpen}
+        title={t('detail.stAddPayment')}
+        onClose={() => { if (!payBusy) setPayOpen(false); }}
+        footer={(
+          <>
+            <Btn variant="secondary" onClick={() => setPayOpen(false)} disabled={payBusy}>{t('common.cancel')}</Btn>
+            <Btn form="ent-pay-form" type="submit" disabled={payBusy || !payForm.cashAccountId || !payForm.date}>{t('detail.stAddPayment')}</Btn>
+          </>
+        )}
+      >
+        {(() => {
+          const paySub = (item.subcontractors || []).find((row) => row.id === payForm.subId) || null;
+          const payReste = paySub ? resteOf(paySub) : 0;
+          const payPhases = (paySub?.follows || []).map((row) => row.label).filter(Boolean);
+          return (
+            <form id="ent-pay-form" onSubmit={submitCompanyPayment} className="grid gap-3 sm:grid-cols-2">
+              <p className="sm:col-span-2 text-[12px] text-gic-muted">{t('detail.stPayHint')}</p>
+              <div className="sm:col-span-2">
+                <Select
+                  label={`${t('detail.stPayContract')} *`}
+                  required
+                  value={payForm.subId}
+                  onChange={(e) => pickContract(e.target.value)}
+                >
+                  <option value="">{t('detail.stNone')}</option>
+                  {(item.subcontractors || []).map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {(row.chantier?.name || '—')} — {stScopeLine(row, t('msg.wholeSite'), t('detail.subcontractWhole'))}
+                    </option>
+                  ))}
+                </Select>
+                {paySub && (
+                  <p className="mt-1 text-[11px] text-gic-muted">{t('detail.stAmountDue')} · {formatMad(payReste)}</p>
+                )}
+              </div>
+              <BankAccountField value={payForm.cashAccountId} onChange={(cashAccountId) => setPayForm({ ...payForm, cashAccountId })} />
+              <Input
+                label={`${t('fields.amount')} *`}
+                type="number"
+                min="0.01"
+                step="0.01"
+                max={payReste > 0 ? payReste : undefined}
+                required
+                readOnly={payForm.kind === 'solde'}
+                value={payForm.kind === 'solde' ? String(payReste || '') : payForm.amount}
+                onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })}
+              />
+              <Input
+                label={`${t('fields.paymentDate')} *`}
+                type="date"
+                required
+                value={payForm.date}
+                onChange={(e) => setPayForm({ ...payForm, date: e.target.value })}
+              />
+              <Select label={t('fields.mode')} value={payForm.paymentMode} onChange={(e) => setPayForm({ ...payForm, paymentMode: e.target.value })}>
+                <option value="especes">{t('fields.modeCash')}</option>
+                <option value="virement">{t('fields.modeTransfer')}</option>
+                <option value="cheque">{t('fields.modeCheck')}</option>
+                <option value="versement">{t('fields.modeVersement')}</option>
+                <option value="carte">{t('fields.modeCard')}</option>
+              </Select>
+              <Select
+                label={t('detail.stPayKind')}
+                value={payForm.kind}
+                onChange={(e) => {
+                  const kind = e.target.value;
+                  setPayForm({
+                    ...payForm,
+                    kind,
+                    amount: kind === 'solde' ? String(payReste || '') : (payForm.kind === 'solde' ? '' : payForm.amount),
+                  });
+                }}
+              >
+                <option value="avance">{t('columns.advance')}</option>
+                <option value="situation">{t('detail.stKindSituation')}</option>
+                <option value="solde">{t('detail.stKindTotal')}</option>
+              </Select>
+              {payPhases.length > 1 && (
+                <Select label={t('detail.stPhaseOn')} value={payForm.phaseLabel} onChange={(e) => setPayForm({ ...payForm, phaseLabel: e.target.value })}>
+                  {payPhases.map((label) => <option key={label} value={label}>{label}</option>)}
+                </Select>
+              )}
+              <Input label={t('fields.operationNo')} value={payForm.reference} onChange={(e) => setPayForm({ ...payForm, reference: e.target.value })} />
+            </form>
+          );
+        })()}
       </Modal>
     </div>
   );

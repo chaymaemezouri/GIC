@@ -1,7 +1,7 @@
 import { appAlert, appConfirm } from '../lib/dialog';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Building2, ChevronLeft, ChevronRight, Pencil, Plus, Printer, Trash2 } from 'lucide-react';
+import { Building2, ChevronLeft, ChevronRight, Eye, Pencil, Plus, Printer, Trash2 } from 'lucide-react';
 import { api, formatDate, formatMad } from '../lib/api';
 import { printRows } from '../lib/listPrint';
 import { BankAccountField } from './BankAccountField';
@@ -90,15 +90,30 @@ export function SubcontractPaymentsTable({
   rows,
   showContract = false,
   onChanged,
+  onAdd,
 }: {
   rows: StPayRow[];
   showContract?: boolean;
   onChanged: (next: Subcontractor) => void;
+  onAdd?: () => void;
 }) {
   const { t } = useI18n();
   const [edit, setEdit] = useState<StPayRow | null>(null);
+  const [view, setView] = useState<StPayRow | null>(null);
+  const [accounts, setAccounts] = useState<{ id: string; name: string }[]>([]);
   const [form, setForm] = useState({ amount: '', date: '', kind: 'avance', paymentMode: 'virement', reference: '', cashAccountId: '' });
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api<{ id: string; name: string }[]>('/finance/accounts')
+      .then((rows) => setAccounts(Array.isArray(rows) ? rows : []))
+      .catch(() => setAccounts([]));
+  }, []);
+
+  function accountName(id?: string | null) {
+    if (!id) return '—';
+    return accounts.find((row) => row.id === id)?.name || '—';
+  }
 
   function openEdit(pay: StPayRow) {
     setEdit(pay);
@@ -123,6 +138,7 @@ export function SubcontractPaymentsTable({
         { label: t('detail.stPayKind'), value: () => payKindLabel(pay.kind, t) },
         { label: t('fields.mode'), value: () => payModeLabel(pay.paymentMode, t) },
         { label: t('fields.operationNo'), value: () => pay.reference || '' },
+        { label: t('fields.bankAccount'), value: () => accountName(pay.cashAccountId) },
         { label: t('fields.amount'), value: () => formatMad(pay.amount), align: 'right' as const },
       ],
       rows: [pay],
@@ -139,6 +155,7 @@ export function SubcontractPaymentsTable({
         { label: t('detail.stPayKind'), value: (pay: StPayRow) => payKindLabel(pay.kind, t) },
         { label: t('fields.mode'), value: (pay: StPayRow) => payModeLabel(pay.paymentMode, t) },
         { label: t('fields.operationNo'), value: (pay: StPayRow) => pay.reference || '' },
+        { label: t('fields.bankAccount'), value: (pay: StPayRow) => accountName(pay.cashAccountId) },
         { label: t('fields.amount'), value: (pay: StPayRow) => formatMad(pay.amount), align: 'right' as const },
       ],
       rows,
@@ -186,9 +203,14 @@ export function SubcontractPaymentsTable({
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <p className="text-[12px] font-semibold text-gic-ink">{t('detail.paymentsTitle')}</p>
-        {rows.length > 0 && (
-          <MacActionBtn icon={Printer} tone="gray" title={t('common.print')} onClick={printAll} />
-        )}
+        <div className="flex items-center gap-2">
+          {onAdd && (
+            <Btn size="sm" icon={Plus} onClick={onAdd}>{t('detail.stAddPayment')}</Btn>
+          )}
+          {rows.length > 0 && (
+            <MacActionBtn icon={Printer} tone="gray" title={t('common.print')} onClick={printAll} />
+          )}
+        </div>
       </div>
       {rows.length === 0 ? (
         <p className="text-[12px] text-gic-muted">{t('detail.stNoAdvanceYet')}</p>
@@ -201,6 +223,7 @@ export function SubcontractPaymentsTable({
               <Th mac>{t('detail.stPayKind')}</Th>
               <Th mac>{t('fields.mode')}</Th>
               <Th mac>{t('fields.operationNo')}</Th>
+              <Th mac>{t('fields.bankAccount')}</Th>
               <Th mac>{t('fields.amount')}</Th>
               <Th mac className="mac-th-actions" aria-label={t('common.actions')} />
             </tr>
@@ -218,9 +241,11 @@ export function SubcontractPaymentsTable({
                 <Td mac>{payKindLabel(pay.kind, t)}</Td>
                 <Td mac>{payModeLabel(pay.paymentMode, t)}</Td>
                 <Td mac className="mac-table-muted">{pay.reference || '—'}</Td>
+                <Td mac className="mac-table-muted">{accountName(pay.cashAccountId)}</Td>
                 <Td mac className="font-medium">{formatMad(pay.amount)}</Td>
                 <Td mac className="mac-td-actions">
                   <div className="mac-actions">
+                    <MacActionBtn icon={Eye} tone="blue" title={t('detail.stPayView')} onClick={() => setView(pay)} />
                     <MacActionBtn icon={Printer} tone="gray" title={t('common.print')} onClick={() => printPayment(pay)} />
                     <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => openEdit(pay)} />
                     <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => { void remove(pay); }} />
@@ -231,6 +256,50 @@ export function SubcontractPaymentsTable({
           </tbody>
         </TableWrap>
       )}
+      <Modal
+        open={!!view}
+        title={t('detail.stPayView')}
+        onClose={() => setView(null)}
+        footer={(
+          <>
+            <Btn variant="secondary" onClick={() => setView(null)}>{t('common.close')}</Btn>
+            <Btn variant="secondary" icon={Printer} onClick={() => { if (view) printPayment(view); }}>{t('common.print')}</Btn>
+            <Btn
+              variant="secondary"
+              icon={Pencil}
+              onClick={() => {
+                if (!view) return;
+                const pay = view;
+                setView(null);
+                openEdit(pay);
+              }}
+            >{t('common.edit')}</Btn>
+            <Btn
+              variant="danger"
+              icon={Trash2}
+              onClick={() => {
+                if (!view) return;
+                const pay = view;
+                setView(null);
+                void remove(pay);
+              }}
+            >{t('common.delete')}</Btn>
+          </>
+        )}
+      >
+        {view && (
+          <div className="grid gap-3 text-[12px] sm:grid-cols-2">
+            <div><p className="text-gic-muted">{t('columns.date')}</p><p className="font-medium">{formatDate(view.date)}</p></div>
+            <div><p className="text-gic-muted">{t('fields.amount')}</p><p className="font-medium">{formatMad(view.amount)}</p></div>
+            <div><p className="text-gic-muted">{t('columns.chantier')}</p><p className="font-medium">{view.chantierName || '—'}</p></div>
+            <div><p className="text-gic-muted">{t('detail.stDetail')}</p><p className="font-medium">{view.contractLabel || '—'}</p></div>
+            <div><p className="text-gic-muted">{t('detail.stPayKind')}</p><p className="font-medium">{payKindLabel(view.kind, t)}</p></div>
+            <div><p className="text-gic-muted">{t('fields.mode')}</p><p className="font-medium">{payModeLabel(view.paymentMode, t)}</p></div>
+            <div><p className="text-gic-muted">{t('fields.operationNo')}</p><p className="font-medium">{view.reference || '—'}</p></div>
+            <div><p className="text-gic-muted">{t('fields.bankAccount')}</p><p className="font-medium">{accountName(view.cashAccountId)}</p></div>
+          </div>
+        )}
+      </Modal>
       <Modal
         open={!!edit}
         title={t('detail.stPayEdit')}
