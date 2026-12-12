@@ -622,6 +622,8 @@ const fr: Dict = {
     today: 'À traiter aujourd’hui',
     todayEmpty: 'Rien à traiter',
     otherToday: 'Autres suivis',
+    appointments: 'Rendez-vous',
+    noAppointments: 'Aucun rendez-vous à venir',
     callEmpty: 'Aucun paiement en retard',
     callHint: 'Clients à appeler : échéance dépassée, vente ou location.',
     callCount: '{{count}} à appeler',

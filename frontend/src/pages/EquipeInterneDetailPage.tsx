@@ -1,9 +1,9 @@
 import { PrintChoiceModal } from '../components/PrintChoiceModal';
 import { printFieldGrid, printTable, type PrintSection } from '../lib/printBlocks';
-import { alertCinDuplicate, appConfirm } from '../lib/dialog';
+import { alertCinDuplicate, appAlert, appConfirm } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Pencil, Printer, Shield, Wallet, FileText, BadgeCheck, Phone, MapPin, Link2, Unlink, UserPlus, ExternalLink, Info, History, MessageCircle, User } from 'lucide-react';
+import { Pencil, Printer, Shield, Wallet, FileText, BadgeCheck, Phone, MapPin, Link2, Unlink, UserPlus, ExternalLink, Info, History, MessageCircle, User, Trash2 } from 'lucide-react';
 import { api, formatDate, formatDateTime, formatMad, openPrintUrl, uploadForm } from '../lib/api';
 import { recordPrint } from '../lib/printLog';
 import { PrintHistory, isPrintLog } from '../components/PrintHistory';
@@ -102,6 +102,8 @@ export default function EquipeInterneDetailPage() {
   const [tab, setTab] = useState<Tab>('infos');
   const [error, setError] = useState('');
   const [editOpen, setEditOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteMotif, setDeleteMotif] = useState('');
   const [formError, setFormError] = useState('');
   const [form, setForm] = useState(staffToForm({}));
   const [payForm, setPayForm] = useState({
@@ -170,6 +172,16 @@ export default function EquipeInterneDetailPage() {
       }));
     }
   }, [item?.monthlySalary, item?.salaryPeriod, item?.email, item?.user?.email]);
+
+  async function confirmDelete() {
+    if (!id || !deleteMotif.trim()) return;
+    try {
+      await api(`/equipe-interne/${id}`, { method: 'DELETE', body: JSON.stringify({ motif: deleteMotif }) });
+      navigate('/equipe-interne');
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    }
+  }
 
   function openEdit() {
     if (!item) return;
@@ -355,6 +367,7 @@ export default function EquipeInterneDetailPage() {
         <div className="mac-page-actions">
           <Btn variant="secondary" icon={Printer} onClick={openPrint}>{t('common.print')}</Btn>
           <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={openEdit} />
+          <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => { setDeleteOpen(true); setDeleteMotif(''); }} />
         </div>
       </div>
 
@@ -642,6 +655,19 @@ export default function EquipeInterneDetailPage() {
           <InternalStaffFormFields form={form} setForm={setForm} />
           {formError && <p className="text-[11px] text-gic-coral mt-2">{formError}</p>}
         </form>
+      </Modal>
+      <Modal
+        open={deleteOpen}
+        title={t('common.delete')}
+        onClose={() => setDeleteOpen(false)}
+        footer={(
+          <>
+            <Btn variant="secondary" onClick={() => setDeleteOpen(false)}>{t('common.cancel')}</Btn>
+            <Btn variant="danger" onClick={confirmDelete} disabled={!deleteMotif.trim()}>{t('common.delete')}</Btn>
+          </>
+        )}
+      >
+        <textarea className="w-full h-24 rounded-xl border border-gic-border p-3 text-[12px]" placeholder={t('msg.motifPlaceholder')} value={deleteMotif} onChange={(e) => setDeleteMotif(e.target.value)} />
       </Modal>
       <PrintChoiceModal
         open={printOpen}

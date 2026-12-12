@@ -622,6 +622,8 @@ const en: Dict = {
     "today": "To handle today",
     "todayEmpty": "Nothing to process",
     "otherToday": "Other follow-ups",
+    "appointments": "Appointments",
+    "noAppointments": "No upcoming appointment",
     "callEmpty": "No overdue payment",
     "callHint": "Clients to call: overdue sale or rental installment.",
     "callCount": "{{count}} to call",

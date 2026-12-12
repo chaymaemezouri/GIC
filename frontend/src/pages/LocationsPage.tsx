@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Plus, Pencil, Eye, Download, Printer, Ban, Wallet, Home, Key, TrendingUp, Clock,
-  SlidersHorizontal, Check, ArrowUp, ArrowDown,
+  SlidersHorizontal, Check, ArrowUp, ArrowDown, Trash2,
 } from 'lucide-react';
 import { api, downloadCsv, downloadExcel, downloadPdf, fetchClientList, fetchProjectList, fetchPropertyList, formatMad, type PaginatedResponse } from '../lib/api';
 import { personChoice, projectChoice, propertyChoice } from '../lib/filterChoice';
@@ -87,6 +87,8 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
   const [payOpen, setPayOpen] = useState<string | null>(null);
   const [terminateId, setTerminateId] = useState<string | null>(null);
   const [terminateMotif, setTerminateMotif] = useState('');
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [deleteMotif, setDeleteMotif] = useState('');
   const [form, setForm] = useState<RentalFormData>(emptyRentalForm());
   const [payForm, setPayForm] = useState({
     amount: '',
@@ -295,6 +297,20 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
       });
       setTerminateId(null);
       setTerminateMotif('');
+      load(page);
+      refreshProperties();
+      onChanged?.();
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleteId || !deleteMotif.trim()) return;
+    try {
+      await api(`/transactions/rentals/${deleteId}`, { method: 'DELETE', body: JSON.stringify({ motif: deleteMotif }) });
+      setDeleteId(null);
+      setDeleteMotif('');
       load(page);
       refreshProperties();
       onChanged?.();
@@ -676,6 +692,9 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
                           onClick={() => { setTerminateId(r.id); setTerminateMotif(''); }}
                         />
                       )}
+                      {!r.pending && (
+                        <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => { setDeleteId(r.id); setDeleteMotif(''); }} />
+                      )}
                     </div>
                   </Td>
                 </tr>
@@ -742,6 +761,25 @@ export default function LocationsPage({ projectId, embedded, onChanged }: Locati
           placeholder={t('msg.motifPlaceholder')}
           value={terminateMotif}
           onChange={(e) => setTerminateMotif(e.target.value)}
+        />
+      </Modal>
+
+      <Modal
+        open={!!deleteId}
+        title={t('common.delete')}
+        onClose={() => setDeleteId(null)}
+        footer={(
+          <>
+            <Btn variant="secondary" onClick={() => setDeleteId(null)}>{t('common.cancel')}</Btn>
+            <Btn variant="danger" onClick={confirmDelete} disabled={!deleteMotif.trim()}>{t('common.delete')}</Btn>
+          </>
+        )}
+      >
+        <textarea
+          className="w-full h-24 rounded-xl border border-gic-border p-3 text-[12px]"
+          placeholder={t('msg.motifPlaceholder')}
+          value={deleteMotif}
+          onChange={(e) => setDeleteMotif(e.target.value)}
         />
       </Modal>
     </div>

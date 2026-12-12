@@ -95,7 +95,7 @@ export function KpiCard({
     muted: 'mac-stat-meta-muted',
   };
   return (
-    <div className={`mac-kpi-card ${className}`}>
+    <div className={`mac-kpi-card mac-kpi-${tone} ${className}`}>
       <div className="flex items-start justify-between gap-2">
         <Icon size={14} strokeWidth={1.75} className={iconTones[tone]} />
         {delta && (

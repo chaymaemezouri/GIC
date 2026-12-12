@@ -1898,6 +1898,37 @@ router.post('/rentals/:id/terminate', async (req, res) => {
   res.json(updated);
 });
 
+router.delete('/rentals/:id', async (req, res) => {
+  const id = String(req.params.id);
+  const motif = String(req.body?.motif || '').trim();
+  if (!motif) return res.status(400).json({ message: 'Motif de suppression obligatoire' });
+  const rental = await prisma.rental.findUnique({
+    where: { id },
+    include: { payments: { select: { id: true } } },
+  });
+  if (!rental) return res.status(404).json({ message: 'Location introuvable' });
+  if (rental.payments.length > 0) {
+    return res.status(400).json({
+      message: 'Impossible de supprimer : des paiements existent. Supprimez d\'abord les encaissements liés.',
+    });
+  }
+  const otherActive = await prisma.rental.count({
+    where: { propertyId: rental.propertyId, id: { not: id }, status: 'active' },
+  });
+  await prisma.$transaction(async (tx) => {
+    await tx.document.updateMany({ where: { rentalId: id }, data: { rentalId: null } });
+    await tx.rental.delete({ where: { id } });
+    if (!otherActive) {
+      await tx.property.update({
+        where: { id: rental.propertyId },
+        data: { status: 'disponible' },
+      });
+    }
+  });
+  await audit(req, 'suppression', 'Rental', id, `${rental.reference}: ${motif}`);
+  res.json({ ok: true });
+});
+
 function buildPaymentWhere(q: string, type: string, mode: string, dateFrom: Date | null, dateTo: Date | null) {
   return {
     AND: [

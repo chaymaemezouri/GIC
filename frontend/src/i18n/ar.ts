@@ -622,6 +622,8 @@ const ar: Dict = {
     today: 'للمعالجة اليوم',
     todayEmpty: 'لا شيء للمعالجة',
     otherToday: 'متابعات أخرى',
+    appointments: 'المواعيد',
+    noAppointments: 'لا توجد مواعيد قادمة',
     callEmpty: 'لا توجد دفعات متأخرة',
     callHint: 'عملاء للاتصال: قسط بيع أو كراء متجاوز.',
     callCount: '{{count}} للاتصال',

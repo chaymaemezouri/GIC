@@ -54,6 +54,8 @@ export default function LocationDetailPage() {
   const [deletePayMotif, setDeletePayMotif] = useState('');
   const [terminateOpen, setTerminateOpen] = useState(false);
   const [terminateMotif, setTerminateMotif] = useState('');
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteMotif, setDeleteMotif] = useState('');
   const [form, setForm] = useState<RentalFormData>({
     clientId: '', propertyId: '', monthlyRent: '', discount: '0',
     contractType: 'bail_habitation', description: '', contractDate: '', startDate: '', endDate: '', status: 'active',
@@ -252,6 +254,16 @@ export default function LocationDetailPage() {
     }
   }
 
+  async function confirmDeleteRental() {
+    if (!id || !deleteMotif.trim()) return;
+    try {
+      await api(`/transactions/rentals/${id}`, { method: 'DELETE', body: JSON.stringify({ motif: deleteMotif }) });
+      navigate('/locations');
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    }
+  }
+
   async function printPaymentReceipt(p: {
     receiptNo: string;
     amount: number;
@@ -353,6 +365,7 @@ export default function LocationDetailPage() {
                 onClick={() => { setTerminateOpen(true); setTerminateMotif(''); }}
               />
             )}
+            <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => { setDeleteOpen(true); setDeleteMotif(''); }} />
           </div>
                  </div>
       </div>
@@ -776,6 +789,25 @@ export default function LocationDetailPage() {
           placeholder={t('msg.motifPlaceholder')}
           value={terminateMotif}
           onChange={(e) => setTerminateMotif(e.target.value)}
+        />
+      </Modal>
+
+      <Modal
+        open={deleteOpen}
+        title={t('common.delete')}
+        onClose={() => setDeleteOpen(false)}
+        footer={(
+          <>
+            <Btn variant="secondary" onClick={() => setDeleteOpen(false)}>{t('common.cancel')}</Btn>
+            <Btn variant="danger" onClick={confirmDeleteRental} disabled={!deleteMotif.trim()}>{t('common.delete')}</Btn>
+          </>
+        )}
+      >
+        <textarea
+          className="w-full h-24 rounded-xl border border-gic-border p-3 text-[12px]"
+          placeholder={t('msg.motifPlaceholder')}
+          value={deleteMotif}
+          onChange={(e) => setDeleteMotif(e.target.value)}
         />
       </Modal>
     </div>

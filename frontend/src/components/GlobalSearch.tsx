@@ -42,7 +42,7 @@ export default function GlobalSearch() {
     <div className="relative w-full max-w-lg">
       <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gic-muted" />
       <input
-        className="w-full rounded-lg border border-black/10 bg-white pl-8 pr-3 py-1.5 text-[12px] outline-none focus:border-gic-violet"
+        className="shell-search-field"
         placeholder={t('common.searchEverywhere')}
         value={q}
         onChange={(e) => { setQ(e.target.value); setOpen(true); }}

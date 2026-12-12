@@ -1,10 +1,10 @@
 import { fetchAllRows, printRows } from '../lib/listPrint';
-import { alertCinDuplicate } from '../lib/dialog';
+import { alertCinDuplicate, appAlert } from '../lib/dialog';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Plus, Pencil, Users, Download, Printer, Eye, SlidersHorizontal, Check,
-  ArrowUp, ArrowDown, UserCheck, Wallet, Link2,
+  ArrowUp, ArrowDown, UserCheck, Wallet, Link2, Trash2,
 } from 'lucide-react';
 import { api, downloadCsv, downloadExcel, formatMad, type PaginatedResponse } from '../lib/api';
 import {
@@ -78,6 +78,8 @@ export default function EquipeInternePage() {
   const [showFilters, setShowFilters] = useState(false);
   const filtersRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [deleteMotif, setDeleteMotif] = useState('');
   const [form, setForm] = useState(emptyInternalStaffForm());
   const [formError, setFormError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -162,6 +164,18 @@ export default function EquipeInternePage() {
       document.removeEventListener('keydown', onKey);
     };
   }, [showFilters]);
+
+  async function confirmDelete() {
+    if (!deleteId || !deleteMotif.trim()) return;
+    try {
+      await api(`/equipe-interne/${deleteId}`, { method: 'DELETE', body: JSON.stringify({ motif: deleteMotif }) });
+      setDeleteId(null);
+      setDeleteMotif('');
+      load(page);
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    }
+  }
 
   function openCreate() {
     setForm(emptyInternalStaffForm());
@@ -424,6 +438,7 @@ export default function EquipeInternePage() {
                     <div className="mac-actions">
                       <MacActionBtn icon={Eye} tone="blue" title={t('actions.viewFiche')} onClick={() => navigate(`/equipe-interne/${s.id}`)} />
                       <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => navigate(`/equipe-interne/${s.id}`, { state: { edit: true } })} />
+                      <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => { setDeleteId(s.id); setDeleteMotif(''); }} />
                     </div>
                   </Td>
                 </tr>
@@ -451,6 +466,20 @@ export default function EquipeInternePage() {
           <p className="text-[11px] text-gic-muted mt-3">{t('msg.platformAccountOptionalHint')}</p>
           {formError && <p className="text-[11px] text-gic-coral mt-3">{formError}</p>}
         </form>
+      </Modal>
+
+      <Modal
+        open={!!deleteId}
+        title={t('common.delete')}
+        onClose={() => setDeleteId(null)}
+        footer={(
+          <>
+            <Btn variant="secondary" onClick={() => setDeleteId(null)}>{t('common.cancel')}</Btn>
+            <Btn variant="danger" onClick={confirmDelete} disabled={!deleteMotif.trim()}>{t('common.delete')}</Btn>
+          </>
+        )}
+      >
+        <textarea className="w-full h-24 rounded-xl border border-gic-border p-3 text-[12px]" placeholder={t('msg.motifPlaceholder')} value={deleteMotif} onChange={(e) => setDeleteMotif(e.target.value)} />
       </Modal>
     </div>
   );

@@ -54,6 +54,15 @@ const EMPTY_FILTERS = { projectId: '', chantierId: '', dateFrom: '', dateTo: '' 
 
 type CallRow = DashboardData['recent']['calls'][number];
 
+type DashAppointment = {
+  id: string;
+  title: string;
+  startsAt: string;
+  status?: string | null;
+  contactName?: string | null;
+  place?: string | null;
+};
+
 function callNames(row: CallRow) {
   return row.clients.map((person) => `${person.firstName} ${person.lastName}`.trim()).filter(Boolean).join(', ');
 }
@@ -82,6 +91,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [appointments, setAppointments] = useState<DashAppointment[]>([]);
 
   const loadDashboard = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -111,6 +121,24 @@ export default function DashboardPage() {
   useEffect(() => {
     loadDashboard();
   }, [loadDashboard]);
+
+  useEffect(() => {
+    if (user && !canAccessRoute(user.role, '/rendez-vous', user.accessModules)) {
+      setAppointments([]);
+      return;
+    }
+    api<DashAppointment[]>('/documents/appointments')
+      .then((rows) => {
+        const start = new Date();
+        start.setHours(0, 0, 0, 0);
+        const upcoming = (Array.isArray(rows) ? rows : [])
+          .filter((row) => row.status !== 'annule' && new Date(row.startsAt).getTime() >= start.getTime())
+          .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime())
+          .slice(0, 8);
+        setAppointments(upcoming);
+      })
+      .catch(() => setAppointments([]));
+  }, [user]);
 
   const clientDelta = data?.trends
     ? data.trends.clientsLast30 === 0
@@ -232,10 +260,10 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="space-y-6 w-full">
+    <div className="mac-dash space-y-6 w-full">
       <div className="mac-dash-toolbar">
         <div>
-          <h1 className="text-[18px] font-semibold tracking-tight text-gic-ink mb-0.5">{t('pages.dashboard')}</h1>
+          <h1 className="mac-dash-title">{t('pages.dashboard')}</h1>
           <p className="mac-dash-date">{formatDateLocalized(lang)}</p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 relative z-[1]">
@@ -442,22 +470,31 @@ export default function DashboardPage() {
           <div className="space-y-4">
           <Card padding={false}>
             <div className="mac-panel-header">
-              <h3 className="mac-panel-title">{t('dashboard.otherToday')}</h3>
+              <h3 className="mac-panel-title">{t('dashboard.appointments')}</h3>
+              <Link to="/rendez-vous" className="mac-panel-action">{t('actions.open')}</Link>
             </div>
             <div className="max-h-80 overflow-auto">
-            {loading && <p className="text-[12px] text-gic-muted py-6 text-center">{t('common.loading')}</p>}
-            {!loading && todoItems.length === 0 && (
-              <p className="text-[12px] text-gic-muted py-6 text-center">{t('dashboard.todayEmpty')}</p>
-            )}
-            {!loading && todoItems.map((item, index) => (
-              <Link key={`${item.path}-${item.title}-${index}`} to={item.path} className="mac-row">
-                <div className="min-w-0">
-                  <p className="mac-row-title truncate">{item.title}</p>
-                  <p className="mac-row-subtitle truncate">{todoKind(item.kind)} · {item.detail}</p>
-                </div>
-                <ChevronRight size={14} strokeWidth={2} className="mac-row-chevron shrink-0" />
-              </Link>
-            ))}
+              {appointments.length === 0 && (
+                <p className="text-[12px] text-gic-muted py-6 text-center">{t('dashboard.noAppointments')}</p>
+              )}
+              {appointments.map((row) => {
+                const when = new Date(row.startsAt);
+                const time = when.toLocaleTimeString(lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-GB' : 'fr-FR', { hour: '2-digit', minute: '2-digit' });
+                return (
+                  <Link key={row.id} to="/rendez-vous" className="mac-row">
+                    <div className="min-w-0">
+                      <p className="mac-row-title truncate">{row.title}</p>
+                      <p className="mac-row-subtitle truncate">
+                        {[row.contactName, row.place].filter(Boolean).join(' · ') || '—'}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="mac-row-meta-value">{time}</p>
+                      <p className="text-[11px] text-gic-muted">{formatDate(row.startsAt)}</p>
+                    </div>
+                  </Link>
+                );
+              })}
             </div>
           </Card>
 
@@ -550,6 +587,25 @@ export default function DashboardPage() {
               ))}
             </tbody>
           </table>
+        </Card>
+      </section>
+
+      <section>
+        <SectionTitle>{t('dashboard.otherToday')}</SectionTitle>
+        <Card padding={false}>
+          {loading && <p className="text-[12px] text-gic-muted py-6 text-center">{t('common.loading')}</p>}
+          {!loading && todoItems.length === 0 && (
+            <p className="text-[12px] text-gic-muted py-6 text-center">{t('dashboard.todayEmpty')}</p>
+          )}
+          {!loading && todoItems.map((item, index) => (
+            <Link key={`${item.path}-${item.title}-${index}`} to={item.path} className="mac-row">
+              <div className="min-w-0">
+                <p className="mac-row-title truncate">{item.title}</p>
+                <p className="mac-row-subtitle truncate">{todoKind(item.kind)} · {item.detail}</p>
+              </div>
+              <ChevronRight size={14} strokeWidth={2} className="mac-row-chevron shrink-0" />
+            </Link>
+          ))}
         </Card>
       </section>
     </div>

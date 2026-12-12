@@ -11,7 +11,7 @@ import { nextReference } from '../lib/references.js';
 import { staffDocHtml, computeStaffNet, monthLabel } from '../lib/staffPrint.js';
 import { roundMoneyAmount } from '../lib/salaryAmount.js';
 import { getOrCreateCompanySettings } from '../lib/companySettings.js';
-import { assertBankAccount, syncStaffSalaryMovement } from '../lib/cashSync.js';
+import { assertBankAccount, removeAutomaticMovement, syncStaffSalaryMovement } from '../lib/cashSync.js';
 import { ensureOfficeCashColumns } from '../lib/officeCashSync.js';
 import { parseRib } from '../lib/rib.js';
 import { parseCnss } from '../lib/cnss.js';
@@ -1046,6 +1046,26 @@ router.put('/:id', requireRole(...STAFF_ROLES), async (req, res) => {
   });
   await audit(req, 'modification', 'InternalStaff', staff.id, `${staff.firstName} ${staff.lastName}`);
   res.json(staff);
+});
+
+router.delete('/:id', requireRole(...ADMIN_ROLES), async (req, res) => {
+  const id = String(req.params.id);
+  const motif = String(req.body?.motif || '').trim();
+  if (!motif) return res.status(400).json({ message: 'Motif de suppression obligatoire' });
+  const staff = await prisma.internalStaff.findUnique({
+    where: { id },
+    include: { salaryRecords: { select: { id: true, status: true } } },
+  });
+  if (!staff) return res.status(404).json({ message: 'Collaborateur introuvable' });
+  if (staff.salaryRecords.some((row) => row.status === 'payé')) {
+    return res.status(400).json({ message: 'Impossible de supprimer : des salaires payés existent.' });
+  }
+  for (const row of staff.salaryRecords) {
+    await removeAutomaticMovement('equipe_interne', row.id);
+  }
+  await prisma.internalStaff.delete({ where: { id } });
+  await audit(req, 'suppression', 'InternalStaff', id, `${staff.firstName} ${staff.lastName}: ${motif}`);
+  res.json({ ok: true });
 });
 
 export default router;
