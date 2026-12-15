@@ -1,5 +1,11 @@
 import { prisma } from './prisma.js';
 
+export const PURCHASE_STEP_IDS = ['elabore', 'soumis', 'livre', 'valide', 'paye', 'facture', 'archive'] as const;
+
+export function purchaseStepPath(step: string) {
+  return `/achats/etape/${step}`;
+}
+
 export const ACCESS_ACTIONS = ['read', 'create', 'update', 'delete'] as const;
 export type AccessAction = (typeof ACCESS_ACTIONS)[number];
 export type AccessGrants = Record<string, AccessAction[]>;
@@ -52,7 +58,7 @@ export const ACCESS_PATHS = [
   '/notifications',
 ] as const;
 
-const PATH_SET = new Set<string>(ACCESS_PATHS);
+const PATH_SET = new Set<string>([...ACCESS_PATHS, ...PURCHASE_STEP_IDS.map(purchaseStepPath)]);
 
 /** Une consultation de cette rubrique peut lire ces autres listes (listes déroulantes). */
 const READ_ALSO: Record<string, string[]> = {
@@ -111,6 +117,25 @@ function canReadSection(grants: AccessGrants, section: string) {
   if (hasAction(actionsOf(grants, section), 'read')) return true;
   const holders = READ_ALSO[section] || [];
   return holders.some((path) => hasAction(actionsOf(grants, path), 'read'));
+}
+
+export function grantedPurchaseSteps(grants: AccessGrants) {
+  return PURCHASE_STEP_IDS.filter((step) => (grants[purchaseStepPath(step)] || []).length > 0);
+}
+
+export function canValidatePurchaseStep(grants: AccessGrants | null | undefined, step: string) {
+  if (!grants) return true;
+  const explicit = grantedPurchaseSteps(grants);
+  if (explicit.length) return explicit.includes(step as (typeof PURCHASE_STEP_IDS)[number]);
+  return (grants['/achats'] || []).includes('update');
+}
+
+function isPurchaseStepRequest(method: string, path: string) {
+  const bare = path.split('?')[0];
+  if (!bare.includes('/achats')) return false;
+  if (method === 'PATCH' && /\/status$/.test(bare)) return true;
+  if (method === 'POST' && /\/(steps|deliveries)$/.test(bare)) return true;
+  return false;
 }
 
 function neededAction(method: string, path: string): AccessAction {
@@ -187,5 +212,11 @@ export function grantsAllowApi(grants: AccessGrants, method: string, path: strin
       ? mergedActions(grants, ['/main-oeuvre', '/chauffeurs'])
       : actionsOf(grants, section);
   if (read) return hasAction(actions, 'read') || canReadSection(grants, section);
+  if (section === '/achats' && isPurchaseStepRequest(method, path)) {
+    const steps = grantedPurchaseSteps(grants);
+    const bare = path.split('?')[0];
+    if (bare.endsWith('/deliveries')) return hasAction(actions, 'update') || steps.includes('livre');
+    return hasAction(actions, 'update') || steps.length > 0;
+  }
   return hasAction(actions, neededAction(method, path));
 }

@@ -1,5 +1,6 @@
+import { Fragment } from 'react';
 import { Ban, Eye, Pencil, Plus, Trash2, type LucideIcon } from 'lucide-react';
-import { ACCESS_ACTIONS, ACCESS_GROUPS, normalizeActions, type AccessAction, type AccessGrants } from '../lib/accessCatalog';
+import { ACCESS_ACTIONS, ACCESS_GROUPS, PURCHASE_STEP_IDS, normalizeActions, purchaseStepPath, type AccessAction, type AccessGrants } from '../lib/accessCatalog';
 import { useI18n } from '../i18n/I18nContext';
 
 const WRITE_ACTIONS: AccessAction[] = ['create', 'update', 'delete'];
@@ -11,6 +12,16 @@ const ACTION_ICONS: { id: AccessAction | 'none'; icon: LucideIcon; label: string
   { id: 'update', icon: Pencil, label: 'access.update', color: '#ff9500', soft: '#fff4e6' },
   { id: 'delete', icon: Trash2, label: 'access.delete', color: '#ff3b30', soft: '#ffeeec' },
 ];
+
+const STEP_COLOR: Record<string, string> = {
+  elabore: '#8e8e93',
+  soumis: '#007aff',
+  livre: '#ff9500',
+  valide: '#00a39b',
+  paye: '#34c759',
+  facture: '#af52de',
+  archive: '#5856d6',
+};
 
 const GROUP_COLOR: Record<string, string> = {
   home: '#007aff',
@@ -43,6 +54,26 @@ export function EmployeeAccessFields({
     for (const path of paths) {
       if (!actions?.length) delete next[path];
       else next[path] = actions;
+    }
+    if (paths.includes('/achats')) {
+      for (const step of PURCHASE_STEP_IDS) {
+        const key = purchaseStepPath(step);
+        if (actions?.includes('update')) next[key] = ['update'];
+        else delete next[key];
+      }
+    }
+    onGrants(next);
+  }
+
+  function toggleStep(step: string) {
+    const key = purchaseStepPath(step);
+    const next = { ...grants };
+    if ((next[key] || []).length) delete next[key];
+    else {
+      next[key] = ['update'];
+      const current = new Set(normalizeActions(next['/achats']));
+      current.add('read');
+      next['/achats'] = ACCESS_ACTIONS.filter((id) => current.has(id));
     }
     onGrants(next);
   }
@@ -142,7 +173,8 @@ export function EmployeeAccessFields({
                         {group.items.map((item) => {
                           const actions = new Set(normalizeActions(grants[item.path]));
                           return (
-                            <tr key={item.path} className="border-b border-black/5 last:border-b-0">
+                            <Fragment key={item.path}>
+                            <tr className="border-b border-black/5 last:border-b-0">
                               <td className="px-3 py-2">{t(item.label)}</td>
                               {ACTION_ICONS.map((action) => (
                                 <td key={action.id} className="px-1 py-1.5 text-center">
@@ -158,6 +190,36 @@ export function EmployeeAccessFields({
                                 </td>
                               ))}
                             </tr>
+                            {item.path === '/achats' ? (
+                              <tr className="border-b border-black/5 bg-[#faf7fd]">
+                                <td colSpan={6} className="px-3 py-3">
+                                  <p className="text-[12px] font-semibold text-[#af52de]">{t('access.purchaseSteps')}</p>
+                                  <p className="mt-0.5 mb-2 text-[11px] text-gic-muted">{t('access.purchaseStepsHint')}</p>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {PURCHASE_STEP_IDS.map((step) => {
+                                      const on = (grants[purchaseStepPath(step)] || []).length > 0;
+                                      const color = STEP_COLOR[step];
+                                      return (
+                                        <button
+                                          key={step}
+                                          type="button"
+                                          disabled={locked}
+                                          aria-pressed={on}
+                                          onClick={() => toggleStep(step)}
+                                          className="rounded-md border px-2.5 py-1 text-[12px] font-medium disabled:opacity-40"
+                                          style={on
+                                            ? { background: color, borderColor: color, color: '#fff' }
+                                            : { background: '#fff', borderColor: `${color}66`, color }}
+                                        >
+                                          {t(`purchase.status.${step}`)}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </td>
+                              </tr>
+                            ) : null}
+                            </Fragment>
                           );
                         })}
                       </tbody>

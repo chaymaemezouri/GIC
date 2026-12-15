@@ -35,8 +35,21 @@ import {
   type PurchaseStatus,
 } from '../lib/purchaseWorkflow.js';
 import { assertBankAccount } from '../lib/cashSync.js';
+import { canValidatePurchaseStep } from '../lib/accessGrants.js';
 
 const router = Router();
+
+function denyPurchaseStep(req: Request, res: import('express').Response, step: string) {
+  const role = req.user?.role;
+  if (role === 'ADMIN' || role === 'SUPER_ADMIN') return false;
+  const grants = req.user?.accessGrants;
+  if (grants && !canValidatePurchaseStep(grants, step)) {
+    const label = PURCHASE_STATUS_LABELS[step as PurchaseStatus] || step;
+    res.status(403).json({ message: `Vous ne pouvez pas valider l’étape « ${label} ».` });
+    return true;
+  }
+  return false;
+}
 
 const EPS = 0.01;
 
@@ -722,6 +735,7 @@ router.post('/:id/review', async (req, res) => {
 router.patch('/:id/status', async (req, res) => {
   const id = String(req.params.id);
   const target = String(req.body.status || '') as PurchaseStatus;
+  if (denyPurchaseStep(req, res, target)) return;
   const comment = optionalText(req.body.comment);
   const force = req.body.force === true || req.body.force === 'true';
   if (statusIndex(target) < 0) return res.status(400).json({ message: 'Statut inconnu' });
@@ -797,6 +811,7 @@ router.patch('/:id/status', async (req, res) => {
 router.post('/:id/steps', async (req, res) => {
   const id = String(req.params.id);
   const step = String(req.body.step || '') as PurchaseStatus;
+  if (denyPurchaseStep(req, res, step)) return;
   const force = req.body.force === true || req.body.force === 'true';
   if (statusIndex(step) < 0) return res.status(400).json({ message: 'Statut inconnu' });
   let detail = await buildPurchaseDetail(id);
@@ -867,6 +882,7 @@ router.post('/:id/steps', async (req, res) => {
 
 router.post('/:id/deliveries', async (req, res) => {
   const id = String(req.params.id);
+  if (denyPurchaseStep(req, res, 'livre')) return;
   const detail = await buildPurchaseDetail(id);
   if (!detail) return res.status(404).json({ message: 'Achat introuvable' });
   if (detail.status === 'archive' || statusIndex(detail.status) < statusIndex('soumis')) {

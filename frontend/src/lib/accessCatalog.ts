@@ -1,3 +1,22 @@
+export const PURCHASE_STEP_IDS = ['elabore', 'soumis', 'livre', 'valide', 'paye', 'facture', 'archive'] as const;
+export type PurchaseStepId = (typeof PURCHASE_STEP_IDS)[number];
+
+export function purchaseStepPath(step: string) {
+  return `/achats/etape/${step}`;
+}
+
+export function grantedPurchaseSteps(grants: AccessGrants) {
+  return PURCHASE_STEP_IDS.filter((step) => normalizeActions(grants[purchaseStepPath(step)]).length > 0);
+}
+
+/** Aucune étape cochée + droit Modifier = toutes les étapes. Une liste cochée limite à ces étapes. */
+export function canValidatePurchaseStep(grants: AccessGrants | null | undefined, step: string) {
+  if (!grants) return true;
+  const explicit = grantedPurchaseSteps(grants);
+  if (explicit.length) return explicit.includes(step as PurchaseStepId);
+  return normalizeActions(grants['/achats']).includes('update');
+}
+
 export const ACCESS_ACTIONS = ['read', 'create', 'update', 'delete'] as const;
 export type AccessAction = (typeof ACCESS_ACTIONS)[number];
 export type AccessGrants = Record<string, AccessAction[]>;

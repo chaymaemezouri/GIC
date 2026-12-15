@@ -3611,6 +3611,8 @@ const en: Dict = {
     "identity": "Identity",
     "section": "Area",
     "opened": "{{count}} areas open",
+    "purchaseSteps": "Purchase file steps",
+    "purchaseStepsHint": "Tick only the steps this employee can validate. Example: the secretary validates Invoiced only.",
     "group": {
       "home": "Home",
       "people": "People",

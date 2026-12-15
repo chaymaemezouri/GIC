@@ -3611,6 +3611,8 @@ const fr: Dict = {
     identity: 'Identité',
     section: 'Rubrique',
     opened: '{{count}} rubriques ouvertes',
+    purchaseSteps: 'Étapes du dossier d’achat',
+    purchaseStepsHint: 'Cochez seulement les étapes que cet employé peut valider. Exemple : la secrétaire valide uniquement Facturé.',
     group: {
       home: 'Accueil',
       people: 'Intervenants',

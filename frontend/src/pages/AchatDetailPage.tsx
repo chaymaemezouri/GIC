@@ -11,6 +11,9 @@ import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { Btn, Card, Input, KpiCard, MacActionBtn, Modal, Select, TableWrap, Td, Textarea, Th, PageBackLink } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import { useI18n } from '../i18n/I18nContext';
+import { useAuth } from '../context/AuthContext';
+import { canValidatePurchaseStep } from '../lib/accessCatalog';
+import { canWriteModule } from '../lib/permissions';
 import { BankAccountField } from '../components/BankAccountField';
 import { DocumentFileActions } from '../components/DocumentScanner';
 import { EntityDocChecklist } from '../components/EntityDocChecklist';
@@ -32,7 +35,14 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 export default function AchatDetailPage() {
   const { t } = useI18n();
+  const { user } = useAuth();
   const { id } = useParams();
+  function allowStep(step: PurchaseStatus) {
+    if (!user) return false;
+    if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') return true;
+    if (user.accessGrants) return canValidatePurchaseStep(user.accessGrants, step);
+    return canWriteModule(user.role, '/achats', user.accessModules, null);
+  }
   const navigate = useNavigate();
   const [purchase, setPurchase] = useState<PurchaseDetail | null>(null);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
@@ -228,7 +238,7 @@ export default function AchatDetailPage() {
   }
 
   function stepCheckDisabled(s: PurchaseStatus) {
-    if (busy || s === 'elabore') return true;
+    if (busy || s === 'elabore' || !allowStep(s)) return true;
     if (stepValidated(s)) return s !== p.status;
     if (s === 'livre') return statusIndex(p.status) < statusIndex('soumis');
     return s !== next;
@@ -537,10 +547,10 @@ export default function AchatDetailPage() {
           </div>
         </div>
         <div className="mac-page-actions">
-          {next && (
+          {next && allowStep(next) && (
             <Btn icon={CheckCircle} onClick={advance} disabled={busy}>{t(`purchase.action.${next}`)}</Btn>
           )}
-          {prev && (
+          {prev && allowStep(prev) && (
             <Btn variant="secondary" icon={RotateCcw} onClick={() => { setBackReason(''); setBackOpen(true); }} disabled={busy}>
               {t('purchase.detail.back')}
             </Btn>

@@ -3611,6 +3611,8 @@ const ar: Dict = {
     identity: 'الهوية',
     section: 'القسم',
     opened: '{{count}} أقسام مفتوحة',
+    purchaseSteps: 'مراحل ملف الشراء',
+    purchaseStepsHint: 'حدد فقط المراحل التي يمكن لهذا الموظف اعتمادها. مثال: السكرتيرة تعتمد الفاتورة فقط.',
     group: {
       home: 'الرئيسية',
       people: 'الأطراف',

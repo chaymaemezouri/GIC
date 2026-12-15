@@ -6,6 +6,7 @@ import UserAvatar from './UserAvatar';
 import { useAuth } from '../context/AuthContext';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { grantedPurchaseSteps } from '../lib/accessCatalog';
 import { canAccessRoute, canDoAction, canWriteModule, filterByRole, roleLabel } from '../lib/permissions';
 import RoleRoute from './RoleRoute';
 import PageErrorBoundary from './PageErrorBoundary';
@@ -285,8 +286,9 @@ export default function AppLayout() {
   const allowCreate = !customAccess || canDoAction(user.role, location.pathname, 'create', user.accessModules, user.accessGrants);
   const allowUpdate = !customAccess || canDoAction(user.role, location.pathname, 'update', user.accessModules, user.accessGrants);
   const allowDelete = !customAccess || canDoAction(user.role, location.pathname, 'delete', user.accessModules, user.accessGrants);
+  const canValidateStep = customAccess && location.pathname.startsWith('/achats') && grantedPurchaseSteps(user.accessGrants || {}).length > 0;
   const readOnly = customAccess
-    ? !allowCreate && !allowUpdate && !allowDelete
+    ? !allowCreate && !allowUpdate && !allowDelete && !canValidateStep
     : !!user && !canWriteModule(user.role, location.pathname, user.accessModules, user.accessGrants);
   const accessClass = [
     customAccess && !allowCreate ? 'gic-no-create' : '',

@@ -24,6 +24,9 @@ import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection'
 import { useCreateQuery } from '../hooks/useCreateQuery';
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useI18n } from '../i18n/I18nContext';
+import { useAuth } from '../context/AuthContext';
+import { canValidatePurchaseStep } from '../lib/accessCatalog';
+import { canWriteModule } from '../lib/permissions';
 import { PURCHASE_STATUSES, PURCHASE_TYPES, nextPurchaseStatus, statusIndex, type PurchaseDetail, type PurchaseStatus, type PurchaseType } from '../lib/purchases';
 
 type Purchase = {
@@ -101,7 +104,14 @@ type SortOrder = 'asc' | 'desc';
 
 export default function AchatsPage() {
   const { t } = useI18n();
+  const { user } = useAuth();
   const navigate = useNavigate();
+  function allowStep(step: PurchaseStatus) {
+    if (!user) return false;
+    if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') return true;
+    if (user.accessGrants) return canValidatePurchaseStep(user.accessGrants, step);
+    return canWriteModule(user.role, '/achats', user.accessModules, null);
+  }
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab = searchParams.get('tab');
   const [view, setView] = useState<'liste' | 'analyse' | 'produits'>(
@@ -724,7 +734,7 @@ export default function AchatsPage() {
                           {PURCHASE_STATUSES.map((step) => {
                             const done = listStepDone(p, step);
                             const next = nextPurchaseStatus(p.status);
-                            const enabled = !done && !stepBusy && (step === 'livre'
+                            const enabled = allowStep(step) && !done && !stepBusy && (step === 'livre'
                               ? statusIndex(p.status) >= statusIndex('soumis')
                               : step === next);
                             return (
