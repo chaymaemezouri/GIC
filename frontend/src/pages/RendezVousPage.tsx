@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bell, Check, ChevronLeft, ChevronRight, Pencil, Plus, Printer, Trash2, X } from 'lucide-react';
-import { api, fetchClientList, formatDateTime } from '../lib/api';
+import { api, fetchClientList, formatDate, formatDateTime } from '../lib/api';
 import { appAlert, appConfirm } from '../lib/dialog';
 import { personChoice } from '../lib/filterChoice';
 import { localeOf, useI18n } from '../i18n/I18nContext';
@@ -111,6 +111,15 @@ function pillClass(row: Appointment) {
   return `rdv-pill${row.status === 'effectue' ? ' is-done' : ''}${row.status === 'annule' ? ' is-cancel' : ''}${row.notify && row.status !== 'annule' ? ' is-notify' : ''}${row.channel === 'whatsapp' ? ' is-whatsapp' : ''}`;
 }
 
+function Info({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <p className="text-[10px] uppercase text-gic-muted">{label}</p>
+      <p className="mt-0.5 text-[13px] font-medium">{value}</p>
+    </div>
+  );
+}
+
 function clockLabel(row: Appointment) {
   const start = splitWhen(row.startsAt).time;
   const end = row.endsAt ? splitWhen(row.endsAt).time : '';
@@ -130,6 +139,7 @@ export default function RendezVousPage() {
   const [rows, setRows] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
+  const [viewId, setViewId] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm());
   const [error, setError] = useState('');
@@ -153,6 +163,11 @@ export default function RendezVousPage() {
     setForm({ ...emptyForm(), date });
     setError('');
     setOpen(true);
+  }
+
+  function openView(row: Appointment) {
+    setSelectedKey(dayKey(new Date(row.startsAt)));
+    setViewId(row.id);
   }
 
   function openEdit(row: Appointment) {
@@ -208,6 +223,7 @@ export default function RendezVousPage() {
     if (!await appConfirm(t('appointments.deleteConfirm', { name: row.title }))) return;
     try {
       await api(`/documents/appointments/${row.id}`, { method: 'DELETE' });
+      if (viewId === row.id) setViewId(null);
       load();
     } catch (err) {
       await appAlert(err instanceof Error ? err.message : t('common.error'));
@@ -294,6 +310,16 @@ export default function RendezVousPage() {
   const selectedDate = new Date(`${selectedKey}T12:00:00`);
   const selectedLabel = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(selectedDate);
   const selectedRows = byDay.get(selectedKey) || [];
+  const viewed = rows.find((row) => row.id === viewId) || null;
+
+  function remindDelay(minutes: number) {
+    if (minutes === 15) return t('appointments.before15');
+    if (minutes === 30) return t('appointments.before30');
+    if (minutes === 60) return t('appointments.before60');
+    if (minutes === 1440) return t('appointments.beforeDay');
+    if (minutes === 2880) return t('appointments.beforeTwoDays');
+    return `${minutes} min`;
+  }
 
   function shift(delta: number) {
     if (view === 'month') {
@@ -480,8 +506,7 @@ export default function RendezVousPage() {
                             title={row.title}
                             onClick={(e) => {
                               e.stopPropagation();
-                              setSelectedKey(key);
-                              openEdit(row);
+                              openView(row);
                             }}
                           >
                             <span>{clockLabel(row)}</span>
@@ -514,7 +539,7 @@ export default function RendezVousPage() {
               {selectedRows.map((row) => (
                 <article key={row.id} className="rdv-agenda-item">
                   <div className="rdv-agenda-time">{clockLabel(row)}</div>
-                  <div className="min-w-0 flex-1">
+                  <button type="button" className="min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left" onClick={() => openView(row)}>
                     <p className="rdv-agenda-name">{row.title}</p>
                     <p className="rdv-agenda-meta">
                       {[clientName(row.clientId) || row.contactName, row.place, t(`appointments.status_${row.status || 'planifie'}`)].filter(Boolean).join(' · ')}
@@ -524,7 +549,7 @@ export default function RendezVousPage() {
                       {reminderLabel(row)}
                       {row.reminderSentAt ? ` · ${formatDateTime(row.reminderSentAt)}` : ''}
                     </p>
-                  </div>
+                  </button>
                   <div className="mac-actions">
                     {row.status !== 'effectue' && <MacActionBtn icon={Check} tone="green" title={t('appointments.markDone')} onClick={() => { void setStatus(row, 'effectue'); }} />}
                     {row.status !== 'annule' && <MacActionBtn icon={X} tone="gray" title={t('appointments.markCancelled')} onClick={() => { void setStatus(row, 'annule'); }} />}
@@ -537,6 +562,51 @@ export default function RendezVousPage() {
           )}
         </Card>
       </div>
+
+      <Modal
+        open={!!viewed}
+        size="lg"
+        title={viewed?.title || t('tabs.generalView')}
+        onClose={() => setViewId(null)}
+        footer={(
+          <>
+            <Btn variant="secondary" onClick={() => setViewId(null)}>{t('common.close')}</Btn>
+            {viewed && (
+              <Btn onClick={() => { const row = viewed; setViewId(null); openEdit(row); }}>{t('common.edit')}</Btn>
+            )}
+          </>
+        )}
+      >
+        {viewed && (
+          <div className="space-y-4">
+            <section>
+              <p className="mb-2 text-[10px] uppercase tracking-wide text-gic-muted">{t('tabs.generalView')}</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Info label={t('appointments.subject')} value={viewed.title} />
+                <Info label={t('appointments.status')} value={t(`appointments.status_${viewed.status || 'planifie'}`)} />
+                <Info label={t('columns.date')} value={formatDate(viewed.startsAt)} />
+                <Info label={t('appointments.time')} value={clockLabel(viewed)} />
+                <Info label={t('appointments.place')} value={viewed.place || '—'} />
+                <Info label={t('appointments.client')} value={clientName(viewed.clientId) || '—'} />
+              </div>
+            </section>
+            <section>
+              <p className="mb-2 text-[10px] uppercase tracking-wide text-gic-muted">{t('tabs.infos')}</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Info label={t('appointments.contact')} value={viewed.contactName || '—'} />
+                <Info label={t('fields.phone')} value={viewed.phone || '—'} />
+                <Info label={t('fields.email')} value={viewed.email || '—'} />
+                <Info label={t('appointments.channel')} value={viewed.notify ? (viewed.channel === 'whatsapp' ? 'WhatsApp' : t('appointments.email')) : '—'} />
+                <Info label={t('appointments.reminder')} value={viewed.notify ? `${reminderLabel(viewed)} · ${remindDelay(viewed.remindBeforeMinutes || 60)}` : '—'} />
+                <Info label={t('appointments.sent')} value={viewed.reminderSentAt ? formatDateTime(viewed.reminderSentAt) : '—'} />
+                <div className="sm:col-span-2">
+                  <Info label={t('fields.remark')} value={viewed.note || '—'} />
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
+      </Modal>
 
       <Modal
         open={open}

@@ -1,3 +1,5 @@
+import { grantsAllowApi, type AccessGrants } from './accessGrants.js';
+
 export type PermissionModule =
   | 'dashboard'
   | 'crm'
@@ -109,8 +111,15 @@ export function apiPathToModule(path: string, method = 'GET'): PermissionModule 
   return 'shared';
 }
 
-export function canAccessApi(role: string, method: string, path: string, custom?: string[] | null): boolean {
+export function canAccessApi(
+  role: string,
+  method: string,
+  path: string,
+  custom?: string[] | null,
+  grants?: AccessGrants | null,
+): boolean {
   if (role === 'SUPER_ADMIN' || role === 'ADMIN') return true;
+  if (grants) return grantsAllowApi(grants, method, path);
 
   const module = apiPathToModule(path, method);
   if (module === 'shared') return true;

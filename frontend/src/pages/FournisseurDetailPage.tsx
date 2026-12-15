@@ -29,7 +29,7 @@ type SupplierAccount = {
   toReceive: number;
   payments: Array<{ id: string; date: string; amount: number; mode?: string | null; kind?: string | null; reference?: string | null; purchaseId: string; purchaseReference: string; designation: string }>;
   deliveries: Array<{ id: string; date: string; number?: string | null; amount: number; products?: string; purchaseId: string; purchaseReference: string; designation: string }>;
-  balance?: Array<{ id: string; date: string; kind: 'achat' | 'paiement'; purchaseId: string; purchaseReference: string; designation: string; operationNo?: string | null; mode?: string | null; debit: number; credit: number; remaining?: number; status?: string }>;
+  balance?: Array<{ id: string; date: string; kind: 'achat' | 'paiement'; purchaseId: string; purchaseReference: string; designation: string; operationNo?: string | null; mode?: string | null; debit: number; credit: number; remaining?: number; status?: string; lines?: { quantity: number; unitPrice: number; unit?: string | null }[] }>;
   debit?: number;
   credit?: number;
   solde?: number;
@@ -632,11 +632,13 @@ export default function FournisseurDetailPage() {
         label: t('supplierAccount.balance'),
         hint: lines(account?.balance?.length || 0),
         html: printTable(
-          [t('columns.date'), t('supplierAccount.operation'), t('columns.ref'), t('supplierAccount.debit'), t('supplierAccount.credit'), t('supplierAccount.solde')],
+          [t('columns.date'), t('supplierAccount.operation'), t('columns.ref'), t('fields.quantity'), t('fields.unitPrice'), t('supplierAccount.debit'), t('supplierAccount.credit'), t('supplierAccount.solde')],
           balanceRows(account).map((row) => [
             when(row.date),
             row.kind === 'achat' ? t('supplierAccount.purchaseLine') : (paymentDesignation(row, t) || t('supplierAccount.paymentLine')),
             row.purchaseReference,
+            row.kind === 'achat' ? figureText(row.lines, 'quantity') : '',
+            row.kind === 'achat' ? figureText(row.lines, 'price') : '',
             row.debit ? formatMad(row.debit) : '',
             row.credit ? formatMad(row.credit) : '',
             formatMad(row.solde),
@@ -674,6 +676,32 @@ function paymentDesignation(
 ) {
   const mode = row.mode ? t(`purchase.mode.${row.mode}`) : '';
   return [mode, row.operationNo].filter(Boolean).join(' · ');
+}
+
+type QtyLine = { quantity: number; unitPrice: number; unit?: string | null };
+
+function formatQty(value: number) {
+  return Number(value || 0).toLocaleString('fr-FR', { maximumFractionDigits: 3 });
+}
+
+function figureText(lines: QtyLine[] | undefined, mode: 'quantity' | 'price') {
+  if (!lines?.length) return '';
+  return lines.map((line) => (
+    mode === 'quantity'
+      ? `${formatQty(line.quantity)}${line.unit ? ` ${line.unit}` : ''}`
+      : formatMad(line.unitPrice)
+  )).join(' · ');
+}
+
+function FigureLines({ lines, mode }: { lines?: QtyLine[]; mode: 'quantity' | 'price' }) {
+  if (!lines?.length) return <>—</>;
+  return (
+    <div>
+      {lines.map((line, index) => (
+        <p key={index}>{mode === 'quantity' ? `${formatQty(line.quantity)}${line.unit ? ` ${line.unit}` : ''}` : formatMad(line.unitPrice)}</p>
+      ))}
+    </div>
+  );
 }
 
 function balanceRows(account: SupplierAccount | null) {
@@ -723,6 +751,8 @@ function SupplierBalance({
               <Th mac>{t('supplierAccount.operation')}</Th>
               <Th mac>{t('columns.ref')}</Th>
               <Th mac>{t('columns.designation')}</Th>
+              <Th mac>{t('fields.quantity')}</Th>
+              <Th mac>{t('fields.unitPrice')}</Th>
               <Th mac className="text-right">{t('supplierAccount.debit')}</Th>
               <Th mac className="text-right">{t('supplierAccount.credit')}</Th>
               <Th mac className="text-right">{t('supplierAccount.solde')}</Th>
@@ -738,6 +768,8 @@ function SupplierBalance({
                   <Td mac>{row.kind === 'achat' ? t('supplierAccount.purchaseLine') : t('supplierAccount.paymentLine')}</Td>
                   <Td mac className="text-[#007aff]">{row.purchaseReference}</Td>
                   <Td mac>{row.kind === 'paiement' ? (paymentDesignation(row, t) || '—') : row.designation}</Td>
+                  <Td mac>{row.kind === 'achat' ? <FigureLines lines={row.lines} mode="quantity" /> : '—'}</Td>
+                  <Td mac>{row.kind === 'achat' ? <FigureLines lines={row.lines} mode="price" /> : '—'}</Td>
                   <Td mac className="text-right">{row.debit ? formatMad(row.debit) : '—'}</Td>
                   <Td mac className="text-right">{row.credit ? formatMad(row.credit) : '—'}</Td>
                   <Td mac className="text-right">
@@ -774,7 +806,7 @@ function SupplierBalance({
           </tbody>
           <tfoot>
             <tr>
-              <Td mac colSpan={4} className="font-medium">{t('supplierAccount.finalBalance')}</Td>
+              <Td mac colSpan={6} className="font-medium">{t('supplierAccount.finalBalance')}</Td>
               <Td mac className="text-right">{formatMad(debit)}</Td>
               <Td mac className="text-right">{formatMad(credit)}</Td>
               <Td mac className="text-right">

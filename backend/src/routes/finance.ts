@@ -69,25 +69,130 @@ const accountHolderInclude = {
 let notationColumnReady = false;
 async function ensureNotationColumn() {
   if (notationColumnReady) return;
-  try {
-    await prisma.$executeRawUnsafe('ALTER TABLE CashMovement ADD COLUMN notation TEXT');
-  } catch {
-    /* already exists */
+  const columns = [
+    'ALTER TABLE CashMovement ADD COLUMN notation TEXT',
+    'ALTER TABLE CashMovement ADD COLUMN operationNo TEXT',
+    'ALTER TABLE CashMovement ADD COLUMN internalRef TEXT',
+    'ALTER TABLE CashMovement ADD COLUMN payerName TEXT',
+    'ALTER TABLE CashMovement ADD COLUMN reconnuId TEXT',
+  ];
+  for (const sql of columns) {
+    try {
+      await prisma.$executeRawUnsafe(sql);
+    } catch {
+      /* already exists */
+    }
   }
   notationColumnReady = true;
 }
 
-async function attachNotations<T extends { id: string }>(rows: T[]): Promise<(T & { notation?: string | null })[]> {
-  if (!rows.length) return rows as (T & { notation?: string | null })[];
+async function attachNotations<T extends { id: string }>(rows: T[]): Promise<(T & {
+  notation?: string | null;
+  operationNo?: string | null;
+  internalRef?: string | null;
+  payerName?: string | null;
+  reconnuId?: string | null;
+  reconnuName?: string | null;
+})[]> {
+  if (!rows.length) return rows;
   await ensureNotationColumn();
   const ids = rows.map((row) => row.id);
   const placeholders = ids.map(() => '?').join(',');
-  const notes = await prisma.$queryRawUnsafe<{ id: string; notation: string | null }[]>(
-    `SELECT id, notation FROM CashMovement WHERE id IN (${placeholders})`,
+  const notes = await prisma.$queryRawUnsafe<{
+    id: string;
+    notation: string | null;
+    operationNo: string | null;
+    internalRef: string | null;
+    payerName: string | null;
+    reconnuId: string | null;
+    reconnuName: string | null;
+  }[]>(
+    `SELECT m.id, m.notation, m.operationNo, m.internalRef, m.payerName, m.reconnuId,
+            TRIM(COALESCE(r.firstName, '') || ' ' || COALESCE(r.lastName, '')) AS reconnuName
+     FROM CashMovement m
+     LEFT JOIN Reconnu r ON r.id = m.reconnuId
+     WHERE m.id IN (${placeholders})`,
     ...ids,
   );
-  const byId = new Map(notes.map((row) => [row.id, row.notation]));
-  return rows.map((row) => ({ ...row, notation: byId.get(row.id) ?? null }));
+  const byId = new Map(notes.map((row) => [row.id, row]));
+  return rows.map((row) => {
+    const extra = byId.get(row.id);
+    return {
+      ...row,
+      notation: extra?.notation ?? null,
+      operationNo: extra?.operationNo ?? null,
+      internalRef: extra?.internalRef ?? null,
+      payerName: extra?.payerName ?? null,
+      reconnuId: extra?.reconnuId ?? null,
+      reconnuName: extra?.reconnuName?.trim() || null,
+    };
+  });
+}
+
+function operationNoFromRemark(remark: string | null | undefined) {
+  const match = String(remark || '').match(/N° d['’]op[eé]ration\s+([^·]+)/i);
+  return match?.[1]?.trim() || '';
+}
+
+async function refsById(table: string, column: string, ids: string[]) {
+  if (!ids.length) return [] as Array<{ id: string; value: string | null }>;
+  const marks = ids.map(() => '?').join(',');
+  return prisma.$queryRawUnsafe<Array<{ id: string; value: string | null }>>(
+    `SELECT id, "${column}" AS value FROM "${table}" WHERE id IN (${marks})`,
+    ...ids,
+  );
+}
+
+async function fillSourceOperationNos<T extends { sourceType?: string | null; sourceId?: string | null; operationNo?: string | null; remark?: string | null }>(rows: T[]) {
+  const missing = rows.filter((row) => !String(row.operationNo || '').trim() && row.sourceId);
+  const idsOf = (type: string) => missing.filter((row) => row.sourceType === type).map((row) => row.sourceId!);
+  const byKey = new Map<string, string>();
+  try {
+    const [payments, purchases, subs] = await Promise.all([
+      refsById('Payment', 'operationNo', idsOf('encaissement')),
+      refsById('PurchasePayment', 'reference', idsOf('achat_paiement')),
+      refsById('SubcontractorPayment', 'reference', idsOf('sous_traitance')),
+    ]);
+    for (const row of payments) {
+      const value = String(row.value || '').trim();
+      if (value) byKey.set(`encaissement:${row.id}`, value);
+    }
+    for (const row of purchases) {
+      const value = String(row.value || '').trim();
+      if (value) byKey.set(`achat_paiement:${row.id}`, value);
+    }
+    for (const row of subs) {
+      const value = String(row.value || '').trim();
+      if (value) byKey.set(`sous_traitance:${row.id}`, value);
+    }
+  } catch {
+    /* le numéro reste lu dans la remarque */
+  }
+  return rows.map((row) => {
+    if (String(row.operationNo || '').trim()) return row;
+    const fromSource = row.sourceType && row.sourceId ? byKey.get(`${row.sourceType}:${row.sourceId}`) : '';
+    const value = fromSource || operationNoFromRemark(row.remark);
+    return value ? { ...row, operationNo: value } : row;
+  });
+}
+
+async function saveMovementParties(id: string, body: Record<string, unknown>) {
+  await ensureNotationColumn();
+  const debit = Number(body.debit || 0);
+  const credit = Number(body.credit || 0);
+  const isDebit = debit > 0 && !(credit > 0);
+  const operationNo = String(body.operationNo ?? '').trim() || null;
+  const internalRef = isDebit ? null : (String(body.internalRef ?? '').trim() || null);
+  const payerName = isDebit ? null : (String(body.payerName ?? '').trim() || null);
+  const reconnuId = isDebit ? (String(body.reconnuId ?? '').trim() || null) : null;
+  await prisma.$executeRawUnsafe(
+    'UPDATE CashMovement SET operationNo = ?, internalRef = ?, payerName = ?, reconnuId = ? WHERE id = ?',
+    operationNo,
+    internalRef,
+    payerName,
+    reconnuId,
+    id,
+  );
 }
 
 async function saveNotation(id: string, value: unknown) {
@@ -308,17 +413,17 @@ router.get('/movements/export/csv', async (req, res) => {
   const { accountId, q, mode, type, holderUserId, dateFrom, dateTo } = movementQueryFilters(req);
   const where = buildMovementWhere(accountId, q, dateFrom, dateTo, mode, type, holderUserId);
 
-  const movements = await attachNotations(
+  const movements = await fillSourceOperationNos(await attachNotations(
     await prisma.cashMovement.findMany({
       where,
       include: { account: true },
       orderBy: { date: 'desc' },
     }),
-  );
-  const header = 'Date;Désignation;Compte;Mode;Débit;Crédit;Remarque;Notation;Pièce';
+  ));
+  const header = 'Date;Désignation;N° opération;Compte;Mode;Débit;Crédit;Remarque;Notation;Pièce';
   const rows = movements.map(
     (m) =>
-      `${m.date.toISOString().slice(0, 10)};${m.designation};${m.account.name};${m.mode || ''};${m.debit};${m.credit};${(m.remark || '').replace(/;/g, ',')};${(m.notation || '').replace(/;/g, ',')};${m.proofFile ? 'Oui' : 'Non'}`
+      `${m.date.toISOString().slice(0, 10)};${m.designation};${m.operationNo || ''};${m.account.name};${m.mode || ''};${m.debit};${m.credit};${(m.remark || '').replace(/;/g, ',')};${(m.notation || '').replace(/;/g, ',')};${m.proofFile ? 'Oui' : 'Non'}`
   );
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename=caisse-gic.csv');
@@ -329,14 +434,14 @@ router.get('/movements/export/xlsx', async (req, res) => {
   const { accountId, q, mode, type, holderUserId, dateFrom, dateTo } = movementQueryFilters(req);
   const where = buildMovementWhere(accountId, q, dateFrom, dateTo, mode, type, holderUserId);
 
-  const movements = await attachNotations(
+  const movements = await fillSourceOperationNos(await attachNotations(
     await prisma.cashMovement.findMany({
       where,
       include: { account: true },
       orderBy: { date: 'desc' },
       take: 5000,
     }),
-  );
+  ));
   sendExcel(
     res,
     'caisse-gic.xlsx',
@@ -344,6 +449,7 @@ router.get('/movements/export/xlsx', async (req, res) => {
     movements.map((m) => ({
       Date: m.date.toISOString().slice(0, 10),
       Désignation: m.designation,
+      'N° opération': m.operationNo || '',
       Compte: m.account.name,
       Mode: m.mode || '',
       Débit: m.debit,
@@ -388,7 +494,7 @@ router.get('/movements', async (req, res) => {
   const debit = agg._sum.debit || 0;
   const credit = agg._sum.credit || 0;
   const withProof = await attachSourceProofs(items);
-  const withNotes = await attachNotations(withProof);
+  const withNotes = await fillSourceOperationNos(await attachNotations(withProof));
   const withLinks = await attachEntrepriseLinks(withNotes);
   res.json({
     items: withLinks,
@@ -434,6 +540,7 @@ router.post('/movements', movementUpload, async (req, res) => {
     include: { account: { include: accountHolderInclude } },
   });
   await saveNotation(movement.id, req.body.notation);
+  await saveMovementParties(movement.id, req.body);
   await audit(req, 'création', 'CashMovement', movement.id, designation);
   const [created] = await attachNotations([movement]);
   res.status(201).json(created);
@@ -498,7 +605,7 @@ router.get('/movements/:id', async (req, res) => {
     sourceHref = await entrepriseHrefForPayment(movement.sourceId);
   }
 
-  const [withNotes] = await attachNotations([withProof]);
+  const [withNotes] = await fillSourceOperationNos(await attachNotations([withProof]));
   res.json({ ...withNotes, sourceHref });
 });
 
@@ -557,6 +664,7 @@ router.put('/movements/:id', movementUpload, async (req, res) => {
     include: { account: { include: accountHolderInclude } },
   });
   if (req.body.notation !== undefined) await saveNotation(id, req.body.notation);
+  await saveMovementParties(id, { ...req.body, debit: data.debit ?? existing.debit, credit: data.credit ?? existing.credit });
   await audit(req, 'modification', 'CashMovement', id, movement.designation);
   const [updated] = await attachNotations([movement]);
   res.json(updated);

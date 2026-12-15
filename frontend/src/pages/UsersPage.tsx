@@ -7,12 +7,13 @@ import {
 import { api, downloadCsv, downloadExcel, type PaginatedResponse } from '../lib/api';
 import { fetchAllRows, printRows } from '../lib/listPrint';
 import {
-  Btn, Card, EmptyState, Input, KpiCard, MacActionBtn, MacSearch, MacSelect,
-  Modal, PageHeader, Pagination, Select, StatusPill, TableWrap, Td, Th,
+  Btn, Card, EmptyState, KpiCard, MacActionBtn, MacSearch, MacSelect,
+  PageHeader, Pagination, StatusPill, TableWrap, Td, Th,
 } from '../components/ui';
 import MacAvatar from '../components/MacAvatar';
 import { useAuth } from '../context/AuthContext';
 import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection';
+import type { AccessGrants } from '../lib/accessCatalog';
 import { useCreateQuery } from '../hooks/useCreateQuery';
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useI18n } from '../i18n/I18nContext';
@@ -30,6 +31,7 @@ type UserRow = {
   lastLoginAt?: string | null;
   createdAt?: string;
   internalStaff?: { id: string; reference?: string | null } | null;
+  accessGrants?: AccessGrants | null;
 };
 
 type Stats = { total: number; actifs: number; inactifs: number };
@@ -64,17 +66,6 @@ function rolesForSelect(t: TranslateFn, meRole?: string) {
 const PAGE_SIZE = 20;
 type SortOrder = 'asc' | 'desc';
 
-function emptyUserForm() {
-  return {
-    firstName: '',
-    lastName: '',
-    email: '',
-    password: '',
-    role: 'COMMERCIAL',
-    isActive: 'true',
-  };
-}
-
 export default function UsersPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
@@ -93,9 +84,6 @@ export default function UsersPage() {
   const [order, setOrder] = useState<SortOrder>((searchParams.get('order') as SortOrder) || 'asc');
   const [showFilters, setShowFilters] = useState(false);
   const filtersRef = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  const [form, setForm] = useState(emptyUserForm());
-  const [formError, setFormError] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const selection = useRowSelection<UserRow>();
@@ -190,30 +178,10 @@ export default function UsersPage() {
   }, [showFilters]);
 
   function openCreate() {
-    setForm(emptyUserForm());
-    setFormError('');
-    setOpen(true);
+    navigate('/utilisateurs/nouveau');
   }
 
   useCreateQuery(openCreate);
-
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    setFormError('');
-    try {
-      await api('/auth/users', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...form,
-          isActive: form.isActive === 'true',
-        }),
-      });
-      setOpen(false);
-      load(1);
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : t('common.error'));
-    }
-  }
 
   function exportCsv() {
     downloadCsv(`/auth/users/export/csv?${buildStatsQuery()}`, 'utilisateurs-gic.csv');
@@ -406,7 +374,7 @@ export default function UsersPage() {
                     {u.twoFactorEnabled && <Shield size={11} className="inline ml-1.5 text-[#007aff]" aria-label="2FA" />}
                   </Td>
                   <Td mac className="text-[11px]">{u.email}</Td>
-                  <Td mac className="text-[11px]">{t(roleI18nKey(u.role))}</Td>
+                  <Td mac className="text-[11px]">{u.role === 'ADMIN' || u.role === 'SUPER_ADMIN' ? t('access.full') : u.accessGrants ? t('access.custom') : t(roleI18nKey(u.role))}</Td>
                   <Td mac className="text-[11px]">
                     {u.internalStaff ? (
                       <button type="button" className="text-[#007aff] hover:underline" onClick={(e) => { e.stopPropagation(); navigate(`/equipe-interne/${u.internalStaff!.id}`); }}>
@@ -420,7 +388,7 @@ export default function UsersPage() {
                   <Td mac className="mac-td-actions" onClick={(e) => e.stopPropagation()}>
                     <div className="mac-actions">
                       <MacActionBtn icon={Eye} tone="blue" title={t('common.view')} onClick={() => navigate(`/utilisateurs/${u.id}`)} />
-                      <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => navigate(`/utilisateurs/${u.id}`, { state: { edit: true } })} />
+                      <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => navigate(`/utilisateurs/${u.id}/acces`)} />
                     </div>
                   </Td>
                 </tr>
@@ -430,28 +398,6 @@ export default function UsersPage() {
         )}
         <Pagination page={page} pages={pages} total={total} limit={PAGE_SIZE} onPage={(p) => load(p)} mac />
       </Card>
-
-      <Modal open={open} title={t('actions.newUser')} onClose={() => setOpen(false)} size="md"
-        footer={<><Btn variant="secondary" onClick={() => setOpen(false)}>{t('common.cancel')}</Btn><Btn form="user-form" type="submit">{t('common.add')}</Btn></>}
-      >
-        <form id="user-form" onSubmit={save} className="grid gap-3 sm:grid-cols-2">
-          <Input label={t('fields.firstNameRequired')} required value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} />
-          <Input label={t('fields.lastNameRequired')} required value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} />
-          <Input label={t('fields.emailRequired')} type="email" required className="sm:col-span-2" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-          <Input label={t('fields.passwordRequiredStar')} type="password" required className="sm:col-span-2" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-          <Select label={t('fields.role')} value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-            {roleOptions.map((r) => (
-              <option key={r.value} value={r.value}>{r.label}</option>
-            ))}
-          </Select>
-          <Select label={t('fields.status')} value={form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.value })}>
-            <option value="true">{t('fields.active')}</option>
-            <option value="false">{t('fields.inactive')}</option>
-          </Select>
-          <p className="sm:col-span-2 text-[11px] text-gic-muted">{t('pages.usersRhHint')}</p>
-          {formError && <p className="sm:col-span-2 text-[11px] text-gic-coral">{formError}</p>}
-        </form>
-      </Modal>
     </div>
   );
 }

@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
 import { PrintHistory, isPrintLog } from '../components/PrintHistory';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Shield, Clock, Link2, Info, History, Printer
 } from 'lucide-react';
 import { api, formatDate, formatDateTime } from '../lib/api';
 import { PrintChoiceModal } from '../components/PrintChoiceModal';
 import { printFieldGrid, printTable, type PrintSection } from '../lib/printBlocks';
-import { useAuth } from '../context/AuthContext';
+import type { AccessGrants } from '../lib/accessCatalog';
 import { roleLabel } from '../lib/permissions';
-import { Btn, Card, Input, KpiCard, MacActionBtn, Modal, StatusPill, Select, PageBackLink } from '../components/ui';
+import { Btn, Card, KpiCard, MacActionBtn, StatusPill, PageBackLink } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import MacProfilePhoto from '../components/MacProfilePhoto';
 import { useI18n } from '../i18n/I18nContext';
@@ -28,39 +28,19 @@ type UserDetail = {
   lastLoginAt?: string | null;
   createdAt: string;
   internalStaff?: { id: string; reference?: string | null } | null;
+  accessGrants?: AccessGrants | null;
   _count?: { auditLogs: number; notifications: number; managedChantiers: number };
 };
-
-const ROLES = [
-  { value: 'SUPER_ADMIN', label: 'Super Administrateur' },
-  { value: 'ADMIN', label: 'Administrateur' },
-  { value: 'COMPTABLE', label: 'Comptable' },
-  { value: 'COMMERCIAL', label: 'Commercial' },
-  { value: 'CHEF_CHANTIER', label: 'Chef de chantier' },
-  { value: 'USER', label: 'Utilisateur' },
-];
 
 export default function UserDetailPage() {
   const { t } = useI18n();
   const { id } = useParams();
   const navigate = useNavigate();
-  const location = useLocation();
-  const { user: me } = useAuth();
   const [item, setItem] = useState<UserDetail | null>(null);
   const [history, setHistory] = useState<any[]>([]);
   const [printOpen, setPrintOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('infos');
   const [error, setError] = useState('');
-  const [editOpen, setEditOpen] = useState(false);
-  const [formError, setFormError] = useState('');
-  const [form, setForm] = useState({
-    firstName: '',
-    lastName: '',
-    role: 'USER',
-    isActive: 'true',
-    password: '',
-  });
-
   function load() {
     if (!id) return;
     setError('');
@@ -74,46 +54,6 @@ export default function UserDetailPage() {
 
   useEffect(() => { load(); }, [id]);
   useEffect(() => { if (tab === 'historique') loadHistory(); }, [tab, id]);
-
-  function openEdit() {
-    if (!item) return;
-    setForm({
-      firstName: item.firstName,
-      lastName: item.lastName,
-      role: item.role,
-      isActive: item.isActive ? 'true' : 'false',
-      password: '',
-    });
-    setFormError('');
-    setEditOpen(true);
-  }
-
-  useEffect(() => {
-    if (item && (location.state as { edit?: boolean } | null)?.edit) {
-      openEdit();
-      navigate(location.pathname, { replace: true, state: null });
-    }
-  }, [item, location.state, location.pathname, navigate]);
-
-  async function saveEdit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!id) return;
-    setFormError('');
-    try {
-      const body: Record<string, unknown> = {
-        firstName: form.firstName,
-        lastName: form.lastName,
-        role: form.role,
-        isActive: form.isActive === 'true',
-      };
-      if (form.password) body.password = form.password;
-      await api(`/auth/users/${id}`, { method: 'PUT', body: JSON.stringify(body) });
-      setEditOpen(false);
-      load();
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : t('common.error'));
-    }
-  }
 
   function openPrint() {
     if (!item) return;
@@ -131,8 +71,6 @@ export default function UserDetailPage() {
       </Card>
     );
   }
-
-  const isSelf = me?.id === item!.id;
 
   return (
     <div className="space-y-0">
@@ -153,7 +91,7 @@ export default function UserDetailPage() {
         </div>
         <div className="mac-page-actions">
           <Btn variant="secondary" icon={Printer} onClick={openPrint}>{t('common.print')}</Btn>
-          <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={openEdit} />
+          <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => navigate(`/utilisateurs/${item!.id}/acces`)} />
         </div>
       </div>
 
@@ -216,26 +154,6 @@ export default function UserDetailPage() {
         )}
             </DetailShell>
 
-      <Modal open={editOpen} title={t('actions.editAccount')} onClose={() => setEditOpen(false)} size="md"
-        footer={<><Btn variant="secondary" onClick={() => setEditOpen(false)}>{t('common.cancel')}</Btn><Btn form="edit-user-form" type="submit">{t('common.save')}</Btn></>}
-      >
-        <form id="edit-user-form" onSubmit={saveEdit} className="grid gap-3 sm:grid-cols-2">
-          <Input label={t('fields.firstName') + ' *'} required value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} />
-          <Input label={t('fields.lastName') + ' *'} required value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} />
-          <Select label={t('fields.role')} value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-            {ROLES.filter((r) => me?.role === 'SUPER_ADMIN' || r.value !== 'SUPER_ADMIN').map((r) => (
-              <option key={r.value} value={r.value}>{r.label}</option>
-            ))}
-          </Select>
-          <Select label={t('fields.status')} value={form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.value })} disabled={isSelf}>
-            <option value="true">{t('status.active')}</option>
-            <option value="false">{t('status.inactive')}</option>
-          </Select>
-          <Input label={t('fields.newPassword')} type="password" className="sm:col-span-2" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-          {isSelf && <p className="sm:col-span-2 text-[11px] text-gic-muted">{t('msg.cannotDisableSelf')}</p>}
-          {formError && <p className="sm:col-span-2 text-[11px] text-gic-coral">{formError}</p>}
-        </form>
-      </Modal>
       <PrintChoiceModal
         open={printOpen}
         title={`${item!.firstName} ${item!.lastName}`}

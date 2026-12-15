@@ -3,7 +3,8 @@ import {
   Users, UserCircle, UserCog, MapPin, Building2, Handshake, Home,
   HardHat, ShoppingCart, Truck, FolderOpen, Inbox, FileText, Reply, CreditCard, ClipboardList, Cog, Shield, Tags, Package,
 } from 'lucide-react';
-import { canAccessRoute } from './permissions';
+import { canAccessRoute, canDoAction } from './permissions';
+import type { AccessGrants } from './accessCatalog';
 
 export type CreateNavItem = { to: string; label: string; icon: LucideIcon };
 
@@ -49,8 +50,8 @@ export const CREATE_GROUPS: CreateNavGroup[] = [
     items: [
       { to: '/chantiers?create=1', label: 'create.site', icon: HardHat },
       { to: '/achats?create=1', label: 'create.purchase', icon: ShoppingCart },
-      { to: '/achats?create=famille', label: 'create.family', icon: Tags },
-      { to: '/achats?create=produit', label: 'create.product', icon: Package },
+      { to: '/achats?tab=produits&create=famille', label: 'create.family', icon: Tags },
+      { to: '/achats?tab=produits&create=produit', label: 'create.product', icon: Package },
       { to: '/fournisseurs?create=1', label: 'create.supplier', icon: Truck },
     ],
   },
@@ -75,11 +76,14 @@ export const CREATE_GROUPS: CreateNavGroup[] = [
   },
 ];
 
-export function filterCreateGroups(role: string, modules?: string[] | null): CreateNavGroup[] {
+export function filterCreateGroups(role: string, modules?: string[] | null, grants?: AccessGrants | null): CreateNavGroup[] {
   return CREATE_GROUPS
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => canAccessRoute(role, item.to.split('?')[0], modules)),
+      items: group.items.filter((item) => {
+        const path = item.to.split('?')[0];
+        return canAccessRoute(role, path, modules, grants) && canDoAction(role, path, 'create', modules, grants);
+      }),
     }))
     .filter((group) => group.items.length > 0);
 }

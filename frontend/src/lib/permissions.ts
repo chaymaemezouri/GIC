@@ -1,4 +1,5 @@
 import { isNavPathVisible } from './featureFlags';
+import { grantsAllowAction, grantsAllowRoute, grantsAllowWrite, type AccessAction, type AccessGrants } from './accessCatalog';
 
 export type PermissionModule =
   | 'dashboard'
@@ -96,9 +97,15 @@ export function pathnameToModule(pathname: string): PermissionModule {
   return 'shared';
 }
 
-export function canAccessRoute(role: string, pathname: string, custom?: string[] | null): boolean {
+export function canAccessRoute(
+  role: string,
+  pathname: string,
+  custom?: string[] | null,
+  grants?: AccessGrants | null,
+): boolean {
   if (!isNavPathVisible(pathname)) return false;
   if (role === 'SUPER_ADMIN' || role === 'ADMIN') return true;
+  if (grants) return grantsAllowRoute(grants, pathname);
   const module = pathnameToModule(pathname);
   if (module === 'shared') return true;
   return hasModule(role, module, custom);
@@ -112,13 +119,37 @@ export function canManageUsers(role: string) {
   return role === 'SUPER_ADMIN' || role === 'ADMIN';
 }
 
-export function canWriteModule(role: string, pathname: string, custom?: string[] | null): boolean {
+export function canDoAction(
+  role: string,
+  pathname: string,
+  action: AccessAction,
+  custom?: string[] | null,
+  grants?: AccessGrants | null,
+) {
   if (role === 'SUPER_ADMIN' || role === 'ADMIN') return true;
+  if (grants) return grantsAllowAction(grants, pathname, action);
+  if (action === 'read') return canAccessRoute(role, pathname, custom, null);
+  return canWriteModule(role, pathname, custom, null);
+}
+
+export function canWriteModule(
+  role: string,
+  pathname: string,
+  custom?: string[] | null,
+  grants?: AccessGrants | null,
+): boolean {
+  if (role === 'SUPER_ADMIN' || role === 'ADMIN') return true;
+  if (grants) return grantsAllowWrite(grants, pathname);
   const module = pathnameToModule(pathname);
   if (module === 'shared' || module === 'dashboard' || module === 'notifications') return false;
   return hasModule(role, module, custom);
 }
 
-export function filterByRole<T extends { to: string }>(role: string, items: T[], custom?: string[] | null): T[] {
-  return items.filter((item) => canAccessRoute(role, item.to.split('?')[0], custom));
+export function filterByRole<T extends { to: string }>(
+  role: string,
+  items: T[],
+  custom?: string[] | null,
+  grants?: AccessGrants | null,
+): T[] {
+  return items.filter((item) => canAccessRoute(role, item.to.split('?')[0], custom, grants));
 }

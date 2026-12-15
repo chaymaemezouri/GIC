@@ -61,6 +61,7 @@ export type EntityPickerPanelProps = {
   showMissionFilter?: boolean;
   missionFilter?: MissionFilter;
   onMissionFilterChange?: (filter: MissionFilter) => void;
+  disabledIds?: string[] | Set<string>;
 };
 
 const PAGE_SIZE = 7;
@@ -90,6 +91,7 @@ export function EntityPickerPanel({
   showMissionFilter = false,
   missionFilter = 'all',
   onMissionFilterChange,
+  disabledIds,
 }: EntityPickerPanelProps) {
   const { t } = useI18n();
   const resolvedSearchPlaceholder = searchPlaceholder ?? t('fields.filterNameRefEmail');
@@ -103,6 +105,11 @@ export function EntityPickerPanel({
     if (!excludeIds) return new Set<string>();
     return excludeIds instanceof Set ? excludeIds : new Set(excludeIds);
   }, [excludeIds]);
+
+  const disabled = useMemo(() => {
+    if (!disabledIds) return new Set<string>();
+    return disabledIds instanceof Set ? disabledIds : new Set(disabledIds);
+  }, [disabledIds]);
 
   const filtered = useMemo(() => {
     const raw = query.trim();
@@ -138,6 +145,7 @@ export function EntityPickerPanel({
   }, [page, totalPages]);
 
   function handleItemClick(id: string) {
+    if (disabled.has(id)) return;
     if (multiple) {
       onToggleSelect?.(id);
       return;
@@ -195,13 +203,16 @@ export function EntityPickerPanel({
           <div className="mac-client-picker-list" role="listbox" aria-label={resolvedAriaLabel} aria-multiselectable={multiple || undefined}>
             {pageItems.map((item) => {
               const selected = isSelected(item.id);
+              const locked = disabled.has(item.id);
               return (
                 <button
                   key={item.id}
                   type="button"
                   role="option"
                   aria-selected={selected}
-                  className={`mac-client-picker-row${selected ? ' mac-client-picker-row-selected' : ''}`}
+                  aria-disabled={locked || undefined}
+                  disabled={locked}
+                  className={`mac-client-picker-row${selected ? ' mac-client-picker-row-selected' : ''}${locked ? ' opacity-60' : ''}`}
                   onClick={() => handleItemClick(item.id)}
                 >
                   <div className="mac-client-picker-row-main">

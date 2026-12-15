@@ -16,6 +16,7 @@ import { EntityPickerPanel, workforceToPickerItem } from './EntityPickerPanel';
 import { SelectAllTh, SelectTd, SelectionBar } from './RowSelection';
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useI18n } from '../i18n/I18nContext';
+import { overtimeHoursFromPay, overtimePay } from '../lib/overtime';
 
 export type SessionSummary = {
   id: string;
@@ -38,6 +39,7 @@ type SessionLine = {
   dayValue: number;
   totalDay: number;
   dayRate?: number | null;
+  overtimeHours?: number | null;
   advance: number;
   bonus: number;
   validated: boolean;
@@ -146,6 +148,13 @@ function DaySelect({
       options={dayChoices(value).map((option) => ({ value: option, label: option.replace('.', ',') }))}
     />
   );
+}
+
+function shownOvertimeHours(line: { bonus?: number | null; overtimeHours?: number | null; dayRate?: number | null; workforce?: { dailySalary?: number | null } }) {
+  const rate = Number(line.dayRate || line.workforce?.dailySalary || 0);
+  if (line.overtimeHours != null && line.overtimeHours >= 0) return line.overtimeHours;
+  if (line.overtimeHours != null && line.overtimeHours < 0) return overtimeHoursFromPay(line.bonus || 0, rate);
+  return Number(line.bonus || 0);
 }
 
 function num(v: string) {
@@ -452,7 +461,7 @@ export default function PointageSessionManager({
       days: fmtDays(line.dayValue ?? line.totalDay ?? 0),
       dayRate: String(line.dayRate ?? line.workforce.dailySalary ?? ''),
       advance: String(line.advance ?? 0),
-      bonus: String(line.bonus ?? 0),
+      bonus: String(shownOvertimeHours(line)),
     };
   }
 
@@ -520,7 +529,7 @@ export default function PointageSessionManager({
       days += d;
       brut += d * rate;
       advances += num(e.advance);
-      bonuses += num(e.bonus);
+      bonuses += overtimePay(num(e.bonus), rate);
     }
     return { days, brut, advances, bonuses };
   }, [rows, drafts, detail]);
@@ -585,7 +594,7 @@ export default function PointageSessionManager({
           workforceId: r.workforceId,
           dayValue: Math.min(1, num(e.days)),
           advance: num(e.advance),
-          bonus: num(e.bonus),
+          overtimeHours: num(e.bonus),
           ...(validate ? { validated: true } : {}),
         };
       });
@@ -744,7 +753,7 @@ export default function PointageSessionManager({
     const days = (r: SessionRow) => num(rowFor(r.workforceId).days);
     const rate = (r: SessionRow) => workerRate(r.worker);
     const advance = (r: SessionRow) => num(rowFor(r.workforceId).advance);
-    const bonus = (r: SessionRow) => num(rowFor(r.workforceId).bonus);
+    const bonus = (r: SessionRow) => overtimePay(num(rowFor(r.workforceId).bonus), rate(r));
     const sum = (list: SessionRow[], fn: (r: SessionRow) => number) => list.reduce((s, r) => s + fn(r), 0);
     const selected = rows.filter((r) => selection.isSelected(r.id));
     const sessionStatus = allValidated
@@ -1165,15 +1174,16 @@ export default function PointageSessionManager({
                           </Td>
                           <Td mac>
                             <input
-                              className={cellClass(locked, 'w-24')}
+                              className={cellClass(locked, 'w-20')}
                               type="number"
                               min={0}
-                              step="0.01"
+                              step="0.5"
                               readOnly={locked}
                               title={t('msg.overtimeFormula')}
                               value={e.bonus}
                               onChange={(ev) => patchRow(r.workforceId, { bonus: ev.target.value })}
                             />
+                            <span className="block text-[10px] text-gic-muted">{formatMad(overtimePay(num(e.bonus), rate))}</span>
                           </Td>
                           <Td mac>
                             {locked ? (

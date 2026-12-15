@@ -242,6 +242,13 @@ const DELIVERY_COLUMNS = [
   'ALTER TABLE "Appointment" ADD COLUMN endsAt DATETIME',
   'ALTER TABLE "Appointment" ADD COLUMN status TEXT DEFAULT \'planifie\'',
   'ALTER TABLE "Appointment" ADD COLUMN clientId TEXT',
+  'ALTER TABLE "CashMovement" ADD COLUMN operationNo TEXT',
+  'ALTER TABLE "CashMovement" ADD COLUMN internalRef TEXT',
+  'ALTER TABLE "CashMovement" ADD COLUMN payerName TEXT',
+  'ALTER TABLE "CashMovement" ADD COLUMN reconnuId TEXT',
+  'ALTER TABLE "Pointage" ADD COLUMN overtimeHours REAL',
+  'ALTER TABLE "Project" ADD COLUMN managerStaffId TEXT',
+  'ALTER TABLE "User" ADD COLUMN accessGrants TEXT',
 ];
 
 async function ensureDeliveryColumns(client: typeof prisma) {

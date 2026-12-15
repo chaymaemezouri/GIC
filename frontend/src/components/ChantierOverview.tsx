@@ -159,9 +159,9 @@ export default function ChantierOverviewPanel({
   const topAlert = alerts[0];
   const purchasesPreview = recentPurchases.slice(0, 3);
 
-  const budgetLabel = synthèse.budgetAchats > 0
-    ? formatMad(Math.max(0, synthèse.budgetAchats - synthèse.depense))
-    : formatMad(synthèse.depense);
+  const spent = Number(synthèse.depense || 0);
+  const budget = Number(synthèse.budgetAchats || 0);
+  const budgetLabel = budget > 0 ? formatMad(budget - spent) : '—';
 
   return (
     <div className="chantier-overview">
@@ -185,7 +185,7 @@ export default function ChantierOverviewPanel({
           />
         )}
         <MetricChip icon={Users} label={t('tabs.personnel')} value={synthèse.personnel} />
-        <MetricChip icon={Wallet} label={t('siteOps.moneySpent')} value={formatMad((synthèse.depense || 0) + (synthèse.costMO || 0))} />
+        <MetricChip icon={Wallet} label={t('siteOps.moneySpent')} value={formatMad(spent)} />
         <MetricChip icon={ShoppingCart} label={t('siteOps.moneyLeft')} value={budgetLabel} tone="accent" />
         {((synthèse.subcontractPaid ?? 0) > 0 || (synthèse.subcontractDue ?? 0) > 0) && (
           <MetricChip icon={Wallet} label={t('detail.stAmountDue')} value={formatMad(synthèse.subcontractDue || 0)} tone="warn" />

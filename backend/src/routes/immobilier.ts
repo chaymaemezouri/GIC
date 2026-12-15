@@ -370,8 +370,58 @@ router.get('/projects', async (req, res) => {
     }),
     prisma.project.count({ where }),
   ]);
-  res.json({ items, total, page, limit, pages: Math.ceil(total / limit) || 1 });
+  res.json({ items: await attachProjectManagers(items), total, page, limit, pages: Math.ceil(total / limit) || 1 });
 });
+
+async function saveProjectManager(projectId: string, raw: unknown) {
+  const staffId = raw ? String(raw).trim() : '';
+  if (!staffId) {
+    await prisma.$executeRawUnsafe('UPDATE Project SET managerStaffId = NULL WHERE id = ?', projectId);
+    return null;
+  }
+  const staff = await prisma.internalStaff.findUnique({
+    where: { id: staffId },
+    select: { id: true, firstName: true, lastName: true, jobTitle: true },
+  });
+  if (!staff) {
+    const err = new Error('Ce chef de chantier ne figure pas dans l\'équipe interne') as Error & { status?: number };
+    err.status = 400;
+    throw err;
+  }
+  await prisma.$executeRawUnsafe('UPDATE Project SET managerStaffId = ? WHERE id = ?', staff.id, projectId);
+  return staff;
+}
+
+async function attachProjectManagers<T extends { id: string }>(projects: T[]) {
+  if (!projects.length) return projects.map((project) => ({ ...project, managerStaffId: null as string | null, managerStaff: null }));
+  const marks = projects.map(() => '?').join(',');
+  let rows: { id: string; managerStaffId: string | null }[] = [];
+  try {
+    rows = await prisma.$queryRawUnsafe(
+      `SELECT id, managerStaffId FROM Project WHERE id IN (${marks})`,
+      ...projects.map((project) => project.id),
+    );
+  } catch {
+    rows = [];
+  }
+  const staffIds = [...new Set(rows.map((row) => row.managerStaffId).filter((id): id is string => !!id))];
+  const staff = staffIds.length
+    ? await prisma.internalStaff.findMany({
+      where: { id: { in: staffIds } },
+      select: { id: true, firstName: true, lastName: true, jobTitle: true },
+    })
+    : [];
+  const byStaff = new Map(staff.map((row) => [row.id, row]));
+  const byProject = new Map(rows.map((row) => [row.id, row.managerStaffId]));
+  return projects.map((project) => {
+    const managerStaffId = byProject.get(project.id) || null;
+    return {
+      ...project,
+      managerStaffId,
+      managerStaff: managerStaffId ? byStaff.get(managerStaffId) || null : null,
+    };
+  });
+}
 
 function applyProjectOwnershipRules(data: Record<string, unknown>) {
   data.ownershipType = normalizeProjectOwnershipType(data.ownershipType);
@@ -387,6 +437,13 @@ router.post('/projects', async (req, res) => {
   const clientId = ownershipType === 'client' ? (req.body.clientId || null) : null;
   const coords = readCoordPair(req.body);
   if (coords.error) return res.status(400).json({ message: coords.error });
+  if (req.body.managerStaffId) {
+    const staff = await prisma.internalStaff.findUnique({
+      where: { id: String(req.body.managerStaffId) },
+      select: { id: true },
+    });
+    if (!staff) return res.status(400).json({ message: 'Ce chef de chantier ne figure pas dans l\'équipe interne' });
+  }
   const project = await prisma.project.create({
     data: {
       reference: await nextReference('PRJ'),
@@ -402,8 +459,22 @@ router.post('/projects', async (req, res) => {
     },
   });
   await savePlaceCoords('Project', project.id, coords.coordX, coords.coordY);
+  let managerStaff = null;
+  try {
+    managerStaff = await saveProjectManager(project.id, req.body.managerStaffId);
+  } catch (err) {
+    const status = (err as { status?: number }).status;
+    if (status) return res.status(status).json({ message: err instanceof Error ? err.message : 'Chef de chantier invalide' });
+    throw err;
+  }
   await audit(req, 'création', 'Project', project.id, project.name);
-  res.status(201).json({ ...project, coordX: coords.coordX, coordY: coords.coordY });
+  res.status(201).json({
+    ...project,
+    coordX: coords.coordX,
+    coordY: coords.coordY,
+    managerStaffId: managerStaff?.id || null,
+    managerStaff,
+  });
 });
 
 router.post('/projects/:id/prints', async (req, res) => {
@@ -711,8 +782,9 @@ router.get('/projects/:id', async (req, res) => {
   const { properties, ...rest } = project;
   await attachPlaceCoords('Project', [rest]);
   if (rest.location) await attachPlaceCoords('Location', [rest.location]);
+  const [withManager] = await attachProjectManagers([rest]);
   res.json({
-    ...rest,
+    ...withManager,
     summary: {
       biens: properties.length,
       byStatus,
@@ -746,8 +818,23 @@ router.put('/projects/:id', async (req, res) => {
     },
   });
   if (coords) await savePlaceCoords('Project', project.id, coords.coordX, coords.coordY);
+  let managerStaff: { id: string; firstName: string; lastName: string; jobTitle: string | null } | null | undefined;
+  if ('managerStaffId' in req.body) {
+    try {
+      managerStaff = await saveProjectManager(project.id, req.body.managerStaffId);
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      if (status) return res.status(status).json({ message: err instanceof Error ? err.message : 'Chef de chantier invalide' });
+      throw err;
+    }
+  }
   await audit(req, 'modification', 'Project', project.id, project.name);
-  res.json({ ...project, ...(coords ? { coordX: coords.coordX, coordY: coords.coordY } : {}) });
+  const [withManager] = await attachProjectManagers([project]);
+  res.json({
+    ...withManager,
+    ...(managerStaff !== undefined ? { managerStaff } : {}),
+    ...(coords ? { coordX: coords.coordX, coordY: coords.coordY } : {}),
+  });
 });
 
 router.delete('/projects/:id', async (req, res) => {

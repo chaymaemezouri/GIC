@@ -48,9 +48,9 @@ export function buildChantierOverview(chantier: {
   const subcontractors = chantier.subcontractors || [];
   const subcontractCommitted = subcontractors.reduce((s, row) => s + Number(row.amount || 0), 0);
   const subcontractPaid = subcontractors.reduce((s, row) => s + Number(row.paidAmount || 0), 0);
-  const depense = depenseAchats + docsFees + depenseEngins + subcontractPaid;
-  const estimatedBudget = Math.round(depenseAchats * 1.55) || 0;
-  const budgetAchats = chantier.budgetAchats != null ? Number(chantier.budgetAchats) : estimatedBudget;
+  const costMO = Math.round(Number(chantier.costMO || 0) * 100) / 100;
+  const depense = Math.round((depenseAchats + docsFees + depenseEngins + subcontractPaid + costMO) * 100) / 100;
+  const budgetAchats = chantier.budgetAchats != null ? Number(chantier.budgetAchats) : 0;
   const achatsOuverts = purchases.filter((p) => (OPEN_STATUSES as string[]).includes(p.status)).length;
 
   // Structure Tranche → Groupe → étages
@@ -216,11 +216,11 @@ export function buildChantierOverview(chantier: {
       docsFees,
       achatsOuverts,
       alertes: alerts.length,
-      costMO: Number(chantier.costMO || 0),
+      costMO,
       cnssNonDeclare: Number(chantier.cnssNonDeclare || 0),
       subcontractPaid: Math.round(subcontractPaid * 100) / 100,
       subcontractDue: Math.round(Math.max(0, subcontractCommitted - subcontractPaid) * 100) / 100,
-      budgetTotal: budgetAchats + Number(chantier.costMO || 0),
+      budgetTotal: budgetAchats,
     },
     structure,
     taskBars,

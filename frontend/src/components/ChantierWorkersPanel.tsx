@@ -39,8 +39,14 @@ type WorkerOption = {
   category?: string | null;
   phone1?: string | null;
   photo?: string | null;
-  assignments?: Array<{ chantier?: { id?: string; name?: string } | null }>;
+  assignments?: Array<{ endDate?: string | null; chantier?: { id?: string; name?: string } | null }>;
 };
+
+function assignmentStillOpen(endDate?: string | null) {
+  if (!endDate) return true;
+  const end = isoDay(endDate);
+  return !end || end >= todayIso();
+}
 
 function isoDay(value?: string | null) {
   if (!value) return '';
@@ -102,6 +108,15 @@ export function ChantierWorkersPanel({ chantierId, assignments, tranches, fixedT
     return ids;
   }, [assignments, workers, chantierId]);
 
+  const busyElsewhereIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const w of workers) {
+      const elsewhere = (w.assignments || []).some((a) => a.chantier?.id && a.chantier.id !== chantierId && assignmentStillOpen(a.endDate));
+      if (elsewhere) ids.add(w.id);
+    }
+    return ids;
+  }, [workers, chantierId]);
+
   const visible = useMemo(() => {
     const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const rows = [...assignments].sort((a, b) =>
@@ -146,6 +161,7 @@ export function ChantierWorkersPanel({ chantierId, assignments, tranches, fixedT
   }
 
   function toggleWorker(id: string) {
+    if (busyElsewhereIds.has(id)) return;
     setSelectedIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
   }
 
@@ -446,6 +462,7 @@ export function ChantierWorkersPanel({ chantierId, assignments, tranches, fixedT
           <EntityPickerPanel
             items={pickerItems}
             excludeIds={assignedIds}
+            disabledIds={busyElsewhereIds}
             multiple
             selectedIds={selectedIds}
             onToggleSelect={toggleWorker}

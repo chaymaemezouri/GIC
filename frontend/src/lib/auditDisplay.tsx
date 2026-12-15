@@ -59,6 +59,8 @@ export const AUDIT_ENTITY_LABELS: Record<string, string> = {
   InternalStaff: 'Équipe interne',
   DropdownOption: 'Référentiel',
   Document: 'Document',
+  Fichier: 'Fichier',
+  Impression: 'Liste',
   ArchiveEntry: 'Archive',
 };
 

@@ -3,7 +3,7 @@ import { appAlert, appConfirm } from '../lib/dialog';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Plus, Upload, Download, Printer, Eye, Trash2, Pencil, FileText, FolderOpen, CalendarClock,
+  Plus, Upload, Download, Printer, Eye, Trash2, Pencil, FileText, CalendarClock,
   AlertTriangle, Inbox, Send, SlidersHorizontal, Check, ArrowUp, ArrowDown,
 } from 'lucide-react';
 import { api, downloadCsv, downloadExcel, uploadDocument, uploadForm, formatDate, formatMad, type PaginatedResponse } from '../lib/api';
@@ -69,8 +69,8 @@ export default function DocumentsPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab: TabId = searchParams.get('tab') === 'bureau' ? 'bureau' : 'documents';
-  const [tab, setTab] = useState<TabId>(initialTab);
+  const initialTab: TabId = 'documents';
+  const [tab] = useState<TabId>(initialTab);
   const tabRef = useRef(initialTab);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [archives, setArchives] = useState<Archive[]>([]);
@@ -240,15 +240,14 @@ export default function DocumentsPage() {
   }, []);
 
   useEffect(() => {
-    const next: TabId = searchParams.get('tab') === 'bureau' ? 'bureau' : 'documents';
-    if (next !== tab) switchTab(next);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+    if (searchParams.get('tab') !== 'bureau') return;
+    const qs = new URLSearchParams(searchParams);
+    navigate(`/archives?${qs.toString()}`, { replace: true });
+  }, [searchParams, navigate]);
 
   useEffect(() => {
-    if (searchParams.get('create') !== '1') return;
-    if (searchParams.get('tab') === 'bureau') openArchiveCreate();
-    else setUploadOpen(true);
+    if (searchParams.get('create') !== '1' || searchParams.get('tab') === 'bureau') return;
+    setUploadOpen(true);
     const qs = new URLSearchParams(searchParams);
     qs.delete('create');
     setSearchParams(qs, { replace: true });
@@ -442,20 +441,6 @@ export default function DocumentsPage() {
     }
   }
 
-  function switchTab(id: TabId) {
-    tabRef.current = id;
-    setTab(id);
-    setShowFilters(false);
-    const nextSort = id === 'bureau' ? 'date' : 'createdAt';
-    const nextOrder = defaultOrderForSort(nextSort);
-    setSort(nextSort);
-    setOrder(nextOrder);
-    setPage(1);
-    loadStats();
-    if (id === 'documents') loadDocs(1, { sort: nextSort, order: nextOrder });
-    else loadArchives(1, { sort: nextSort, order: nextOrder });
-  }
-
   const categories = [...new Set([...DOC_CATEGORIES, ...stats.categories])];
   const hasActiveFilters = tab === 'documents'
     ? !!q || !!alertFilter || !!categoryFilter
@@ -471,8 +456,8 @@ export default function DocumentsPage() {
     <div className="space-y-0">
       <PageHeader
         mac
-        title={tab === 'bureau' ? t('nav.bureauOrdre') : t('pages.documents')}
-        subtitle={tab === 'bureau' ? t('pages.bureauSubtitle') : t('pages.documentsSubtitle')}
+        title={t('pages.documents')}
+        subtitle={t('pages.documentsSubtitle')}
         actions={
           <>
             <Btn variant="secondary" icon={CalendarClock} onClick={() => navigate('/rendez-vous')}>{t('nav.appointments')}</Btn>
@@ -481,34 +466,16 @@ export default function DocumentsPage() {
             <div className="mac-action-group">
               <MacActionBtn icon={Printer} tone="gray" title={t('common.print')} onClick={printList} />
             </div>
-            {tab === 'documents' ? (
-              <Btn icon={Upload} onClick={() => setUploadOpen(true)}>{t('actions.upload')}</Btn>
-            ) : (
-              <Btn icon={Plus} onClick={openArchiveCreate}>{t('actions.newBureauEntry')}</Btn>
-            )}
+            <Btn icon={Upload} onClick={() => setUploadOpen(true)}>{t('actions.upload')}</Btn>
           </>
         }
       />
 
-      <div className="mac-kpi-grid mac-kpi-grid-5">
+      <div className="mac-kpi-grid">
         <KpiCard title={t('pages.documents')} value={stats.total} icon={FileText} tone="violet" delta={formatSize(stats.totalSize)} deltaTone="muted" />
         <KpiCard title={t('kpi.expiring30d')} value={stats.expiring} icon={AlertTriangle} tone="amber" delta={t('kpi.expiredCount', { count: stats.expired })} deltaTone="muted" />
         <KpiCard title={t('docs.lateDossiers')} value={stats.late || 0} icon={AlertTriangle} tone="coral" />
-        <KpiCard title={t('kpi.bureauOrdre')} value={stats.archivesTotal} icon={FolderOpen} tone="emerald" delta={t('kpi.incomingCount', { count: stats.archivesEntrant })} deltaTone="muted" />
-        <KpiCard title={t('kpi.outgoingMail')} value={stats.archivesSortant} icon={Send} tone="coral" />
       </div>
-
-      <Card className="mb-4">
-        <Tabs
-          mac
-          active={tab}
-          onChange={(id) => switchTab(id as TabId)}
-          tabs={[
-            { id: 'documents', label: t('msg.tabsDocuments', { count: stats.total }) },
-            { id: 'bureau', label: t('msg.tabsBureau', { count: stats.archivesTotal }) },
-          ]}
-        />
-      </Card>
 
       {tab === 'bureau' && (
         <Card className="mb-4">

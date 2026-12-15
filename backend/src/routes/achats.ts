@@ -60,7 +60,10 @@ const supplierAccountInclude = {
   status: true,
   totalPrice: true,
   paidAmount: true,
-  lines: { select: { id: true, quantity: true, amountTTC: true, product: true } },
+  quantity: true,
+  unitPrice: true,
+  unit: true,
+  lines: { select: { id: true, quantity: true, unitPrice: true, unit: true, amountTTC: true, product: true } },
   deliveries: {
     orderBy: { date: 'desc' as const },
     select: {
@@ -365,6 +368,7 @@ router.get('/suppliers/:id/account', async (req, res) => {
       credit: number;
       remaining: number;
       status: string;
+      lines: { quantity: number; unitPrice: number; unit: string | null }[];
     }> = [];
     const total = roundMoney(Number(purchase.totalPrice || 0));
     const paidOnPurchase = roundMoney(purchase.payments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0));
@@ -383,6 +387,15 @@ router.get('/suppliers/:id/account', async (req, res) => {
         credit: total,
         remaining,
         status: purchase.status,
+        lines: (purchase.lines.length ? purchase.lines : [{
+          quantity: purchase.quantity,
+          unitPrice: purchase.unitPrice,
+          unit: purchase.unit,
+        }]).map((line) => ({
+          quantity: Number(line.quantity || 0),
+          unitPrice: Number(line.unitPrice || 0),
+          unit: line.unit || null,
+        })),
       });
     }
     for (const payment of purchase.payments) {
@@ -399,6 +412,7 @@ router.get('/suppliers/:id/account', async (req, res) => {
         credit: 0,
         remaining: 0,
         status: purchase.status,
+        lines: [],
       });
     }
     return rows;
@@ -548,26 +562,71 @@ router.post('/suppliers/:id/portal-password', async (req, res) => {
 
 router.use('/purchases', purchasesRoutes);
 
+function catalogKey(value: unknown) {
+  return String(value || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('fr');
+}
+
 router.get('/families', async (_req, res) => {
-  res.json(await prisma.purchaseFamily.findMany({ include: { designations: true } }));
+  res.json(await prisma.purchaseFamily.findMany({
+    include: { designations: { orderBy: { label: 'asc' } } },
+    orderBy: { name: 'asc' },
+  }));
 });
 
 router.post('/families', async (req, res) => {
-  const family = await prisma.purchaseFamily.create({ data: { name: req.body.name } });
+  const name = String(req.body.name || '').trim().replace(/\s+/g, ' ');
+  if (!name) return res.status(400).json({ message: 'Le nom de la famille est obligatoire' });
+  const families = await prisma.purchaseFamily.findMany({ select: { name: true } });
+  if (families.some((family) => catalogKey(family.name) === catalogKey(name))) {
+    return res.status(400).json({ message: 'Cette famille existe déjà' });
+  }
+  const family = await prisma.purchaseFamily.create({ data: { name } });
   res.status(201).json(family);
 });
 
+router.put('/families/:id', async (req, res) => {
+  const id = String(req.params.id);
+  const name = String(req.body.name || '').trim().replace(/\s+/g, ' ');
+  if (!name) return res.status(400).json({ message: 'Le nom de la famille est obligatoire' });
+  const current = await prisma.purchaseFamily.findUnique({ where: { id } });
+  if (!current) return res.status(404).json({ message: 'Famille introuvable' });
+  const families = await prisma.purchaseFamily.findMany({ select: { id: true, name: true } });
+  if (families.some((family) => family.id !== id && catalogKey(family.name) === catalogKey(name))) {
+    return res.status(400).json({ message: 'Cette famille existe déjà' });
+  }
+  res.json(await prisma.purchaseFamily.update({ where: { id }, data: { name } }));
+});
+
 router.post('/families/:id/designations', async (req, res) => {
+  const familyId = String(req.params.id);
+  const label = String(req.body.label || '').trim().replace(/\s+/g, ' ');
+  if (!label) return res.status(400).json({ message: 'Le nom du produit est obligatoire' });
+  const family = await prisma.purchaseFamily.findUnique({ where: { id: familyId }, include: { designations: true } });
+  if (!family) return res.status(404).json({ message: 'Famille introuvable' });
+  if (family.designations.some((item) => catalogKey(item.label) === catalogKey(label))) {
+    return res.status(400).json({ message: 'Ce produit existe déjà dans cette famille' });
+  }
   const designation = await prisma.purchaseDesignation.create({
-    data: { familyId: req.params.id, label: req.body.label },
+    data: { familyId, label },
   });
   res.status(201).json(designation);
 });
 
 router.put('/designations/:id', async (req, res) => {
+  const id = String(req.params.id);
+  const current = await prisma.purchaseDesignation.findUnique({ where: { id } });
+  if (!current) return res.status(404).json({ message: 'Produit introuvable' });
+  const label = String(req.body.label ?? current.label).trim().replace(/\s+/g, ' ');
+  if (!label) return res.status(400).json({ message: 'Le nom du produit est obligatoire' });
+  const familyId = req.body.familyId ? String(req.body.familyId) : current.familyId;
+  const family = await prisma.purchaseFamily.findUnique({ where: { id: familyId }, include: { designations: true } });
+  if (!family) return res.status(404).json({ message: 'Famille introuvable' });
+  if (family.designations.some((item) => item.id !== id && catalogKey(item.label) === catalogKey(label))) {
+    return res.status(400).json({ message: 'Ce produit existe déjà dans cette famille' });
+  }
   const designation = await prisma.purchaseDesignation.update({
-    where: { id: String(req.params.id) },
-    data: { label: req.body.label },
+    where: { id },
+    data: { label, familyId },
   });
   res.json(designation);
 });

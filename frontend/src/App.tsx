@@ -75,6 +75,7 @@ const MaintenanceDetailPage = lazy(() => import('./pages/MaintenanceDetailPage')
 const MissionDetailPage = lazy(() => import('./pages/MissionDetailPage'));
 const MissionsPage = lazy(() => import('./pages/MissionsPage'));
 const UsersPage = lazy(() => import('./pages/UsersPage'));
+const UserFormPage = lazy(() => import('./pages/UserFormPage'));
 const UserDetailPage = lazy(() => import('./pages/UserDetailPage'));
 const EquipeInternePage = lazy(() => import('./pages/EquipeInternePage'));
 const EquipeInterneDetailPage = lazy(() => import('./pages/EquipeInterneDetailPage'));
@@ -217,6 +218,8 @@ export default function App() {
               <Route path="parametres" element={<ParametresPage />} />
               <Route path="referentiels" element={<ReferentielsPage />} />
               <Route path="utilisateurs" element={<UsersPage />} />
+              <Route path="utilisateurs/nouveau" element={<UserFormPage />} />
+              <Route path="utilisateurs/:id/acces" element={<UserFormPage />} />
               <Route path="utilisateurs/:id" element={<UserDetailPage />} />
               <Route path="acces-refuse" element={<ForbiddenPage />} />
             </Route>

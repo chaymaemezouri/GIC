@@ -1,16 +1,35 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, Trash2, Lock } from 'lucide-react';
+import { Plus, Trash2, Lock, FileText, Inbox, Landmark } from 'lucide-react';
 import { api, formatDate, uploadForm, type PaginatedResponse } from '../lib/api';
 import { appAlert, appConfirm } from '../lib/dialog';
 import {
-  Btn, Card, EmptyState, Input, MacActionBtn, MacSearch, Modal, PageHeader, Pagination, Select, Tabs, TableWrap, Td, Th,
+  Btn, Card, EmptyState, Input, KpiCard, MacActionBtn, MacSearch, Modal, PageHeader, Pagination, Select, Tabs, TableWrap, Td, Th,
 } from '../components/ui';
 import { DocumentFileActions } from '../components/DocumentScanner';
 import { FilePieceLinks } from '../lib/documentDisplay';
 import { useI18n } from '../i18n/I18nContext';
 
 type Kind = 'papier' | 'bureau' | 'reponse';
+type View = 'tableau' | Kind;
+
+type KindStats = { total: number; entrant: number; sortant: number; month: number };
+type ArchiveStats = {
+  papier: KindStats;
+  bureau: KindStats;
+  reponse: KindStats;
+  locked: number;
+  recent: Array<{
+    id: string;
+    registerNo?: string | null;
+    date: string;
+    subject: string;
+    sender?: string | null;
+    recipient?: string | null;
+    direction?: string | null;
+    kind: string;
+  }>;
+};
 
 type Entry = {
   id: string;
@@ -32,10 +51,17 @@ function isKind(value: string | null): value is Kind {
   return value === 'papier' || value === 'bureau' || value === 'reponse';
 }
 
+function viewOf(value: string | null): View {
+  if (value === 'tableau' || isKind(value)) return value;
+  return 'tableau';
+}
+
 export default function ArchivesPage() {
   const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
-  const kind: Kind = isKind(searchParams.get('tab')) ? searchParams.get('tab') as Kind : 'papier';
+  const view: View = viewOf(searchParams.get('tab'));
+  const kind: Kind = isKind(view) ? view : 'papier';
+  const [stats, setStats] = useState<ArchiveStats | null>(null);
   const [items, setItems] = useState<Entry[]>([]);
   const [page, setPage] = useState(Number(searchParams.get('page') || 1));
   const [pages, setPages] = useState(1);
@@ -90,7 +116,12 @@ export default function ArchivesPage() {
   }
 
   useEffect(() => {
-    const next = isKind(searchParams.get('tab')) ? searchParams.get('tab') as Kind : 'papier';
+    const next = viewOf(searchParams.get('tab'));
+    if (next === 'tableau') {
+      setStats(null);
+      api<ArchiveStats>('/documents/archives/stats').then(setStats).catch(() => setStats(null));
+      return;
+    }
     setDirection(searchParams.get('direction') || '');
     load(Number(searchParams.get('page') || 1), searchParams.get('q') || '', searchParams.get('direction') || '', next);
     if (searchParams.get('create') === '1') {
@@ -105,7 +136,7 @@ export default function ArchivesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
-  function switchKind(next: Kind) {
+  function switchKind(next: View) {
     const qs = new URLSearchParams();
     qs.set('tab', next);
     setSearchParams(qs);
@@ -172,15 +203,16 @@ export default function ArchivesPage() {
         mac
         title={t('pages.archive')}
         subtitle={t('pages.archiveSubtitle')}
-        actions={<Btn icon={Plus} onClick={() => { setForm(emptyForm(kind)); setFile(null); setFormError(''); setOpen(true); }}>{t('common.add')}</Btn>}
+        actions={view !== 'tableau' ? <Btn icon={Plus} onClick={() => { setForm(emptyForm(kind)); setFile(null); setFormError(''); setOpen(true); }}>{t('common.add')}</Btn> : undefined}
       />
 
       <Card className="mb-4">
         <Tabs
           mac
           active={kind}
-          onChange={(id) => switchKind(id as Kind)}
+          onChange={(id) => switchKind(id as View)}
           tabs={[
+            { id: 'tableau', label: t('nav.archiveDashboard') },
             { id: 'papier', label: t('nav.archivePapers') },
             { id: 'bureau', label: t('nav.bureauOrdre') },
             { id: 'reponse', label: t('nav.archiveReplies') },
@@ -188,6 +220,10 @@ export default function ArchivesPage() {
         />
       </Card>
 
+      {view === 'tableau' ? (
+        <ArchiveDashboard stats={stats} />
+      ) : (
+      <>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <MacSearch value={q} onChange={setQ} onSubmit={() => load(1)} placeholder={t('msg.searchMail')} />
         {kind !== 'papier' && (
@@ -257,6 +293,8 @@ export default function ArchivesPage() {
         )}
         <Pagination page={page} pages={pages} total={total} limit={PAGE_SIZE} onPage={(p) => load(p)} mac />
       </Card>
+      </>
+      )}
 
       <Modal
         open={open}
@@ -328,6 +366,66 @@ export default function ArchivesPage() {
           onChange={(e) => setDeleteCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
         />
       </Modal>
+    </div>
+  );
+}
+
+function kindLabel(kind: string, t: (key: string) => string) {
+  if (kind === 'papier') return t('nav.archivePapers');
+  if (kind === 'reponse') return t('nav.archiveReplies');
+  return t('nav.bureauOrdre');
+}
+
+function ArchiveDashboard({ stats }: { stats: ArchiveStats | null }) {
+  const { t } = useI18n();
+  if (!stats) {
+    return <p className="py-8 text-center text-[12px] text-gic-muted">{t('common.loading')}</p>;
+  }
+  const cards = [
+    { id: 'papier', title: t('nav.archivePapers'), value: stats.papier.total, tone: 'blue' as const, icon: FileText, delta: t('msg.archiveThisMonth', { count: stats.papier.month }) },
+    { id: 'bureau', title: t('nav.bureauOrdre'), value: stats.bureau.total, tone: 'teal' as const, icon: Inbox, delta: t('msg.archiveInOut', { incoming: stats.bureau.entrant, outgoing: stats.bureau.sortant }) },
+    { id: 'reponse', title: t('nav.archiveReplies'), value: stats.reponse.total, tone: 'orange' as const, icon: Landmark, delta: t('msg.archiveInOut', { incoming: stats.reponse.entrant, outgoing: stats.reponse.sortant }) },
+    { id: 'locked', title: t('msg.archiveLocked'), value: stats.locked, tone: 'purple' as const, icon: Lock, delta: '' },
+  ];
+  return (
+    <div className="space-y-4">
+      <div className="mac-kpi-grid mac-kpi-grid-4">
+        {cards.map((card) => (
+          <Link key={card.id} to={card.id === 'locked' ? '/archives?tab=tableau' : `/archives?tab=${card.id}`} className={card.id === 'locked' ? 'pointer-events-none' : undefined}>
+            <KpiCard title={card.title} value={card.value} icon={card.icon} tone={card.tone} delta={card.delta || undefined} deltaTone="muted" />
+          </Link>
+        ))}
+      </div>
+      <Card>
+        <h2 className="mb-3 text-[15px] font-semibold">{t('msg.archiveRecent')}</h2>
+        {stats.recent.length === 0 ? (
+          <EmptyState title={t('msg.archiveEmptyDash')} />
+        ) : (
+          <TableWrap mac>
+            <thead>
+              <tr>
+                <Th mac>{t('fields.date')}</Th>
+                <Th mac>{t('fields.subject')}</Th>
+                <Th mac>{t('columns.entity')}</Th>
+                <Th mac>{t('fields.direction')}</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {stats.recent.map((row) => (
+                <tr key={row.id}>
+                  <Td mac className="mac-table-muted">{formatDate(row.date)}</Td>
+                  <Td mac>
+                    <Link to={`/archives/${row.id}`} className="mac-table-ref">{row.subject}</Link>
+                    {row.registerNo && <span className="mt-0.5 block text-[10px] text-gic-muted">{row.registerNo}</span>}
+                  </Td>
+                  <Td mac>{kindLabel(row.kind, t)}</Td>
+                  <Td mac>{row.kind === 'papier' ? '—' : row.direction === 'sortant' ? t('fields.outgoing') : t('fields.incoming')}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </TableWrap>
+        )}
+      </Card>
     </div>
   );
 }

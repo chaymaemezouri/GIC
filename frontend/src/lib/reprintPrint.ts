@@ -56,8 +56,7 @@ export async function reprintRecorded(entity: string, entityId: string, title?: 
   if (entity === 'Document') {
     const doc = await api<DocEntity>(`/documents/${entityId}`);
     if (doc.path) {
-      printOriginalFile(fileUrl(doc.path));
-      recordPrint(doc.name || label || 'Document', [{ entity: 'Document', id: entityId }]);
+      printOriginalFile(fileUrl(doc.path), { entity: 'Document', id: entityId }, doc.name || label || 'Document');
       return;
     }
     await printDocumentFiche(doc);

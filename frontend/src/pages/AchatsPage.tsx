@@ -1,17 +1,17 @@
 import { fetchAllRows, printRows } from '../lib/listPrint';
-import { appAlert, appConfirm } from '../lib/dialog';
+import { appAlert } from '../lib/dialog';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Plus, Pencil, Eye, Download, Printer, Trash2, ShoppingCart, Clock, Wallet, Receipt,
-  SlidersHorizontal, Check, ArrowUp, ArrowDown, Layers, BadgeCheck,
+  SlidersHorizontal, Check, ArrowUp, ArrowDown, BadgeCheck,
 } from 'lucide-react';
 import { api, downloadCsv, downloadExcel, fetchSupplierList, fetchChantierList, formatDate, formatMad, openPrintUrl, type PaginatedResponse } from '../lib/api';
 import { chantierChoice, supplierChoice } from '../lib/filterChoice';
 import { recordPrint } from '../lib/printLog';
 import {
-  Btn, Card, EmptyState, Input, KpiCard, MacActionBtn, MacDateInput, MacSearch, MacSelect,
-  Modal, PageHeader, Pagination, Select, TableWrap, Td, Th, MacToolbarTabs,
+  Btn, Card, EmptyState, KpiCard, MacActionBtn, MacDateInput, MacSearch, MacSelect,
+  Modal, PageHeader, Pagination, TableWrap, Td, Th, MacToolbarTabs,
 } from '../components/ui';
 import {
   PurchaseFormFields, emptyPurchaseForm, purchaseFormToBody, purchaseToForm, validatePurchaseForm, type PurchaseFormData,
@@ -19,6 +19,7 @@ import {
 import { PurchaseDeliveryPill, PurchasePaymentPill, PurchaseStatusPill } from '../components/PurchaseBadges';
 import { PurchaseReviewModal, type ChefDecision } from '../components/PurchaseReviewModal';
 import PurchaseAnalyticsPanel from '../components/PurchaseAnalyticsPanel';
+import PurchaseCatalogPanel from '../components/PurchaseCatalogPanel';
 import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection';
 import { useCreateQuery } from '../hooks/useCreateQuery';
 import { useRowSelection } from '../hooks/useRowSelection';
@@ -46,8 +47,29 @@ type Purchase = {
   supplier?: { id: string; companyName: string; reference: string; phone1?: string | null; phone2?: string | null; ice?: string | null; email?: string | null };
   chantier?: { id: string; name: string };
   tranche?: string | null;
+  quantity?: number;
+  unitPrice?: number;
+  unit?: string | null;
+  lines?: { quantity: number; unitPrice: number; unit?: string | null }[];
   _count?: { lines: number; deliveries: number; payments: number };
 };
+
+function formatQty(value: number) {
+  return Number(value || 0).toLocaleString('fr-FR', { maximumFractionDigits: 3 });
+}
+
+function purchaseFigures(p: Purchase) {
+  if (p.lines?.length) return p.lines;
+  return [{ quantity: Number(p.quantity || 0), unitPrice: Number(p.unitPrice || 0), unit: p.unit }];
+}
+
+function figureText(p: Purchase, mode: 'quantity' | 'price') {
+  return purchaseFigures(p).map((line) => (
+    mode === 'quantity'
+      ? `${formatQty(line.quantity)}${line.unit ? ` ${line.unit}` : ''}`
+      : formatMad(line.unitPrice)
+  )).join(' · ');
+}
 
 type Stats = Record<string, number> & { total: number; enCours: number; amount: number; paid: number; remaining: number; advances: number };
 type PurchaseListResponse = PaginatedResponse<Purchase> & { totals: { amount: number; paid: number; remaining: number } };
@@ -81,7 +103,11 @@ export default function AchatsPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [view, setView] = useState<'liste' | 'analyse'>(searchParams.get('tab') === 'analyse' ? 'analyse' : 'liste');
+  const initialTab = searchParams.get('tab');
+  const [view, setView] = useState<'liste' | 'analyse' | 'produits'>(
+    initialTab === 'analyse' ? 'analyse' : initialTab === 'produits' ? 'produits' : 'liste',
+  );
+  const [catalogCreate, setCatalogCreate] = useState<'family' | 'product' | null>(null);
   const lockedType = PURCHASE_TYPES.includes(searchParams.get('type') as PurchaseType)
     ? (searchParams.get('type') as PurchaseType)
     : '';
@@ -109,8 +135,6 @@ export default function AchatsPage() {
   const [dateTo, setDateTo] = useState('');
   const [sort, setSort] = useState('date');
   const [order, setOrder] = useState<SortOrder>('desc');
-  const [catalogOpen, setCatalogOpen] = useState(false);
-  const [catalogFocus, setCatalogFocus] = useState<'famille' | 'produit' | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const filtersRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -122,9 +146,6 @@ export default function AchatsPage() {
   const [reviewBusy, setReviewBusy] = useState(false);
   const [form, setForm] = useState<PurchaseFormData>(emptyPurchaseForm());
   const [formError, setFormError] = useState('');
-  const [famName, setFamName] = useState('');
-  const [desLabel, setDesLabel] = useState('');
-  const [desFamilyId, setDesFamilyId] = useState('');
   const [loading, setLoading] = useState(true);
   const [stepBusy, setStepBusy] = useState('');
   const [error, setError] = useState('');
@@ -203,6 +224,7 @@ export default function AchatsPage() {
   useEffect(() => {
     const next = new URLSearchParams(searchParams);
     if (view === 'analyse') next.set('tab', 'analyse');
+    else if (view === 'produits') next.set('tab', 'produits');
     else next.delete('tab');
     ['chantierId', 'tranche', 'supplierId', 'status'].forEach((k) => {
       const v = filters[k as keyof Filters];
@@ -265,8 +287,8 @@ export default function AchatsPage() {
   useEffect(() => {
     const kind = searchParams.get('create');
     if (kind !== 'famille' && kind !== 'produit') return;
-    setCatalogFocus(kind);
-    setCatalogOpen(true);
+    setView('produits');
+    setCatalogCreate(kind === 'famille' ? 'family' : 'product');
     const qs = new URLSearchParams(searchParams);
     qs.delete('create');
     setSearchParams(qs, { replace: true });
@@ -343,40 +365,6 @@ export default function AchatsPage() {
     }
   }
 
-  async function addFamily(e: React.FormEvent) {
-    e.preventDefault();
-    await api('/achats/families', { method: 'POST', body: JSON.stringify({ name: famName }) });
-    setFamName('');
-    loadRefs();
-  }
-
-  async function addDesignation(e: React.FormEvent) {
-    e.preventDefault();
-    await api(`/achats/families/${desFamilyId}/designations`, { method: 'POST', body: JSON.stringify({ label: desLabel }) });
-    setDesLabel('');
-    loadRefs();
-  }
-
-  async function deleteFamily(familyId: string, name: string) {
-    if (!await appConfirm(t('msg.deleteFamilyConfirm', { name }))) return;
-    try {
-      await api(`/achats/families/${familyId}`, { method: 'DELETE' });
-      loadRefs();
-    } catch (err) {
-      await appAlert(err instanceof Error ? err.message : t('common.error'));
-    }
-  }
-
-  async function deleteDesignation(designationId: string, label: string) {
-    if (!await appConfirm(t('msg.deleteDesignationConfirm', { label }))) return;
-    try {
-      await api(`/achats/designations/${designationId}`, { method: 'DELETE' });
-      loadRefs();
-    } catch (err) {
-      await appAlert(err instanceof Error ? err.message : t('common.error'));
-    }
-  }
-
   function printList() {
     const supplier = suppliers.find((s) => s.id === filters.supplierId);
     const sortOptions: Record<string, string> = {
@@ -410,6 +398,8 @@ export default function AchatsPage() {
         { label: t('columns.ref'), value: (p) => p.reference },
         { label: t('columns.date'), value: (p) => new Date(p.date).toLocaleDateString('fr-MA') },
         { label: t('columns.designation'), value: (p) => p.designation },
+        { label: t('fields.quantity'), value: (p) => figureText(p, 'quantity') },
+        { label: t('fields.unitPrice'), value: (p) => figureText(p, 'price') },
         { label: t('columns.supplier'), value: (p) => p.supplier?.companyName },
         { label: t('fields.phone1'), value: (p) => [p.supplier?.phone1, p.supplier?.phone2].filter(Boolean).join(' · ') },
         { label: t('fields.ice'), value: (p) => p.supplier?.ice },
@@ -477,19 +467,18 @@ export default function AchatsPage() {
     <div className="space-y-0">
       <PageHeader
         mac
-        title={title}
-        subtitle={t('purchase.list.subtitle')}
-        actions={
+        title={view === 'produits' ? t('nav.purchaseCatalog') : title}
+        subtitle={view === 'produits' ? t('purchase.list.productsSubtitle') : t('purchase.list.subtitle')}
+        actions={view === 'produits' ? undefined : (
           <>
             <Btn variant="secondary" icon={Download} onClick={() => downloadCsv(`/achats/purchases/export/csv?${buildQuery(1)}`, 'achats-gic.csv')}>{t('common.csv')}</Btn>
             <Btn variant="secondary" icon={Download} onClick={() => downloadExcel(`/achats/purchases/export/xlsx?${buildQuery(1)}`, 'achats-gic.xlsx')}>{t('common.excel')}</Btn>
-            <Btn variant="secondary" icon={Layers} onClick={() => { setCatalogFocus(null); setCatalogOpen(true); }}>{t('purchase.list.catalog')}</Btn>
             <div className="mac-action-group">
               <MacActionBtn icon={Printer} tone="gray" title={t('common.print')} onClick={printList} />
             </div>
             <Btn icon={Plus} onClick={openCreate}>{t('actions.newPurchase')}</Btn>
           </>
-        }
+        )}
       />
 
       <Card className="mb-4 !pb-0">
@@ -513,14 +502,15 @@ export default function AchatsPage() {
           }}
           viewTabs={[
             { id: 'liste', label: t('purchase.list.tabList') },
+            { id: 'produits', label: t('purchase.list.tabProducts') },
             { id: 'analyse', label: t('purchase.list.tabAnalytics') },
           ]}
           view={view}
-          onViewChange={(id) => setView(id as 'liste' | 'analyse')}
+          onViewChange={(id) => setView(id as 'liste' | 'analyse' | 'produits')}
         />
       </Card>
 
-      <div className={`mac-filters-panel${showFilters ? ' mac-filters-panel-open' : ''}`}>
+      {view !== 'produits' && <div className={`mac-filters-panel${showFilters ? ' mac-filters-panel-open' : ''}`}>
         <div className="mac-filters-row">
           <div className="mac-filters-toolbar flex-wrap">
             {view === 'liste' && (
@@ -620,9 +610,15 @@ export default function AchatsPage() {
             )}
           </div>
         </div>
-      </div>
+      </div>}
 
-      {view === 'analyse' ? (
+      {view === 'produits' ? (
+        <PurchaseCatalogPanel
+          createKind={catalogCreate}
+          onConsumed={() => setCatalogCreate(null)}
+          onChange={loadRefs}
+        />
+      ) : view === 'analyse' ? (
         <PurchaseAnalyticsPanel
           filters={{ chantierId: filters.chantierId, tranche: filters.tranche, supplierId: filters.supplierId, dateFrom, dateTo }}
         />
@@ -669,6 +665,8 @@ export default function AchatsPage() {
                     <Th mac>{t('columns.ref')}</Th>
                     <Th mac>{t('columns.date')}</Th>
                     <Th mac>{t('columns.designation')}</Th>
+                    <Th mac>{t('fields.quantity')}</Th>
+                    <Th mac>{t('fields.unitPrice')}</Th>
                     <Th mac>{t('columns.supplier')}</Th>
                     <Th mac>{t('purchase.list.chantierTranche')}</Th>
                     <Th mac>{t('purchase.fields.totalTtc')}</Th>
@@ -690,6 +688,16 @@ export default function AchatsPage() {
                       <Td mac>
                         <p className="truncate max-w-[220px]">{p.designation}</p>
                         <p className="text-[10px] text-gic-muted">{t('purchase.list.productsCount', { count: p._count?.lines || 0 })}</p>
+                      </Td>
+                      <Td mac>
+                        {purchaseFigures(p).map((line, index) => (
+                          <p key={index}>{formatQty(line.quantity)}{line.unit ? ` ${line.unit}` : ''}</p>
+                        ))}
+                      </Td>
+                      <Td mac>
+                        {purchaseFigures(p).map((line, index) => (
+                          <p key={index}>{formatMad(line.unitPrice)}</p>
+                        ))}
                       </Td>
                       <Td mac>
                         {p.supplier ? (
@@ -800,61 +808,6 @@ export default function AchatsPage() {
           />
           {formError && <p className="mt-3 text-[11px] text-gic-coral">{formError}</p>}
         </form>
-      </Modal>
-
-      <Modal
-        open={catalogOpen}
-        title={catalogFocus === 'produit' ? t('create.product') : catalogFocus === 'famille' ? t('create.family') : t('actions.catalogFamilies')}
-        onClose={() => { setCatalogOpen(false); setCatalogFocus(null); }}
-        size="lg"
-        footer={<Btn variant="secondary" onClick={() => { setCatalogOpen(false); setCatalogFocus(null); }}>{t('common.close')}</Btn>}
-      >
-        <div className="grid lg:grid-cols-2 gap-4">
-          <div>
-            {(catalogFocus !== 'produit') && (
-              <form onSubmit={addFamily} className="flex gap-2 mb-3">
-                <Input placeholder={t('actions.newFamily')} value={famName} onChange={(e) => setFamName(e.target.value)} autoFocus={catalogFocus === 'famille'} />
-                <Btn type="submit">+</Btn>
-              </form>
-            )}
-            {(catalogFocus !== 'famille') && (
-              <form onSubmit={addDesignation} className="flex gap-2">
-                <Select value={desFamilyId} onChange={(e) => setDesFamilyId(e.target.value)}>
-                  <option value="">{t('fields.family')}</option>
-                  {families.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-                </Select>
-                <Input placeholder={t('create.product')} value={desLabel} onChange={(e) => setDesLabel(e.target.value)} autoFocus={catalogFocus === 'produit'} />
-                <Btn type="submit">+</Btn>
-              </form>
-            )}
-          </div>
-          <div className="space-y-2 text-[12px] max-h-64 overflow-y-auto">
-            {families.length === 0 ? (
-              <p className="text-[12px] text-gic-muted py-4 text-center">{t('msg.emptyFamiliesHint')}</p>
-            ) : (
-              families.map((f) => (
-                <div key={f.id} className="rounded-xl bg-black/[0.03] px-3 py-2.5">
-                  <div className="flex items-start justify-between gap-2 mb-1.5">
-                    <p className="font-medium text-gic-ink">{f.name}</p>
-                    <MacActionBtn icon={Trash2} tone="red" title={t('actions.deleteFamily')} onClick={() => deleteFamily(f.id, f.name)} />
-                  </div>
-                  {(f.designations || []).length === 0 ? (
-                    <p className="text-[10px] text-gic-muted">{t('msg.emptyDesignations')}</p>
-                  ) : (
-                    <ul className="space-y-1">
-                      {(f.designations || []).map((d: { id: string; label: string }) => (
-                        <li key={d.id} className="flex items-center justify-between gap-2 text-[11px]">
-                          <span className="text-gic-muted truncate">{d.label}</span>
-                          <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => deleteDesignation(d.id, d.label)} />
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-        </div>
       </Modal>
 
       <Modal

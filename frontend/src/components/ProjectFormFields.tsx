@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useI18n, tStatic } from '../i18n/I18nContext';
 import type { TranslateFn } from '../i18n/types';
@@ -45,6 +45,7 @@ export type ProjectFormData = {
   remark: string;
   locationId: string;
   status: string;
+  managerStaffId: string;
   photoFile: File | null;
   photoUrl: string;
 };
@@ -62,6 +63,7 @@ export function emptyProjectForm(): ProjectFormData {
     remark: '',
     locationId: '',
     status: 'actif',
+    managerStaffId: '',
     ...emptyPhotoFields(),
   };
 }
@@ -84,6 +86,7 @@ export function projectToForm(p: Record<string, unknown>): ProjectFormData {
     remark: String(p.remark || ''),
     locationId: String(p.locationId || ''),
     status: String(p.status || 'actif'),
+    managerStaffId: String(p.managerStaffId || ''),
     ...photoFieldsFrom(p as { photo?: string | null }),
   };
 }
@@ -102,6 +105,7 @@ export function projectFormToBody(f: ProjectFormData) {
     remark: f.remark || null,
     locationId: f.locationId || null,
     status: f.status || 'actif',
+    managerStaffId: f.managerStaffId || null,
   };
 }
 
@@ -110,6 +114,7 @@ export function clientOptionLabel(c: ClientOption) {
 }
 
 type LocationOption = { id: string; name: string; city?: string | null; coordX?: string | null; coordY?: string | null };
+type StaffOption = { id: string; firstName: string; lastName: string; jobTitle?: string | null };
 
 export function ProjectFormFields({
   form,
@@ -128,6 +133,10 @@ export function ProjectFormFields({
   const [locForm, setLocForm] = useState({ name: '', city: '', description: '', coordX: '', coordY: '' });
   const [locError, setLocError] = useState('');
   const [locSaving, setLocSaving] = useState(false);
+  const [staff, setStaff] = useState<StaffOption[]>([]);
+  useEffect(() => {
+    api<StaffOption[]>('/chantiers/chefs').then(setStaff).catch(() => setStaff([]));
+  }, []);
   const allLocations = [
     ...locations,
     ...createdLocations.filter((c) => !locations.some((l) => l.id === c.id)),
@@ -189,6 +198,19 @@ export function ProjectFormFields({
         onChange={(e) => setForm({ ...form, name: e.target.value })}
       />
       <Input label={t('fields.city')} value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
+      <Select
+        label={t('fields.siteManagerAccount')}
+        searchable
+        value={form.managerStaffId}
+        onChange={(e) => setForm({ ...form, managerStaffId: e.target.value })}
+      >
+        <option value="">{t('fields.notLinked')}</option>
+        {staff.map((member) => (
+          <option key={member.id} value={member.id}>
+            {member.firstName} {member.lastName}{member.jobTitle ? ` — ${member.jobTitle}` : ''}
+          </option>
+        ))}
+      </Select>
       <div className="flex items-end gap-2">
         <Select
           className="flex-1"

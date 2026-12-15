@@ -16,6 +16,7 @@ import path from 'path';
 import { parseSidebarPrefs, sanitizeSidebarPrefs } from '../lib/sidebarPrefs.js';
 import { actionFilterClause, entityFilterClause } from '../lib/auditFilters.js';
 import { parseAccessModules } from '../lib/permissions.js';
+import { parseAccessGrants, readAccessGrants, writeAccessGrants, type AccessGrants } from '../lib/accessGrants.js';
 
 const router = Router();
 
@@ -54,6 +55,7 @@ function serializeSessionUser(user: {
   createdAt?: Date;
   sidebarPrefs?: unknown;
   accessModules?: unknown;
+  accessGrants?: AccessGrants | null;
 }) {
   return {
     id: user.id,
@@ -68,7 +70,35 @@ function serializeSessionUser(user: {
     createdAt: user.createdAt,
     sidebarPrefs: parseSidebarPrefs(user.role, user.sidebarPrefs, parseAccessModules(user.accessModules)),
     accessModules: parseAccessModules(user.accessModules),
+    accessGrants: user.accessGrants === undefined ? null : user.accessGrants,
   };
+}
+
+async function sessionUser<T extends { id: string }>(user: T) {
+  const accessGrants = await readAccessGrants(user.id);
+  return serializeSessionUser({ ...user, accessGrants });
+}
+
+async function attachGrantMap<T extends { id: string }>(rows: T[]) {
+  if (!rows.length) return rows.map((row) => ({ ...row, accessGrants: null as AccessGrants | null }));
+  try {
+    const marks = rows.map(() => '?').join(',');
+    const extra = await prisma.$queryRawUnsafe<{ id: string; accessGrants: string | null }[]>(
+      `SELECT id, accessGrants FROM User WHERE id IN (${marks})`,
+      ...rows.map((row) => row.id),
+    );
+    const byId = new Map(extra.map((row) => [row.id, parseAccessGrants(row.accessGrants)]));
+    return rows.map((row) => ({ ...row, accessGrants: byId.get(row.id) ?? null }));
+  } catch {
+    return rows.map((row) => ({ ...row, accessGrants: null as AccessGrants | null }));
+  }
+}
+
+function loginIdentity(raw: string) {
+  const value = String(raw || '').trim();
+  if (value.includes('@')) return { email: value.toLowerCase(), username: null as string | null };
+  const username = value.toLowerCase();
+  return { email: `${username}@staff.gic.local`, username };
 }
 
 router.post('/login', async (req, res) => {
@@ -77,9 +107,10 @@ router.post('/login', async (req, res) => {
     return res.status(400).json({ message: 'Identifiants invalides' });
   }
   const { email, password } = parsed.data;
+  const login = email.trim().toLowerCase();
   const user = await prisma.user.findFirst({
     where: {
-      OR: [{ email }, { username: email }],
+      OR: [{ email: login }, { username: login }],
       isActive: true,
     },
   });
@@ -107,7 +138,7 @@ router.post('/login', async (req, res) => {
   await audit(req, 'connexion', 'User', user.id);
   res.json({
     token,
-    user: serializeSessionUser(user),
+    user: await sessionUser(user),
   });
 });
 
@@ -139,7 +170,7 @@ router.post('/2fa/verify', async (req, res) => {
     await audit(req, 'connexion_2fa', 'User', user.id);
     res.json({
       token,
-      user: serializeSessionUser(user),
+      user: await sessionUser(user),
     });
   } catch {
     return res.status(401).json({ message: 'Session expirée, reconnectez-vous' });
@@ -408,7 +439,7 @@ router.put('/me/profile', requireAuth, async (req, res) => {
     },
   });
   await audit(req, 'modification', 'User', userId, 'Profil compte');
-  res.json(serializeSessionUser(user));
+  res.json(await sessionUser(user));
 });
 
 router.put('/me/sidebar', requireAuth, async (req, res) => {
@@ -454,13 +485,13 @@ router.post('/me/photo', requireAuth, upload.single('file'), async (req, res) =>
     data: { photo },
   });
   await audit(req, 'photo', 'User', user.id);
-  res.json(serializeSessionUser(user));
+  res.json(await sessionUser(user));
 });
 
 router.get('/me', requireAuth, async (req, res) => {
   const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
   if (!user) return res.status(404).json({ message: 'Utilisateur introuvable' });
-  res.json(serializeSessionUser(user));
+  res.json(await sessionUser(user));
 });
 
 router.put('/password', requireAuth, async (req, res) => {
@@ -667,7 +698,7 @@ router.get('/users', requireAuth, requireRole('SUPER_ADMIN', 'ADMIN'), async (re
     prisma.user.findMany({ where, orderBy, skip, take: limit, select: userPublicSelect }),
     prisma.user.count({ where }),
   ]);
-  res.json({ items, total, page, limit, pages: Math.ceil(total / limit) || 1 });
+  res.json({ items: await attachGrantMap(items), total, page, limit, pages: Math.ceil(total / limit) || 1 });
 });
 
 router.get('/users/:id/history', requireAuth, requireRole('SUPER_ADMIN', 'ADMIN'), async (req, res) => {
@@ -696,24 +727,40 @@ router.get('/users/:id', requireAuth, requireRole('SUPER_ADMIN', 'ADMIN'), async
     },
   });
   if (!user) return res.status(404).json({ message: 'Utilisateur introuvable' });
-  res.json(user);
+  const [withGrants] = await attachGrantMap([user]);
+  res.json(withGrants);
 });
 
 router.post('/users', requireAuth, requireRole('SUPER_ADMIN', 'ADMIN'), async (req, res) => {
-  const { email, password, firstName, lastName, role } = req.body;
+  const { email, password, firstName, lastName, role, accessMode } = req.body;
   if (!email?.trim() || !password || !firstName?.trim() || !lastName?.trim()) {
-    return res.status(400).json({ message: 'Email, mot de passe, prénom et nom requis' });
+    return res.status(400).json({ message: 'Identifiant, mot de passe, prénom et nom requis' });
   }
-  const roleVal = ROLES.includes(role) ? role : 'USER';
+  if (String(password).length < 6) {
+    return res.status(400).json({ message: 'Le mot de passe doit contenir au moins 6 caractères' });
+  }
+  const identity = loginIdentity(email);
+  let roleVal = ROLES.includes(role) ? role : 'USER';
+  let grants: AccessGrants | null = null;
+  if (accessMode === 'full') {
+    roleVal = 'ADMIN';
+    grants = null;
+  } else if (accessMode === 'custom') {
+    roleVal = 'USER';
+    grants = parseAccessGrants(req.body.accessGrants) || {};
+  }
   if (roleVal === 'SUPER_ADMIN' && req.user!.role !== 'SUPER_ADMIN') {
     return res.status(403).json({ message: 'Seul un super administrateur peut créer ce rôle' });
   }
-  const existing = await prisma.user.findUnique({ where: { email: String(email).trim().toLowerCase() } });
-  if (existing) return res.status(400).json({ message: 'Email déjà utilisé' });
+  const existing = await prisma.user.findFirst({
+    where: { OR: [{ email: identity.email }, ...(identity.username ? [{ username: identity.username }] : [])] },
+  });
+  if (existing) return res.status(400).json({ message: 'Cet identifiant est déjà utilisé' });
   const passwordHash = await bcrypt.hash(String(password), 10);
   const user = await prisma.user.create({
     data: {
-      email: String(email).trim().toLowerCase(),
+      email: identity.email,
+      username: identity.username,
       passwordHash,
       firstName: String(firstName).trim(),
       lastName: String(lastName).trim(),
@@ -721,8 +768,9 @@ router.post('/users', requireAuth, requireRole('SUPER_ADMIN', 'ADMIN'), async (r
     },
     select: userPublicSelect,
   });
+  if (accessMode === 'full' || accessMode === 'custom') await writeAccessGrants(user.id, grants);
   await audit(req, 'création', 'User', user.id, user.email);
-  res.status(201).json(user);
+  res.status(201).json({ ...user, accessGrants: grants });
 });
 
 router.put('/users/:id', requireAuth, requireRole('SUPER_ADMIN', 'ADMIN'), async (req, res) => {
@@ -743,11 +791,27 @@ router.put('/users/:id', requireAuth, requireRole('SUPER_ADMIN', 'ADMIN'), async
     data.role = req.body.role;
   }
   if (req.body.password) {
+    if (String(req.body.password).length < 6) {
+      return res.status(400).json({ message: 'Le mot de passe doit contenir au moins 6 caractères' });
+    }
     data.passwordHash = await bcrypt.hash(String(req.body.password), 10);
   }
+  let grants: AccessGrants | null | undefined;
+  if (req.body.accessMode === 'custom' && req.user!.id === id) {
+    return res.status(400).json({ message: 'Vous ne pouvez pas retirer votre propre accès complet' });
+  }
+  if (target.role !== 'SUPER_ADMIN' && req.body.accessMode === 'full') {
+    data.role = 'ADMIN';
+    grants = null;
+  } else if (target.role !== 'SUPER_ADMIN' && req.body.accessMode === 'custom') {
+    data.role = 'USER';
+    grants = parseAccessGrants(req.body.accessGrants) || {};
+  }
   const user = await prisma.user.update({ where: { id }, data: data as never, select: userPublicSelect });
+  if (grants !== undefined) await writeAccessGrants(user.id, grants);
   await audit(req, 'modification', 'User', user.id, user.email);
-  res.json(user);
+  const [withGrants] = await attachGrantMap([user]);
+  res.json(withGrants);
 });
 
 export default router;

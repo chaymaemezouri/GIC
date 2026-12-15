@@ -437,7 +437,12 @@ router.get('/', async (req, res) => {
   const [items, total, agg] = await Promise.all([
     prisma.purchase.findMany({
       where,
-      include: { supplier: true, chantier: true, _count: { select: { lines: true, deliveries: true, payments: true } } },
+      include: {
+        supplier: true,
+        chantier: true,
+        lines: { select: { quantity: true, unitPrice: true, unit: true }, orderBy: { sortOrder: 'asc' } },
+        _count: { select: { lines: true, deliveries: true, payments: true } },
+      },
       orderBy,
       skip: (page - 1) * limit,
       take: limit,

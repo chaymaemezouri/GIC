@@ -33,6 +33,7 @@ type Movement = {
   credit: number;
   remark?: string;
   notation?: string | null;
+  operationNo?: string | null;
   proofFile?: string;
   invoiceFile?: string;
   deliveryNoteFile?: string;
@@ -365,6 +366,10 @@ export default function FinancePage() {
   async function saveMovement(e: React.FormEvent) {
     e.preventDefault();
     setFormError('');
+    if (!form.direction) {
+      setFormError(t('fields.movementKindRequired'));
+      return;
+    }
     if (!form.designation.trim() || !form.accountId) {
       setFormError(t('msg.designationAccountRequired'));
       return;
@@ -378,8 +383,12 @@ export default function FinancePage() {
       fd.append('designation', form.designation);
       fd.append('accountId', form.accountId);
       fd.append('mode', form.mode);
-      fd.append('debit', form.debit || '0');
-      fd.append('credit', form.credit || '0');
+      fd.append('debit', form.direction === 'debit' ? (form.debit || '0') : '0');
+      fd.append('credit', form.direction === 'credit' ? (form.credit || '0') : '0');
+      fd.append('operationNo', form.operationNo || '');
+      fd.append('internalRef', form.direction === 'credit' ? (form.internalRef || '') : '');
+      fd.append('payerName', form.direction === 'credit' ? (form.payerName || '') : '');
+      fd.append('reconnuId', form.direction === 'debit' ? (form.reconnuId || '') : '');
       if (form.remark) fd.append('remark', form.remark);
       fd.append('notation', form.notation || '');
       if (form.date) fd.append('date', form.date);
@@ -443,6 +452,7 @@ export default function FinancePage() {
         { label: t('columns.date'), value: (m) => new Date(m.date).toLocaleDateString('fr-MA') },
         { label: t('columns.source'), value: sourceLabel },
         { label: t('columns.designation'), value: (m) => m.designation },
+        { label: t('fields.operationNo'), value: (m) => m.operationNo || '' },
         {
           label: t('columns.account'),
           value: (m) => [
@@ -738,6 +748,7 @@ export default function FinancePage() {
                 <Th mac>{t('columns.designation')}</Th>
                 <Th mac>{t('columns.account')}</Th>
                 <Th mac>{t('columns.mode')}</Th>
+                <Th mac>{t('fields.operationNo')}</Th>
                 <Th mac>{t('columns.remark')}</Th>
                 <Th mac>{t('columns.notation')}</Th>
                 <Th mac>{t('columns.debit')}</Th>
@@ -786,6 +797,7 @@ export default function FinancePage() {
                     )}
                   </Td>
                   <Td mac className="capitalize mac-table-muted">{m.mode || '—'}</Td>
+                  <Td mac className="mac-table-muted">{m.operationNo || '—'}</Td>
                   <Td mac className="mac-table-muted max-w-[180px] truncate" title={displayMovementRemark(m.remark) || undefined}>
                     {displayMovementRemark(m.remark) || '—'}
                   </Td>

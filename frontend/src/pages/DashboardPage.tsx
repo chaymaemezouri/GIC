@@ -123,7 +123,7 @@ export default function DashboardPage() {
   }, [loadDashboard]);
 
   useEffect(() => {
-    if (user && !canAccessRoute(user.role, '/rendez-vous', user.accessModules)) {
+    if (user && !canAccessRoute(user.role, '/rendez-vous', user.accessModules, user.accessGrants)) {
       setAppointments([]);
       return;
     }
@@ -161,8 +161,8 @@ export default function DashboardPage() {
     { label: t('nav.maintenance'), value: data?.alertes.enginsMaintenance, to: '/engins' },
     { label: t('nav.documents'), value: data?.alertes.documentsExpirant, to: '/documents?alert=expiring' },
     { label: t('docs.lateDossiers'), value: data?.alertes.documentsEnRetard, to: '/documents?alert=late' },
-  ].filter((a) => (a.value ?? 0) > 0 && (!user || canAccessRoute(user.role, a.to.split('?')[0], user.accessModules)));
-  const todoItems = (data?.todo || []).filter((item) => !user || canAccessRoute(user.role, item.path.split('?')[0], user.accessModules));
+  ].filter((a) => (a.value ?? 0) > 0 && (!user || canAccessRoute(user.role, a.to.split('?')[0], user.accessModules, user.accessGrants)));
+  const todoItems = (data?.todo || []).filter((item) => !user || canAccessRoute(user.role, item.path.split('?')[0], user.accessModules, user.accessGrants));
   const todoKind = (kind: string) => {
     if (kind === 'paper') return t('dashboard.todoPaper');
     if (kind === 'payment') return t('dashboard.todoPayment');

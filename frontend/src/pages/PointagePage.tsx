@@ -26,6 +26,7 @@ import { useI18n } from '../i18n/I18nContext';
 import PointageSessionManager from '../components/PointageSessionManager';
 import PointageWorkerSummary from '../components/PointageWorkerSummary';
 import { UsagePanel } from '../components/engins/Logs';
+import { overtimeHoursFromPay, overtimePay } from '../lib/overtime';
 
 type Pointage = {
   id: string;
@@ -36,6 +37,7 @@ type Pointage = {
   dayRate?: number | null;
   advance: number;
   bonus: number;
+  overtimeHours?: number | null;
   validated: boolean;
   workforceId: string;
   workforce: { id: string; firstName: string; lastName: string; category?: string; dailySalary: number; reference?: string; phone1?: string | null; phone2?: string | null };
@@ -296,12 +298,19 @@ export default function PointagePage() {
     });
   }
 
+  function shownOvertimeHours(p: Pointage) {
+    const rate = p.dayRate || p.workforce.dailySalary || 0;
+    if (p.overtimeHours != null && p.overtimeHours >= 0) return p.overtimeHours;
+    if (p.overtimeHours != null && p.overtimeHours < 0) return overtimeHoursFromPay(p.bonus || 0, rate);
+    return p.bonus || 0;
+  }
+
   function histRowDefaults(p: Pointage): PointageRowEdit {
     return {
       days: formatDays(p.dayValue ?? p.totalDay ?? 0),
       dayRate: String(p.dayRate ?? p.workforce.dailySalary ?? ''),
       advance: String(p.advance ?? 0),
-      bonus: String(p.bonus ?? 0),
+      bonus: String(shownOvertimeHours(p)),
     };
   }
 
@@ -334,7 +343,7 @@ export default function PointagePage() {
         body: JSON.stringify({
           dayValue: histRowTotalDay(p),
           advance: Number(r.advance) || 0,
-          bonus: Number(r.bonus) || 0,
+          overtimeHours: Number(r.bonus) || 0,
           validated,
           chantierId: p.chantier.id,
         }),
@@ -786,6 +795,7 @@ export default function PointagePage() {
                           value={hr.bonus}
                           onChange={(e) => setHistRow(p.id, { bonus: e.target.value }, p)}
                         />
+                        <span className="block text-[10px] text-gic-muted">{formatMad(overtimePay(Number(hr.bonus) || 0, p.workforce.dailySalary || 0))}</span>
                       </Td>
                       <Td mac>
                         <StatusPill status={p.validated ? 'validé' : 'brouillon'} quiet />

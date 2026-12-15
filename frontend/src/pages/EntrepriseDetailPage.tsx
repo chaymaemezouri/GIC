@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Building2, Hash, Mail, MapPin, Pencil, Phone, Printer, Trash2, Wallet } from 'lucide-react';
-import { api, formatMad } from '../lib/api';
+import { Building2, FileText, Hash, History, Mail, MapPin, Pencil, Phone, Printer, Trash2, Wallet } from 'lucide-react';
+import { api, formatDateTime, formatMad } from '../lib/api';
 import { BankAccountField } from '../components/BankAccountField';
 import { printRows } from '../lib/listPrint';
 import { appAlert, appConfirm } from '../lib/dialog';
@@ -9,6 +9,8 @@ import {
   Btn, Card, Input, KpiCard, MacActionBtn, Modal, PageBackLink, Select, TableWrap, Td, Textarea, Th,
 } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
+import { EntityDocChecklist } from '../components/EntityDocChecklist';
+import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import {
   isStOpen, stScopeLine, SubcontractContractView, SubcontractPaymentsTable,
   type StFollow, type Subcontractor,
@@ -38,13 +40,23 @@ type EntrepriseDetail = {
 
 const emptyForm = () => ({ companyName: '', phone: '', email: '', address: '', ice: '', bankName: '', rib: '', remark: '' });
 
+type HistoryRow = {
+  id: string;
+  action: string;
+  details?: string | null;
+  createdAt: string;
+  user?: { firstName?: string; lastName?: string } | null;
+};
+
 export default function EntrepriseDetailPage() {
   const { t } = useI18n();
   const { id } = useParams();
   const navigate = useNavigate();
   const [item, setItem] = useState<EntrepriseDetail | null>(null);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState<'contrats' | 'paiements' | 'infos'>('contrats');
+  const [tab, setTab] = useState<'contrats' | 'paiements' | 'infos' | 'documents' | 'historique'>('contrats');
+  const [history, setHistory] = useState<HistoryRow[]>([]);
+  const [docCount, setDocCount] = useState(0);
   const [editOpen, setEditOpen] = useState(false);
   const [form, setForm] = useState(emptyForm());
   const [detail, setDetail] = useState<Subcontractor | null>(null);
@@ -75,11 +87,31 @@ export default function EntrepriseDetailPage() {
       .catch((err) => setError(err instanceof Error ? err.message : t('common.error')));
   }
 
+  function loadHistory() {
+    if (!id) return;
+    api<HistoryRow[]>(`/entreprises/${id}/history`).then(setHistory).catch(() => setHistory([]));
+  }
+
+  function loadDocCount() {
+    if (!id) return;
+    api<{ items?: { id: string }[] } | { id: string }[]>(`/documents?entityType=entreprise&entityId=${encodeURIComponent(id)}&limit=100`)
+      .then((value) => setDocCount(Array.isArray(value) ? value.length : (value.items || []).length))
+      .catch(() => setDocCount(0));
+  }
+
   useEffect(() => {
     setItem(null);
     setDetail(null);
+    setHistory([]);
+    setDocCount(0);
     load();
+    loadDocCount();
   }, [id]);
+
+  useEffect(() => {
+    if (tab === 'historique') loadHistory();
+    if (tab === 'documents') loadDocCount();
+  }, [tab, id]);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -343,12 +375,14 @@ export default function EntrepriseDetailPage() {
         nav={
           <DetailSectionNav
             active={tab}
-            onChange={(next) => setTab(next as 'contrats' | 'paiements' | 'infos')}
+            onChange={(next) => setTab(next as 'contrats' | 'paiements' | 'infos' | 'documents' | 'historique')}
             ariaLabel={t('detail.sectionsEntrepriseAria')}
             items={[
               { id: 'contrats', label: t('pages.entrepriseSubcontracts'), icon: Building2, badge: totals.count },
               { id: 'paiements', label: t('detail.paymentsTitle'), icon: Wallet, badge: payCount },
               { id: 'infos', label: t('tabs.informations'), icon: Hash },
+              { id: 'documents', label: t('tabs.documents'), icon: FileText, badge: docCount },
+              { id: 'historique', label: t('tabs.history'), icon: History },
             ]}
           />
         }
@@ -374,6 +408,38 @@ export default function EntrepriseDetailPage() {
             <div className="sm:col-span-2"><p className="text-gic-muted">{t('fields.address')}</p><p className="font-medium">{item.address || '—'}</p></div>
             <div className="sm:col-span-2"><p className="text-gic-muted">{t('fields.remark')}</p><p className="font-medium">{item.remark || '—'}</p></div>
           </div>
+        )}
+
+        {tab === 'documents' && id && (
+          <EntityDocChecklist
+            entityType="entreprise"
+            entityId={id}
+            onChanged={loadDocCount}
+          />
+        )}
+
+        {tab === 'historique' && (
+          <>
+            <PrintHistory rows={history} entity="Entreprise" entityId={id} onRefresh={loadHistory} />
+            {history.filter((row) => !isPrintLog(row)).length === 0 ? (
+              <p className="text-[12px] text-gic-muted py-6 text-center">{t('msg.emptyHistory')}</p>
+            ) : (
+              <div className="mac-section-card !p-0 overflow-hidden">
+                {history.filter((row) => !isPrintLog(row)).map((row) => (
+                  <div key={row.id} className="mac-row">
+                    <div className="min-w-0">
+                      <p className="mac-row-title capitalize">{row.action}</p>
+                      {row.details && <p className="mac-row-subtitle">{row.details}</p>}
+                    </div>
+                    <div className="mac-row-meta shrink-0 text-right">
+                      <p className="mac-row-meta-value">{formatDateTime(row.createdAt)}</p>
+                      <p className="mac-row-subtitle !mt-0">{row.user ? `${row.user.firstName || ''} ${row.user.lastName || ''}`.trim() : t('common.system')}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
         )}
 
         {tab === 'contrats' && (

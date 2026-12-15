@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, clearToken, getToken, setToken } from '../lib/api';
 import { setPrintAccount } from '../lib/printAccount';
+import type { AccessGrants } from '../lib/accessCatalog';
 import type { SidebarPrefs } from '../lib/sidebarPrefs';
 
 export type User = {
@@ -16,6 +17,7 @@ export type User = {
   createdAt?: string;
   sidebarPrefs?: SidebarPrefs | null;
   accessModules?: string[] | null;
+  accessGrants?: AccessGrants | null;
 };
 
 type LoginResult = { requires2FA: true; pendingToken: string } | { token: string; user: User };

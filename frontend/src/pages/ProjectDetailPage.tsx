@@ -1226,6 +1226,14 @@ export default function ProjectDetailPage() {
                 <p className="font-medium">{project.city || '—'}</p>
               </div>
               <div>
+                <p className="text-[10px] text-gic-muted uppercase">{t('fields.siteManagerAccount')}</p>
+                <p className="font-medium">
+                  {project.managerStaff
+                    ? `${project.managerStaff.firstName || ''} ${project.managerStaff.lastName || ''}`.trim()
+                    : '—'}
+                </p>
+              </div>
+              <div>
                 <p className="text-[10px] text-gic-muted uppercase">{t('fields.geoZone')}</p>
                 <p className="font-medium">{project.location?.name || '—'}</p>
               </div>

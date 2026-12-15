@@ -167,7 +167,7 @@ export default function ParametresPage() {
 
   const navCatalog = useMemo(() => buildNavCatalog(), []);
   const catalogForRole = useMemo(
-    () => (user ? getCatalogForRole(user.role, user.accessModules) : []),
+    () => (user ? getCatalogForRole(user.role, user.accessModules, user.accessGrants) : []),
     [user],
   );
   const availableModules = useMemo(
@@ -175,7 +175,7 @@ export default function ParametresPage() {
     [catalogForRole, railPaths],
   );
   const adminModules = useMemo(
-    () => (user ? settingsAdminItems.filter((item) => canAccessRoute(user.role, item.to, user.accessModules)) : []),
+    () => (user ? settingsAdminItems.filter((item) => canAccessRoute(user.role, item.to, user.accessModules, user.accessGrants)) : []),
     [user],
   );
 

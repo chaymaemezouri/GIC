@@ -7574,3 +7574,16 @@ td.mac-td-select {
   .rdv-filters .mac-search,
   .rdv-filters label { flex: 1 1 100%; min-width: 0; }
 }
+
+.gic-read-only .mac-page-actions button.bg-gic-violet,
+.gic-read-only .mac-page-actions button.bg-gic-coral-soft,
+.gic-read-only .mac-action-btn-orange,
+.gic-read-only .mac-action-btn-red,
+.gic-read-only .mac-action-btn-green,
+.gic-no-create .mac-page-actions button.bg-gic-violet,
+.gic-no-update .mac-action-btn-orange,
+.gic-no-update .mac-action-btn-green,
+.gic-no-delete .mac-action-btn-red,
+.gic-no-delete .mac-page-actions button.bg-gic-coral-soft {
+  display: none !important;
+}

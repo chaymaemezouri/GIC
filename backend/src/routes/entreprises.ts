@@ -2,8 +2,10 @@ import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { requirePermission } from '../middleware/permissions.js';
 import { audit } from '../lib/audit.js';
+import { prisma } from '../lib/prisma.js';
 import { sendExcel } from '../lib/exportExcel.js';
 import { parseRib } from '../lib/rib.js';
+import { parseIce } from '../lib/supplierIds.js';
 import { uploadExcel } from '../lib/upload.js';
 import {
   backfillEntreprisesFromSubcontracts,
@@ -131,6 +133,8 @@ router.post('/', async (req, res, next) => {
   const phone = String(req.body.phone || '').trim();
   if (!companyName) return res.status(400).json({ message: 'Entreprise requise' });
   if (!phone) return res.status(400).json({ message: 'Le téléphone est obligatoire' });
+  const parsedIce = parseIce(req.body.ice, true);
+  if (parsedIce.error) return res.status(400).json({ message: parsedIce.error });
   const rib = parseRib(req.body.rib);
   if (rib.error) return res.status(400).json({ message: rib.error });
   try {
@@ -139,7 +143,7 @@ router.post('/', async (req, res, next) => {
       phone,
       email: req.body.email ? String(req.body.email).trim() : null,
       address: req.body.address ? String(req.body.address).trim() : null,
-      ice: req.body.ice ? String(req.body.ice).trim() : null,
+      ice: parsedIce.ice,
       bankName: req.body.bankName ? String(req.body.bankName).trim() : null,
       rib: rib.rib,
       remark: req.body.remark ? String(req.body.remark).trim() : null,
@@ -149,6 +153,24 @@ router.post('/', async (req, res, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+router.get('/:id/history', async (req, res) => {
+  const entrepriseId = String(req.params.id);
+  const item = await getEntreprise(entrepriseId);
+  if (!item) return res.status(404).json({ message: 'Entreprise introuvable' });
+  const logs = await prisma.auditLog.findMany({
+    where: {
+      OR: [
+        { entity: 'Entreprise', entityId: entrepriseId },
+        { details: { contains: entrepriseId } },
+      ],
+    },
+    include: { user: { select: { firstName: true, lastName: true, email: true } } },
+    orderBy: { createdAt: 'desc' },
+    take: 50,
+  });
+  res.json(logs);
 });
 
 router.get('/:id', async (req, res) => {

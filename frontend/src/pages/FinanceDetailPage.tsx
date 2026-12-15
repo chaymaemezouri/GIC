@@ -164,8 +164,12 @@ export default function FinanceDetailPage() {
               <Info label={t('fields.rib')} value={movement.account?.rib || '—'} />
               <Info label={t('fields.bank')} value={movement.account?.bankName || '—'} />
               <Info label={t('fields.mode')} value={(movement.mode || '—').replace(/_/g, ' ')} />
+              <Info label={t('fields.operationNo')} value={movement.operationNo || '—'} />
               <Info label={t('fields.debit')} value={Number(movement.debit) ? formatMad(Number(movement.debit)) : '—'} />
               <Info label={t('fields.credit')} value={Number(movement.credit) ? formatMad(Number(movement.credit)) : '—'} />
+              {Number(movement.credit) > 0 && <Info label={t('fields.internalRef')} value={movement.internalRef || '—'} />}
+              {Number(movement.credit) > 0 && <Info label={t('fields.payerName')} value={movement.payerName || '—'} />}
+              {Number(movement.debit) > 0 && <Info label={t('fields.beneficiary')} value={movement.reconnuName || '—'} />}
               <Info label={t('fields.createdBy')} value={movement.createdBy || '—'} />
               <Info label={t('fields.createdAt')} value={formatDate(movement.createdAt)} />
             </div>

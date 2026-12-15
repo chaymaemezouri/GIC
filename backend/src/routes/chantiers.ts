@@ -501,6 +501,8 @@ router.post('/workforce/:id/assign', async (req, res) => {
 
   const existing = await prisma.workforceAssignment.findFirst({ where: { workforceId, chantierId } });
   if (existing) return res.status(400).json({ message: 'Ouvrier déjà affecté à ce chantier' });
+  const elsewhere = await assignmentOnOtherChantier(workforceId, chantierId);
+  if (elsewhere) return res.status(400).json({ message: doubleAssignmentMessage(elsewhere.chantier.name) });
 
   const tranche = req.body.tranche ? String(req.body.tranche).trim() : null;
   const assignment = await prisma.workforceAssignment.create({
@@ -753,11 +755,57 @@ function boundAdvance(requested: number) {
   return Math.round(value * 100) / 100;
 }
 
-/** Heure sup saisie en dirhams. L'ancien champ en heures reste compris. */
+/** Heures × 0,125 × taux journalier. Un montant dirhams explicite reste accepté. */
 function pointageBonus(body: { bonus?: unknown; overtimeHours?: unknown }, rate: number, existing: number) {
-  if (body.bonus != null && body.bonus !== '') return boundAdvance(Number(body.bonus));
   if (body.overtimeHours != null && body.overtimeHours !== '') return overtimePay(Number(body.overtimeHours), rate);
+  if (body.bonus != null && body.bonus !== '') return boundAdvance(Number(body.bonus));
   return existing;
+}
+
+let overtimeColumnReady = false;
+async function ensureOvertimeColumn() {
+  if (overtimeColumnReady) return;
+  try {
+    await prisma.$executeRawUnsafe('ALTER TABLE Pointage ADD COLUMN overtimeHours REAL');
+  } catch {
+    /* already exists */
+  }
+  overtimeColumnReady = true;
+}
+
+async function saveOvertimeMarker(id: string, body: { overtimeHours?: unknown; bonus?: unknown }) {
+  await ensureOvertimeColumn();
+  let value: number | null = null;
+  if (body.overtimeHours != null && body.overtimeHours !== '') {
+    const hours = Number(body.overtimeHours);
+    value = Number.isFinite(hours) && hours >= 0 ? hours : 0;
+  } else if (body.bonus != null && body.bonus !== '') {
+    value = -1;
+  } else return;
+  await prisma.$executeRawUnsafe('UPDATE Pointage SET overtimeHours = ? WHERE id = ?', value, id);
+}
+
+async function attachOvertimeHours<T extends { id: string }>(rows: T[]): Promise<(T & { overtimeHours: number | null })[]> {
+  if (!rows.length) return rows.map((row) => ({ ...row, overtimeHours: null }));
+  await ensureOvertimeColumn();
+  const ids = rows.map((row) => row.id);
+  const placeholders = ids.map(() => '?').join(',');
+  const extra = await prisma.$queryRawUnsafe<{ id: string; overtimeHours: number | null }[]>(
+    `SELECT id, overtimeHours FROM Pointage WHERE id IN (${placeholders})`,
+    ...ids,
+  );
+  const byId = new Map(extra.map((row) => [row.id, row.overtimeHours]));
+  return rows.map((row) => ({ ...row, overtimeHours: byId.has(row.id) ? byId.get(row.id) ?? null : null }));
+}
+
+function resolvedOvertimeAmount(
+  p: { bonus: number; overtimeHours?: number | null; dayRate?: number | null },
+  dailySalary: number,
+) {
+  const rate = pointageRate(p, dailySalary);
+  // Heures saisies uniquement. Une prime déjà enregistrée reste un montant en dirhams.
+  if (p.overtimeHours == null || p.overtimeHours < 0) return roundMoneyAmount(p.bonus);
+  return overtimePay(p.overtimeHours, rate);
 }
 
 type PayrollExtra = {
@@ -945,7 +993,7 @@ async function getSalaryRows(
   if (!workers.length) return [];
 
   const workerIds = workers.map((w) => w.id);
-  const [pointages, payrollRecords] = await Promise.all([
+  const [rawPointages, payrollRecords] = await Promise.all([
     prisma.pointage.findMany({
       where: {
         workforceId: { in: workerIds },
@@ -970,6 +1018,35 @@ async function getSalaryRows(
     }),
   ]);
 
+  const pointages = (await attachOvertimeHours(rawPointages)).map((p) => {
+    const worker = workers.find((row) => row.id === p.workforceId);
+    return { ...p, bonus: resolvedOvertimeAmount(p, worker?.dailySalary || 0) };
+  });
+  const [draftAdvances, payrollExtras] = await Promise.all([
+    prisma.pointage.findMany({
+      where: {
+        workforceId: { in: workerIds },
+        validated: false,
+        advance: { gt: 0 },
+        ...(chantierId ? { chantierId } : {}),
+        ...(from || to
+          ? {
+              date: {
+                ...(from ? { gte: from } : {}),
+                ...(to ? { lte: to } : {}),
+              },
+            }
+          : {}),
+      },
+      select: { workforceId: true, advance: true },
+    }),
+    listPayrollExtras({
+      workforceIds: workerIds,
+      ...(chantierId ? { chantierId } : {}),
+      from,
+      to,
+    }),
+  ]);
   const byWorker = new Map<string, typeof pointages>();
   for (const p of pointages) {
     const list = byWorker.get(p.workforceId) || [];
@@ -990,10 +1067,22 @@ async function getSalaryRows(
     const matched = chantierId
       ? records.filter((r) => r.chantierId === siteKey)
       : records;
-    const amountPaid = roundMoneyAmount(matched.reduce((s, r) => s + r.amountPaid, 0));
+    let amountPaid = roundMoneyAmount(matched.reduce((s, r) => s + r.amountPaid, 0));
+    if (siteKey) {
+      const globalPaid = roundMoneyAmount(
+        records.filter((r) => !String(r.chantierId || '')).reduce((s, r) => s + r.amountPaid, 0),
+      );
+      amountPaid = roundMoneyAmount(amountPaid + globalPaid);
+    }
     const payroll = matched.find((r) => r.chantierId === siteKey) || matched[0];
-    const netDue = computed.net;
-    const remaining = Math.max(0, netDue - amountPaid);
+    const draftPaid = roundMoneyAmount(
+      draftAdvances.filter((row) => row.workforceId === w.id).reduce((sum, row) => sum + row.advance, 0),
+    );
+    const extra = extraTotals(payrollExtras.filter((row) => row.workforceId === w.id));
+    const advances = roundMoneyAmount(computed.advances + draftPaid + extra.advances);
+    const bonuses = roundMoneyAmount(computed.bonuses + extra.bonuses);
+    const netDue = Math.max(0, roundMoneyAmount(computed.brut + bonuses - advances));
+    const remaining = Math.max(0, roundMoneyAmount(netDue - amountPaid));
     let status = 'none';
     if (netDue > 0) {
       if (remaining <= 0) status = 'paid';
@@ -1021,6 +1110,9 @@ async function getSalaryRows(
       periodMonth: pm,
       salary: {
         ...computed,
+        advances,
+        bonuses,
+        net: netDue,
         netDue,
         amountPaid,
         remaining,
@@ -1150,7 +1242,7 @@ router.post('/salaries/:workforceId/pay', async (req, res) => {
   const periodStart = new Date(periodYear, periodMonth - 1, 1);
   const periodEnd = new Date(periodYear, periodMonth, 0, 23, 59, 59, 999);
 
-  const pointages = await prisma.pointage.findMany({
+  const rawPointages = await prisma.pointage.findMany({
     where: {
       workforceId,
       validated: true,
@@ -1159,6 +1251,10 @@ router.post('/salaries/:workforceId/pay', async (req, res) => {
       ...(siteKey && trancheSpecified ? pointageTrancheMatch(trancheKey) : {}),
     },
   });
+  const pointages = (await attachOvertimeHours(rawPointages)).map((p) => ({
+    ...p,
+    bonus: resolvedOvertimeAmount(p, worker.dailySalary || 0),
+  }));
   const computed = computeWorkerPeriodSalary(worker, pointages);
   const extras = await listPayrollExtras({
     workforceId,
@@ -1168,8 +1264,21 @@ router.post('/salaries/:workforceId/pay', async (req, res) => {
     to: periodEnd,
   });
   const extra = extraTotals(extras);
+  const draftAdvanceRows = await prisma.pointage.findMany({
+    where: {
+      workforceId,
+      validated: false,
+      advance: { gt: 0 },
+      date: { gte: periodStart, lte: periodEnd },
+      ...(siteKey ? { chantierId: siteKey } : {}),
+      ...(siteKey && trancheSpecified ? pointageTrancheMatch(trancheKey) : {}),
+    },
+    select: { advance: true },
+  });
   const bonuses = roundMoneyAmount(computed.bonuses + extra.bonuses);
-  const advances = roundMoneyAmount(computed.advances + extra.advances);
+  const advances = roundMoneyAmount(
+    computed.advances + extra.advances + draftAdvanceRows.reduce((sum, row) => sum + row.advance, 0),
+  );
   const netDue = Math.max(0, computed.brut + bonuses - advances);
 
   if (netDue <= 0) {
@@ -1185,7 +1294,10 @@ router.post('/salaries/:workforceId/pay', async (req, res) => {
     .reduce((s, r) => s + r.amountPaid, 0));
   const prevPaid = roundMoneyAmount(existing?.amountPaid ?? 0);
   const amountPaid = prevPaid + amount;
-  const cap = siteKey ? netDue : Math.max(0, netDue - paidElsewhere);
+  const globalPaid = roundMoneyAmount(
+    periodRecords.filter((r) => !String(r.chantierId || '')).reduce((s, r) => s + r.amountPaid, 0),
+  );
+  const cap = siteKey ? Math.max(0, netDue - globalPaid) : Math.max(0, netDue - paidElsewhere);
   const paidOnSite = siteKey && !trancheSpecified
     ? roundMoneyAmount(periodRecords.filter((r) => r.chantierId === siteKey).reduce((s, r) => s + r.amountPaid, 0))
     : prevPaid;
@@ -1518,7 +1630,7 @@ router.get('/:id/payroll-lines', async (req, res) => {
       ? { OR: [{ category: null }, { category: '' }, { category: { not: excludeCategory } }] }
       : {};
 
-  const [pointages, assignments] = await Promise.all([
+  const [pointageRows, assignments] = await Promise.all([
     prisma.pointage.findMany({
       where: {
         chantierId,
@@ -1549,6 +1661,11 @@ router.get('/:id/payroll-lines', async (req, res) => {
       select: { workforceId: true, tranche: true, functionRole: true },
     }),
   ]);
+
+  const pointages = (await attachOvertimeHours(pointageRows)).map((p) => ({
+    ...p,
+    bonus: resolvedOvertimeAmount(p, p.workforce.dailySalary || 0),
+  }));
 
   function taskFor(workforceId: string, tranche: string, category: string | null) {
     const rows = assignments.filter((row) => row.workforceId === workforceId);
@@ -1711,9 +1828,12 @@ router.get('/:id/payroll-lines', async (req, res) => {
       const netDue = Math.round((b.brut + b.bonuses - b.advances) * 100) / 100;
       const own = records.filter((r) => r.workforceId === b.workforceId && r.chantierId === (b.monthly ? '' : chantierId));
       const record = own.find((r) => String(r.tranche || '') === (b.monthly ? '' : b.tranche));
+      const globalPaid = records
+        .filter((r) => r.workforceId === b.workforceId && !String(r.chantierId || ''))
+        .reduce((s, r) => s + r.amountPaid, 0);
       const unallocated = own
         .filter((r) => !String(r.tranche || ''))
-        .reduce((s, r) => s + r.amountPaid, 0);
+        .reduce((s, r) => s + r.amountPaid, 0) + (b.monthly ? 0 : globalPaid);
       const workerDue = [...buckets.values()]
         .filter((row) => row.workforceId === b.workforceId)
         .reduce((s, row) => s + Math.max(0, Math.round((row.brut + row.bonuses - row.advances) * 100) / 100), 0);
@@ -1755,8 +1875,8 @@ router.get('/:id/payroll-lines', async (req, res) => {
         tranche: b.tranche,
         task: b.task,
         totalDays: b.totalDays,
-        advances: roundSalaryAmount(b.advances),
-        bonuses: roundSalaryAmount(b.bonuses),
+        advances: roundMoneyAmount(b.advances),
+        bonuses: roundMoneyAmount(b.bonuses),
         brut: roundSalaryAmount(b.brut),
         netDue: dueRound,
         amountPaid: paid,
@@ -1991,7 +2111,7 @@ function summarizeSessionLines(
     totalDays: lines.reduce((s, l) => s + l.totalDay, 0),
     brut: lines.reduce((s, l) => s + pointageBrut(l, l.workforce?.dailySalary || 0), 0),
     advances: lines.reduce((s, l) => s + l.advance, 0),
-    bonuses: lines.reduce((s, l) => s + l.bonus, 0),
+    bonuses: lines.reduce((s, l) => s + resolvedOvertimeAmount(l, l.workforce?.dailySalary || 0), 0),
   };
 }
 
@@ -2012,7 +2132,8 @@ async function sessionDetail(id: string) {
     },
   });
   if (!session) return null;
-  return { ...session, ...summarizeSessionLines(session.lines) };
+  const lines = await attachOvertimeHours(session.lines);
+  return { ...session, lines, ...summarizeSessionLines(lines) };
 }
 
 router.get('/pointage/sessions', async (req, res) => {
@@ -2067,6 +2188,44 @@ function todayPointageDate() {
   const day = new Date();
   day.setHours(0, 0, 0, 0);
   return day;
+}
+
+async function assignmentOnOtherChantier(workforceId: string, chantierId: string, exceptId?: string) {
+  const today = todayPointageDate();
+  return prisma.workforceAssignment.findFirst({
+    where: {
+      workforceId,
+      chantierId: { not: chantierId },
+      ...(exceptId ? { NOT: { id: exceptId } } : {}),
+      OR: [{ endDate: null }, { endDate: { gte: today } }],
+    },
+    include: { chantier: { select: { name: true } } },
+  });
+}
+
+function doubleAssignmentMessage(chantierName: string) {
+  return `Cet ouvrier est déjà affecté au chantier « ${chantierName} ».`;
+}
+
+/** Un transfert ne laisse l'ouvrier que sur le chantier d'arrivée. */
+async function releaseWorkerFromOtherSites(workforceId: string, keepChantierId: string, keepAssignmentId?: string) {
+  const today = todayPointageDate();
+  const others = await prisma.workforceAssignment.findMany({
+    where: {
+      workforceId,
+      ...(keepAssignmentId ? { NOT: { id: keepAssignmentId } } : {}),
+      OR: [{ endDate: null }, { endDate: { gte: today } }],
+    },
+  });
+  const left = new Set<string>();
+  for (const other of others) {
+    if (other.chantierId === keepChantierId) continue;
+    if (!left.has(other.chantierId)) {
+      await leaveTodayPointage(other.chantierId, workforceId);
+      left.add(other.chantierId);
+    }
+    await prisma.workforceAssignment.delete({ where: { id: other.id } });
+  }
 }
 
 /** La personne affectée ou transférée aujourd'hui entre tout de suite dans le pointage du jour. */
@@ -2145,10 +2304,24 @@ function pointageDayWindow(date: Date) {
   return { start, end };
 }
 
-/** Un ouvrier n'a qu'un pointage par journée, quel que soit le chantier. */
-async function pointageOnDay(workforceId: string, date: Date, exceptId?: string) {
+function calendarDayKey(date: Date) {
+  const d = new Date(date);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Fenêtre élargie d'un jour : une date stockée à minuit UTC ne sort pas du jour local. */
+function pointageLookupWindow(date: Date) {
   const { start, end } = pointageDayWindow(date);
-  return prisma.pointage.findFirst({
+  start.setDate(start.getDate() - 1);
+  end.setDate(end.getDate() + 1);
+  return { start, end };
+}
+
+/** Un ouvrier n'a qu'un pointage par journée civile, quel que soit le chantier. */
+async function pointageOnDay(workforceId: string, date: Date, exceptId?: string) {
+  const key = calendarDayKey(date);
+  const { start, end } = pointageLookupWindow(date);
+  const rows = await prisma.pointage.findMany({
     where: {
       workforceId,
       date: { gte: start, lte: end },
@@ -2156,6 +2329,17 @@ async function pointageOnDay(workforceId: string, date: Date, exceptId?: string)
     },
     include: { chantier: { select: { id: true, name: true } } },
   });
+  return rows.find((row) => calendarDayKey(row.date) === key) || null;
+}
+
+async function workforceIdsPointedOnDay(date: Date) {
+  const key = calendarDayKey(date);
+  const { start, end } = pointageLookupWindow(date);
+  const rows = await prisma.pointage.findMany({
+    where: { date: { gte: start, lte: end } },
+    select: { workforceId: true, date: true },
+  });
+  return new Set(rows.filter((row) => calendarDayKey(row.date) === key).map((row) => row.workforceId));
 }
 
 function duplicateDayPointageMessage(name: string, chantierName?: string | null) {
@@ -2271,12 +2455,7 @@ router.post('/pointage/sessions/ensure', async (req, res) => {
   });
   const carriedExcluded = new Set(parseExcludedWorkforceIds(previous?.excludedWorkforceIds));
   const excluded = new Set([...parseExcludedWorkforceIds(session.excludedWorkforceIds), ...carriedExcluded]);
-  const already = new Set(
-    (await prisma.pointage.findMany({
-      where: { date: { gte: dayStart, lte: dayEnd } },
-      select: { workforceId: true },
-    })).map((row) => row.workforceId),
-  );
+  const already = await workforceIdsPointedOnDay(date);
   const assignedToday = new Set(active.map((row) => row.workforceId));
   const lineCount = await prisma.pointage.count({ where: { sessionId: session.id } });
   const freshLines: Array<{
@@ -2374,15 +2553,7 @@ router.post('/pointage/sessions', async (req, res) => {
       orderBy: { date: 'desc' },
       include: { lines: { include: { workforce: true } } },
     });
-    const copyWindow = pointageDayWindow(date);
-    const alreadyPointed = new Set(
-      (
-        await prisma.pointage.findMany({
-          where: { date: { gte: copyWindow.start, lte: copyWindow.end } },
-          select: { workforceId: true },
-        })
-      ).map((p) => p.workforceId),
-    );
+    const alreadyPointed = await workforceIdsPointedOnDay(date);
     const stillHere = new Set(
       (await prisma.workforceAssignment.findMany({
         where: { chantierId },
@@ -2489,13 +2660,12 @@ router.post('/pointage/sessions/:id/lines', async (req, res) => {
       validated,
       validatedAt: validated ? other?.validatedAt || new Date() : null,
     };
-    if (other) {
-      await prisma.pointage.update({ where: { id: other.id }, data });
-    } else {
-      await prisma.pointage.create({
+    const savedLine = other
+      ? await prisma.pointage.update({ where: { id: other.id }, data })
+      : await prisma.pointage.create({
         data: { ...data, date: session.date, workforceId, chantierId: session.chantierId },
       });
-    }
+    await saveOvertimeMarker(savedLine.id, raw);
     saved++;
   }
   const remainingExcluded = parseExcludedWorkforceIds(session.excludedWorkforceIds)
@@ -2559,11 +2729,14 @@ router.get('/pointage/by-worker', async (req, res) => {
     category: String(req.query.category || ''),
     excludeCategory: String(req.query.excludeCategory || ''),
   });
-  const rows = await prisma.pointage.findMany({
+  const rows = (await attachOvertimeHours(await prisma.pointage.findMany({
     where,
     include: { workforce: true },
     orderBy: { date: 'asc' },
-  });
+  }))).map((p) => ({
+    ...p,
+    bonus: resolvedOvertimeAmount(p, p.workforce.dailySalary || 0),
+  }));
   const map = new Map<
     string,
     {
@@ -2747,7 +2920,7 @@ router.get('/pointage', async (req, res) => {
     prisma.pointage.count({ where }),
   ]);
 
-  res.json({ items, total, page, limit, pages: Math.ceil(total / limit) || 1 });
+  res.json({ items: await attachOvertimeHours(items), total, page, limit, pages: Math.ceil(total / limit) || 1 });
 });
 
 /** dayValue float libre (pas de round 0.5) — pas de 0.125 = 1 h (8 h / j). */
@@ -2847,12 +3020,14 @@ router.post('/pointage', async (req, res) => {
     },
     include: { workforce: true, chantier: true },
   });
+  await saveOvertimeMarker(pointage.id, req.body);
   const refreshed = await prisma.pointage.findUnique({
     where: { id: pointage.id },
     include: { workforce: true, chantier: true },
   });
+  const [withHours] = await attachOvertimeHours([refreshed || pointage]);
   await audit(req, 'pointage', 'Pointage', pointage.id, `${workforceId} — ${date} — ${cid}`);
-  res.status(201).json(refreshed || pointage);
+  res.status(201).json(withHours);
 });
 
 router.get('/pointage/:id', async (req, res) => {
@@ -2861,7 +3036,8 @@ router.get('/pointage/:id', async (req, res) => {
     include: { workforce: true, chantier: true },
   });
   if (!pointage) return res.status(404).json({ message: 'Pointage introuvable' });
-  res.json(pointage);
+  const [withHours] = await attachOvertimeHours([pointage]);
+  res.json(withHours);
 });
 
 router.put('/pointage/:id', async (req, res) => {
@@ -2913,6 +3089,7 @@ router.put('/pointage/:id', async (req, res) => {
     },
     include: { workforce: true, chantier: true },
   });
+  await saveOvertimeMarker(id, req.body);
   const refreshed = await prisma.pointage.findUnique({
     where: { id },
     include: { workforce: true, chantier: true },
@@ -3764,6 +3941,26 @@ router.get('/:id/history', async (req, res) => {
   res.json(logs);
 });
 
+/** Coût réel de la main-d'œuvre validée : journées × tarif + heures supplémentaires. */
+async function chantierLaborCost(chantierId: string) {
+  const rows = await prisma.pointage.findMany({
+    where: { chantierId, validated: true },
+    select: {
+      id: true,
+      totalDay: true,
+      bonus: true,
+      dayRate: true,
+      workforce: { select: { dailySalary: true } },
+    },
+  });
+  const withHours = await attachOvertimeHours(rows);
+  const total = withHours.reduce((sum, row) => {
+    const salary = Number(row.workforce?.dailySalary || 0);
+    return sum + pointageBrut(row, salary) + resolvedOvertimeAmount(row, salary);
+  }, 0);
+  return roundMoneyAmount(total);
+}
+
 router.get('/:id', async (req, res) => {
   const id = String(req.params.id);
   const chantier = await prisma.chantier.findUnique({
@@ -3810,7 +4007,7 @@ router.get('/:id', async (req, res) => {
   const tomorrow = new Date(today);
   tomorrow.setDate(tomorrow.getDate() + 1);
 
-  const [history, pointageToday, pointageValidatedToday, costMOAgg, cnssNonDeclare] = await Promise.all([
+  const [history, pointageToday, pointageValidatedToday, costMO, cnssNonDeclare] = await Promise.all([
     prisma.auditLog.findMany({
       where: { entity: 'Chantier', entityId: id },
       include: { user: { select: { firstName: true, lastName: true } } },
@@ -3823,10 +4020,7 @@ router.get('/:id', async (req, res) => {
     prisma.pointage.count({
       where: { chantierId: id, date: { gte: today, lt: tomorrow }, validated: true },
     }),
-    prisma.pointage.aggregate({
-      where: { chantierId: id, validated: true },
-      _sum: { totalDay: true },
-    }),
+    chantierLaborCost(id),
     prisma.pointage.findMany({
       where: { chantierId: id },
       distinct: ['workforceId'],
@@ -3866,7 +4060,7 @@ router.get('/:id', async (req, res) => {
     history,
     pointageToday,
     pointageValidatedToday,
-    costMO: Number(costMOAgg._sum.totalDay || 0),
+    costMO,
     cnssNonDeclare: cnssNonDeclare.filter((p) => !p.workforce.declared && p.workforce.isActive).length,
     personnelCount,
     costEngins: enginCosts.total,
@@ -4008,6 +4202,8 @@ router.post('/:id/assign', async (req, res) => {
 
   const existing = await prisma.workforceAssignment.findFirst({ where: { workforceId, chantierId } });
   if (existing) return res.status(400).json({ message: 'Ouvrier déjà affecté à ce chantier' });
+  const elsewhere = await assignmentOnOtherChantier(workforceId, chantierId);
+  if (elsewhere) return res.status(400).json({ message: doubleAssignmentMessage(elsewhere.chantier.name) });
 
   const tranche = req.body.tranche ? String(req.body.tranche).trim() : null;
   const dates = assignmentDates(req.body);
@@ -4090,23 +4286,31 @@ router.post('/:id/assign/:assignmentId/transfer', async (req, res) => {
   if (!dest) return res.status(404).json({ message: 'Chantier de destination introuvable' });
   const tranche = req.body.tranche ? String(req.body.tranche).trim() : null;
 
-  const duplicate = await prisma.workforceAssignment.findFirst({
-    where: { workforceId: assignment.workforceId, chantierId: destId, NOT: { id: assignmentId } },
-  });
-  if (duplicate) return res.status(400).json({ message: 'Ouvrier déjà affecté au chantier de destination' });
-
-  const updated = await prisma.workforceAssignment.update({
-    where: { id: assignmentId },
-    data: { chantierId: destId, tranche },
-    include: { workforce: true, chantier: { select: { id: true, name: true } } },
-  });
-  if (destId !== chantierId) {
-    await prisma.workforceAssignment.deleteMany({
-      where: { workforceId: assignment.workforceId, chantierId, NOT: { id: assignmentId } },
+  const duplicate = destId === chantierId
+    ? null
+    : await prisma.workforceAssignment.findFirst({
+      where: { workforceId: assignment.workforceId, chantierId: destId, NOT: { id: assignmentId } },
     });
-    await leaveTodayPointage(chantierId, assignment.workforceId);
+
+  let updated;
+  if (duplicate) {
+    await releaseWorkerFromOtherSites(assignment.workforceId, destId);
+    updated = await prisma.workforceAssignment.update({
+      where: { id: duplicate.id },
+      data: { tranche: tranche ?? duplicate.tranche },
+      include: { workforce: true, chantier: { select: { id: true, name: true } } },
+    });
+  } else {
+    updated = await prisma.workforceAssignment.update({
+      where: { id: assignmentId },
+      data: { chantierId: destId, tranche },
+      include: { workforce: true, chantier: { select: { id: true, name: true } } },
+    });
+    if (destId !== chantierId) {
+      await releaseWorkerFromOtherSites(assignment.workforceId, destId, assignmentId);
+    }
   }
-  await enterTodayPointage(destId, assignment.workforceId, tranche);
+  await enterTodayPointage(destId, assignment.workforceId, tranche ?? updated.tranche);
   await audit(
     req,
     'affectation',

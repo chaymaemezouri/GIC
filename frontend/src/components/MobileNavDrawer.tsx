@@ -45,13 +45,14 @@ function DrawerLink({
     !!query &&
     location.pathname === path &&
     [...new URLSearchParams(query)].every(([k, v]) => new URLSearchParams(location.search).get(k) === v);
+  const hiddenByCatalog = path === '/achats' && !query && new URLSearchParams(location.search).get('tab') === 'produits';
   return (
     <NavLink
       to={item.to}
       end={item.end}
       onClick={onNavigate}
       className={({ isActive }) =>
-        `shell-mobile-link${(query ? queryActive : isActive) ? ' shell-mobile-link-active' : ''}`
+        `shell-mobile-link${(query ? queryActive : isActive && !hiddenByCatalog) ? ' shell-mobile-link-active' : ''}`
       }
     >
       <span className="shell-mobile-link-icon">

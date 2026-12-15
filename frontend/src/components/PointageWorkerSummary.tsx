@@ -13,6 +13,7 @@ import {
 import { SelectAllTh, SelectTd, SelectionBar } from './RowSelection';
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useI18n } from '../i18n/I18nContext';
+import { overtimeHoursFromPay, overtimePay } from '../lib/overtime';
 
 type SummaryItem = {
   workforceId: string;
@@ -51,6 +52,7 @@ type Line = {
   dayRate?: number | null;
   advance: number;
   bonus: number;
+  overtimeHours?: number | null;
   validated: boolean;
   tranche?: string | null;
   chantier?: { id: string; name: string } | null;
@@ -211,12 +213,19 @@ export default function PointageWorkerSummary({
     lineSelection.clear();
   }
 
+  function shownOvertimeHours(l: Line) {
+    const rate = l.dayRate || l.workforce.dailySalary || 0;
+    if (l.overtimeHours != null && l.overtimeHours >= 0) return l.overtimeHours;
+    if (l.overtimeHours != null && l.overtimeHours < 0) return overtimeHoursFromPay(l.bonus || 0, rate);
+    return l.bonus || 0;
+  }
+
   function lineDefaults(l: Line): RowEdit {
     return {
       days: fmtDays(l.dayValue ?? l.totalDay ?? 0),
       dayRate: String(l.dayRate ?? l.workforce.dailySalary ?? ''),
       advance: String(l.advance ?? 0),
-      bonus: String(l.bonus ?? 0),
+      bonus: String(shownOvertimeHours(l)),
     };
   }
 
@@ -306,7 +315,7 @@ export default function PointageWorkerSummary({
       body: JSON.stringify({
         dayValue: num(e.days),
         advance: num(e.advance),
-        bonus: num(e.bonus),
+        overtimeHours: num(e.bonus),
         ...(validatedValue != null ? { validated: validatedValue } : {}),
       }),
     });
@@ -398,7 +407,7 @@ export default function PointageWorkerSummary({
       days += d;
       brut += d * (l.workforce.dailySalary || 0);
       advances += num(e.advance);
-      bonuses += num(e.bonus);
+      bonuses += overtimePay(num(e.bonus), l.workforce.dailySalary || 0);
     }
     return { days, brut, advances, bonuses, remaining: Math.max(0, brut + bonuses - advances) };
   }, [lines, drafts]);
@@ -768,13 +777,14 @@ export default function PointageWorkerSummary({
                             value={e.bonus}
                             onChange={(ev) => patch(l, { bonus: ev.target.value })}
                           />
+                          <span className="block text-[10px] text-gic-muted">{formatMad(overtimePay(num(e.bonus), lineWage(l, e).rate))}</span>
                         </Td>
                         <Td mac className="font-medium">
-                          {formatMad(amountDue(lineWage(l, e).sum, num(e.advance), num(e.bonus)))}
+                          {formatMad(amountDue(lineWage(l, e).sum, num(e.advance), overtimePay(num(e.bonus), lineWage(l, e).rate)))}
                         </Td>
                         <Td mac>
                           {(() => {
-                            const due = amountDue(lineWage(l, e).sum, num(e.advance), num(e.bonus));
+                            const due = amountDue(lineWage(l, e).sum, num(e.advance), overtimePay(num(e.bonus), lineWage(l, e).rate));
                             const state = payState(due, num(e.advance));
                             const chip = state === 'paid' ? 'mac-chip-green' : state === 'partial' ? 'mac-chip-orange' : 'mac-chip-blue';
                             return (

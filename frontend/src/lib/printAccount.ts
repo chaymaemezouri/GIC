@@ -15,7 +15,10 @@ export function setPrintAccount(user: {
   label = [name, account].filter(Boolean).join(' · ');
 }
 
+export function printAccountLabel() {
+  return label.trim() || '—';
+}
+
 export function printStampHtml(esc: (value: unknown) => string, when: string) {
-  const account = label.trim() || '—';
-  return `Imprimé le ${esc(when)}<br/>Compte : ${esc(account)}`;
+  return `Imprimé le ${esc(when)}<br/>Compte : ${esc(printAccountLabel())}`;
 }

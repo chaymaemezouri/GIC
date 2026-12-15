@@ -303,7 +303,7 @@ export default function SalairesPage({
             amount: Number(line.amount),
             paymentMode: payMode,
             cashAccountId: payAccount,
-            ...(lockChantierId ? { chantierId: lockChantierId } : {}),
+            ...((lockChantierId || chantierFilter) ? { chantierId: lockChantierId || chantierFilter } : {}),
           }),
         });
         paid.add(line.id);
@@ -340,7 +340,7 @@ export default function SalairesPage({
           amount,
           paymentMode: payMode,
           cashAccountId: payAccount,
-          ...(lockChantierId ? { chantierId: lockChantierId } : {}),
+          ...((lockChantierId || chantierFilter) ? { chantierId: lockChantierId || chantierFilter } : {}),
         }),
       });
       setPayOpen(null);

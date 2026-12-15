@@ -18,6 +18,7 @@ import {
 } from '../lib/documentFees.js';
 import { entityForeignKey, entityTypeVariants } from '../lib/documentEntity.js';
 import { nextReference } from '../lib/references.js';
+import { getWorkspaceId } from '../lib/workspace.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -471,6 +472,69 @@ router.get('/archives/export/xlsx', async (req, res) => {
       Catégorie: a.category || '',
     }))),
   );
+});
+
+router.get('/archives/stats', async (req, res) => {
+  const ws = getWorkspaceId();
+  const monthStart = new Date();
+  monthStart.setDate(1);
+  monthStart.setHours(0, 0, 0, 0);
+  const [groups, monthGroups, lockedRows, recent] = await Promise.all([
+    prisma.$queryRawUnsafe<{ kind: string; direction: string | null; n: number }[]>(
+      `SELECT COALESCE(kind, 'bureau') AS kind, COALESCE(direction, 'entrant') AS direction, COUNT(*) AS n
+       FROM ArchiveEntry WHERE workspaceId = ? GROUP BY 1, 2`,
+      ws,
+    ),
+    prisma.$queryRawUnsafe<{ kind: string; n: number }[]>(
+      `SELECT COALESCE(kind, 'bureau') AS kind, COUNT(*) AS n
+       FROM ArchiveEntry WHERE workspaceId = ? AND date >= ? GROUP BY 1`,
+      ws,
+      monthStart.toISOString(),
+    ),
+    prisma.$queryRawUnsafe<{ n: number }[]>(
+      `SELECT COUNT(*) AS n FROM ArchiveEntry
+       WHERE workspaceId = ? AND accessCode IS NOT NULL AND TRIM(accessCode) != ''`,
+      ws,
+    ),
+    prisma.$queryRawUnsafe<{
+      id: string;
+      registerNo: string | null;
+      date: string;
+      subject: string;
+      sender: string | null;
+      recipient: string | null;
+      direction: string | null;
+      kind: string;
+    }[]>(
+      `SELECT id, registerNo, date, subject, sender, recipient,
+              COALESCE(direction, 'entrant') AS direction,
+              COALESCE(kind, 'bureau') AS kind
+       FROM ArchiveEntry WHERE workspaceId = ?
+       ORDER BY date DESC LIMIT 8`,
+      ws,
+    ),
+  ]);
+
+  function bucket() {
+    return { total: 0, entrant: 0, sortant: 0, month: 0 };
+  }
+  const counts = { papier: bucket(), bureau: bucket(), reponse: bucket() };
+  for (const row of groups) {
+    const kind = row.kind === 'papier' || row.kind === 'reponse' ? row.kind : 'bureau';
+    const n = Number(row.n) || 0;
+    counts[kind].total += n;
+    if (row.direction === 'sortant') counts[kind].sortant += n;
+    else counts[kind].entrant += n;
+  }
+  for (const row of monthGroups) {
+    const kind = row.kind === 'papier' || row.kind === 'reponse' ? row.kind : 'bureau';
+    counts[kind].month += Number(row.n) || 0;
+  }
+  res.json({
+    ...counts,
+    locked: Number(lockedRows[0]?.n) || 0,
+    recent,
+  });
 });
 
 router.get('/archives', async (req, res) => {

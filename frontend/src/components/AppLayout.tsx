@@ -6,7 +6,7 @@ import UserAvatar from './UserAvatar';
 import { useAuth } from '../context/AuthContext';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { canAccessRoute, filterByRole, roleLabel } from '../lib/permissions';
+import { canAccessRoute, canDoAction, canWriteModule, filterByRole, roleLabel } from '../lib/permissions';
 import RoleRoute from './RoleRoute';
 import PageErrorBoundary from './PageErrorBoundary';
 import BackendStatusBanner from './BackendStatusBanner';
@@ -89,6 +89,7 @@ function NavMenu({ group }: { group: NavGroup }) {
     const [path, query] = item.to.split('?');
     if (!query) {
       if (path === '/documents' && new URLSearchParams(location.search).get('tab') === 'bureau') return false;
+      if (path === '/achats' && new URLSearchParams(location.search).get('tab') === 'produits') return false;
       return navActive;
     }
     if (location.pathname !== path) return false;
@@ -261,7 +262,7 @@ export default function AppLayout() {
   }, []);
 
   const rail = useMemo(
-    () => (user ? resolveRail(user.role, user.sidebarPrefs, user.accessModules) : resolveRail('SUPER_ADMIN', null)),
+    () => (user ? resolveRail(user.role, user.sidebarPrefs, user.accessModules, user.accessGrants) : resolveRail('SUPER_ADMIN', null)),
     [user],
   );
 
@@ -269,20 +270,33 @@ export default function AppLayout() {
     () =>
       user
         ? navbarGroups
-            .map((g) => ({ ...g, items: filterByRole(user.role, g.items, user.accessModules) }))
+            .map((g) => ({ ...g, items: filterByRole(user.role, g.items, user.accessModules, user.accessGrants) }))
             .filter((g) => g.items.length > 0)
         : navbarGroups,
     [user],
   );
 
-  const showSettings = user ? canAccessRoute(user.role, '/parametres', user.accessModules) : true;
-  const showArchive = user ? canAccessRoute(user.role, '/archives', user.accessModules) : true;
+  const showSettings = user ? canAccessRoute(user.role, '/parametres', user.accessModules, user.accessGrants) : true;
+  const showArchive = user ? canAccessRoute(user.role, '/archives', user.accessModules, user.accessGrants) : true;
 
   const homeLink: NavItem = { to: '/', label: 'nav.home', icon: LayoutDashboard, end: true };
-  const showHome = user ? canAccessRoute(user.role, '/', user.accessModules) : true;
+  const showHome = user ? canAccessRoute(user.role, '/', user.accessModules, user.accessGrants) : true;
+  const customAccess = !!user?.accessGrants && user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN';
+  const allowCreate = !customAccess || canDoAction(user.role, location.pathname, 'create', user.accessModules, user.accessGrants);
+  const allowUpdate = !customAccess || canDoAction(user.role, location.pathname, 'update', user.accessModules, user.accessGrants);
+  const allowDelete = !customAccess || canDoAction(user.role, location.pathname, 'delete', user.accessModules, user.accessGrants);
+  const readOnly = customAccess
+    ? !allowCreate && !allowUpdate && !allowDelete
+    : !!user && !canWriteModule(user.role, location.pathname, user.accessModules, user.accessGrants);
+  const accessClass = [
+    customAccess && !allowCreate ? 'gic-no-create' : '',
+    customAccess && !allowUpdate ? 'gic-no-update' : '',
+    customAccess && !allowDelete ? 'gic-no-delete' : '',
+    !customAccess && readOnly ? 'gic-read-only' : '',
+  ].filter(Boolean).join(' ');
 
   const directLinks = useMemo(
-    () => (user ? filterByRole(user.role, navbarDirectLinks, user.accessModules) : navbarDirectLinks),
+    () => (user ? filterByRole(user.role, navbarDirectLinks, user.accessModules, user.accessGrants) : navbarDirectLinks),
     [user],
   );
 
@@ -292,7 +306,7 @@ export default function AppLayout() {
   );
 
   const createGroups = useMemo(
-    () => (user ? filterCreateGroups(user.role, user.accessModules) : filterCreateGroups('SUPER_ADMIN')),
+    () => (user ? filterCreateGroups(user.role, user.accessModules, user.accessGrants) : filterCreateGroups('SUPER_ADMIN')),
     [user],
   );
 
@@ -399,8 +413,11 @@ export default function AppLayout() {
           onLogout={logout}
         />
 
-        <main className="flex-1 p-3 sm:p-5 lg:p-7 bg-gic-bg min-w-0 flex flex-col">
+        <main className={`flex-1 p-3 sm:p-5 lg:p-7 bg-gic-bg min-w-0 flex flex-col${accessClass ? ` ${accessClass}` : ''}`}>
           <RoleRoute>
+            {readOnly && (
+              <p className="mb-3 rounded-md border border-black/10 bg-white px-3 py-2 text-[12px] text-gic-muted">{t('access.readOnly')}</p>
+            )}
             <PageErrorBoundary key={location.pathname}>
               {dropSearch ? (
                 <Navigate to={{ pathname: location.pathname, search: searchParams.toString() }} replace />

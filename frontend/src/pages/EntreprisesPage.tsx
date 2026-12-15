@@ -369,7 +369,7 @@ export default function EntreprisesPage() {
           <PhoneField label={`${t('fields.phone')} *`} required value={form.phone} onChange={(phone) => setForm({ ...form, phone })} />
           <Input label={t('fields.email')} type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
           <Input className="sm:col-span-2" label={t('fields.address')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
-          <IceField label={t('fields.ice')} required={false} value={form.ice} onChange={(ice) => setForm({ ...form, ice })} />
+          <IceField label={editId ? t('fields.ice') : `${t('fields.ice')} *`} required={!editId} value={form.ice} onChange={(ice) => setForm({ ...form, ice })} />
           <BankField label={t('fields.bank')} value={form.bankName} onChange={(bankName) => setForm({ ...form, bankName })} />
           <RibField label={t('fields.rib')} value={form.rib} onChange={(rib) => setForm({ ...form, rib })} />
           <Textarea className="sm:col-span-2" label={t('fields.remark')} value={form.remark} onChange={(e) => setForm({ ...form, remark: e.target.value })} />

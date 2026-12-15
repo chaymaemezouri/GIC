@@ -20,6 +20,9 @@ export async function printMovementReceipt(m: Record<string, unknown>) {
     <p><span class="k">Mode :</span> ${escHtml(m.mode || '—')}</p>
     <p><span class="k">Débit :</span> ${escHtml(Number(m.debit) ? formatMad(Number(m.debit)) : '—')}</p>
     <p><span class="k">Crédit :</span> ${escHtml(Number(m.credit) ? formatMad(Number(m.credit)) : '—')}</p>
+    <p><span class="k">N° d'opération :</span> ${escHtml(m.operationNo || '—')}</p>
+    ${Number(m.credit) ? `<p><span class="k">Réf. interne :</span> ${escHtml(m.internalRef || '—')}</p><p><span class="k">Payeur :</span> ${escHtml(m.payerName || '—')}</p>` : ''}
+    ${Number(m.debit) ? `<p><span class="k">Bénéficiaire :</span> ${escHtml(m.reconnuName || '—')}</p>` : ''}
     <p><span class="k">Remarque :</span> ${escHtml(remark || '—')}</p>
     <p><span class="k">Notation à discuter :</span> ${escHtml(String(m.notation || '').trim() || '—')}</p>
     <p><span class="k">Pièce justificatif :</span> ${m.proofFile ? 'Oui' : 'Non'}</p>

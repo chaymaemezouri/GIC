@@ -19,6 +19,8 @@ model User {
   role          String   @default("SUPER_ADMIN")
   /// JSON : modules autorisés. Null = accès standard du rôle.
   accessModules String?
+  /// JSON : accès choisi par rubrique (consulter, ajouter, modifier, supprimer). Null = accès du rôle.
+  accessGrants  String?
   workspaceId   String   @default("demo")
   isActive      Boolean  @default(true)
   twoFactorEnabled Boolean @default(false)
@@ -371,6 +373,8 @@ model Project {
   images        ProjectImage[]
   /// JSON : { custom:[{key,label,required}], labels:{ [standardKey]: string } }
   docChecklist  String?
+  /// Membre de l'équipe interne, pas un compte utilisateur.
+  managerStaffId String?
 }
 
 model ProjectImage {
@@ -614,6 +618,10 @@ model CashMovement {
   remark           String?
   /// Note interne à discuter sur la ligne de balance
   notation         String?
+  operationNo      String?
+  internalRef      String?
+  payerName        String?
+  reconnuId        String?
   proofFile        String?
   invoiceFile      String?
   deliveryNoteFile String?
@@ -1135,6 +1143,8 @@ model Pointage {
   dayRate       Float?
   advance       Float     @default(0)
   bonus         Float     @default(0)
+  /// Heures sup saisies. null = anciennes lignes où `bonus` contient encore les heures. -1 = montant saisi en dirhams.
+  overtimeHours Float?
   validated     Boolean   @default(false)
   validatedAt   DateTime?
   createdAt     DateTime  @default(now())

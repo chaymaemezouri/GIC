@@ -2,8 +2,16 @@ import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../lib/prisma.js';
 import { DEMO_WORKSPACE, runWithWorkspace } from '../lib/workspace.js';
+import { readAccessGrants, type AccessGrants } from '../lib/accessGrants.js';
 
-export type AuthUser = { id: string; email: string; role: string; workspaceId?: string; accessModules?: string[] | null };
+export type AuthUser = {
+  id: string;
+  email: string;
+  role: string;
+  workspaceId?: string;
+  accessModules?: string[] | null;
+  accessGrants?: AccessGrants | null;
+};
 
 declare global {
   namespace Express {
@@ -34,7 +42,8 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
         workspaceId = DEMO_WORKSPACE;
       }
     }
-    req.user = { ...payload, workspaceId };
+    const accessGrants = await readAccessGrants(payload.id);
+    req.user = { ...payload, workspaceId, accessGrants };
     runWithWorkspace(workspaceId, payload.role, () => next(), payload.email || '');
   } catch {
     return res.status(401).json({ message: 'Session expirée ou invalide' });

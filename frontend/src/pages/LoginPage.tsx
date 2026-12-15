@@ -145,7 +145,7 @@ export default function LoginPage() {
             </form>
           ) : !step2FA ? (
             <form onSubmit={handleSubmit} className="space-y-3">
-              <Input label={t('auth.email')} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              <Input label={t('auth.email')} type="text" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
               <Input label={t('auth.password')} type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
               {error && <p className="text-[11px] text-gic-coral">{error}</p>}
               <Btn type="submit" className="w-full mt-2" disabled={submitting}>

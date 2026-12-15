@@ -3,8 +3,8 @@ import { createPortal } from 'react-dom';
 import { getDocument, GlobalWorkerOptions, type PDFDocumentLoadingTask } from 'pdfjs-dist';
 import { Download, Printer, X } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
-import { formatPrintDate } from '../lib/companyPrint';
-import { printStampHtml } from '../lib/printAccount';
+import { printAccountLabel } from '../lib/printAccount';
+import { recordPrint, type PrintTarget } from '../lib/printLog';
 
 GlobalWorkerOptions.workerSrc = `${import.meta.env.BASE_URL}pdfjs/pdf.worker.min.js`;
 
@@ -75,22 +75,24 @@ function escStamp(value: unknown) {
 }
 
 function stampMarkup() {
-  return printStampHtml(escStamp, formatPrintDate());
+  const now = new Date();
+  const date = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(now);
+  const time = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(now);
+  return `<span>Compte : ${escStamp(printAccountLabel())}</span><span>Date : ${escStamp(date)}</span><span>Heure : ${escStamp(time)}</span>`;
 }
 
 const STAMP_STYLE = `
-  @page{margin:12mm 12mm 18mm}
+  @page{size:A4;margin:12mm 12mm 18mm}
   body{margin:0;color:#1d1d1f;font:12px/1.45 "Segoe UI",Arial,sans-serif}
   .toolbar{display:flex;gap:8px;margin:0 0 12px}
   .toolbar button{border:1px solid #d9d9de;background:#fff;border-radius:7px;padding:7px 12px;cursor:pointer}
-  img.page,img.file{display:block;max-width:100%;height:auto;margin:0 auto 12px;background:#fff}
+  .sheet{display:flex;align-items:center;justify-content:center;break-after:page;page-break-after:always}
+  .sheet:last-of-type{break-after:auto;page-break-after:auto}
+  img.page,img.file{display:block;width:auto;height:auto;max-width:100%;max-height:255mm;margin:0 auto;background:#fff;object-fit:contain}
   table{width:100%;border-collapse:collapse;font-size:11px}
   td{border:1px solid #e8e8ec;padding:4px 6px;vertical-align:top}
-  .stamp{margin-top:16px;padding-top:8px;border-top:1px solid #d9d9de;text-align:right;color:#666;font-size:9px;line-height:1.45}
-  @media print{
-    .toolbar{display:none}
-    .stamp{position:fixed;right:0;bottom:0;left:0;margin:0;padding:6px 0 0;background:#fff}
-  }`;
+  .stamp{position:fixed;right:0;bottom:0;left:0;display:flex;justify-content:space-between;gap:12px;margin:0;padding:4px 0 0;border-top:1px solid #d9d9de;background:#fff;color:#666;font-size:9px;line-height:1.4}
+  @media print{.toolbar{display:none}}`;
 
 function stampedShell(title: string, body: string) {
   const safeTitle = escStamp(title);
@@ -137,7 +139,7 @@ async function pdfPageImages(src: string) {
   const png = bytes[0] === 0x89 && bytes[1] === 0x50;
   if (jpeg || png) {
     const url = await blobToDataUrl(new Blob([data], { type: jpeg ? 'image/jpeg' : 'image/png' }));
-    return [`<img class="file" src="${url}" alt="" />`];
+    return [`<section class="sheet"><img class="file" src="${url}" alt="" /></section>`];
   }
   const task = getDocument({
     data: data.slice(0),
@@ -148,12 +150,12 @@ async function pdfPageImages(src: string) {
   const images: string[] = [];
   for (let i = 1; i <= pdf.numPages; i++) {
     const page = await pdf.getPage(i);
-    const viewport = page.getViewport({ scale: 1.4 });
+    const viewport = page.getViewport({ scale: 2 });
     const canvas = document.createElement('canvas');
     canvas.width = Math.floor(viewport.width);
     canvas.height = Math.floor(viewport.height);
     await page.render({ canvas, viewport }).promise;
-    images.push(`<img class="page" src="${canvas.toDataURL('image/jpeg', 0.82)}" alt="" />`);
+    images.push(`<section class="sheet"><img class="page" src="${canvas.toDataURL('image/jpeg', 0.92)}" alt="" /></section>`);
   }
   return images;
 }
@@ -165,7 +167,7 @@ async function stampedBody(src: string) {
     const res = await fetch(path);
     if (!res.ok) throw new Error('missing');
     const url = await blobToDataUrl(await res.blob());
-    return `<img class="file" src="${url}" alt="" />`;
+    return `<section class="sheet"><img class="file" src="${url}" alt="" /></section>`;
   }
   if (isSheetFile(path)) {
     const res = await fetch(`${path}?view=1`);
@@ -208,22 +210,33 @@ export function rawPdfUrl(src: string) {
   return `/api/files/content?f=${encodeURIComponent(rel)}`;
 }
 
-export function requestPdfPreview(src: string, print = false, title?: string) {
+function filePrintTarget(path: string): PrintTarget {
+  const base = decodeURIComponent(path.split('/').pop() || 'fichier').replace(/[^A-Za-z0-9._-]/g, '');
+  return { entity: 'Fichier', id: (base || 'fichier').slice(0, 80) };
+}
+
+export function requestPdfPreview(src: string, print = false, title?: string, target?: PrintTarget) {
   const uploaded = uploadPathname(src);
   const path = previewFilePath(src) || (uploaded && OFFICE_EXT.test(uploaded) ? uploaded : null) || src;
   if (print) {
-    printOriginalFile(path);
+    printOriginalFile(path, target, title);
     return;
   }
-  window.dispatchEvent(new CustomEvent(EVENT, { detail: { src: path, print: false, title } }));
+  window.dispatchEvent(new CustomEvent(EVENT, { detail: { src: path, print: false, title, target } }));
 }
 
-/** Imprime le fichier avec le compte, la date et l'heure en pied de page. */
-export function printOriginalFile(src: string) {
+/** Imprime le fichier avec le compte, la date et l'heure en pied de page, et l’inscrit dans l’historique. */
+export function printOriginalFile(src: string, target?: PrintTarget, title?: string) {
   const path = (previewFilePath(src) || uploadPathname(src) || src).split('?')[0];
-  const title = shownName(path);
-  void stampedBody(path).then((body) => openStamped(title, body)).catch(() => {
-    window.dispatchEvent(new CustomEvent(EVENT, { detail: { src: path, print: true } }));
+  const label = title || shownName(path);
+  const logged = target?.entity && target.id ? [target] : [filePrintTarget(path)];
+  const remember = () => recordPrint(label, logged);
+  void stampedBody(path).then((body) => {
+    openStamped(label, body);
+    remember();
+  }).catch(() => {
+    remember();
+    window.dispatchEvent(new CustomEvent(EVENT, { detail: { src: path, print: true, title: label, target } }));
   });
 }
 
@@ -370,10 +383,24 @@ export function PdfPages({
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [frameWidth, setFrameWidth] = useState(0);
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    const measure = () => {
+      const next = Math.min(Math.max(host.clientWidth - 24, 0), 794);
+      setFrameWidth((current) => (Math.abs(current - next) < 16 ? current : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [url]);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || frameWidth < 280) return;
     let cancelled = false;
     let task: PDFDocumentLoadingTask | null = null;
     setState('loading');
@@ -393,7 +420,7 @@ export function PdfPages({
           img.alt = '';
           img.style.display = 'block';
           img.style.margin = '0 auto';
-          img.style.maxWidth = '920px';
+          img.style.maxWidth = '794px';
           img.style.background = '#fff';
           host.replaceChildren(img);
           setState('ready');
@@ -406,12 +433,11 @@ export function PdfPages({
         });
         const pdf = await task.promise;
         if (cancelled) return;
-        const width = Math.max(host.clientWidth - 24, 280);
         for (let i = 1; i <= pdf.numPages; i++) {
           const page = await pdf.getPage(i);
           if (cancelled) return;
           const base = page.getViewport({ scale: 1 });
-          const cssWidth = Math.min(width, 920);
+          const cssWidth = frameWidth;
           const scale = (cssWidth / base.width) * Math.min(window.devicePixelRatio || 1, 2);
           const viewport = page.getViewport({ scale });
           const canvas = document.createElement('canvas');
@@ -444,7 +470,7 @@ export function PdfPages({
             img.alt = '';
             img.style.display = 'block';
             img.style.margin = '0 auto';
-            img.style.maxWidth = '920px';
+            img.style.maxWidth = '794px';
             img.style.background = '#fff';
             host.replaceChildren(img);
             setState('ready');
@@ -459,7 +485,7 @@ export function PdfPages({
       cancelled = true;
       void task?.destroy();
     };
-  }, [url]);
+  }, [url, frameWidth]);
 
   return (
     <div>
@@ -476,13 +502,13 @@ export function PdfPages({
 
 export function PdfPreviewHost() {
   const { t } = useI18n();
-  const [item, setItem] = useState<{ src: string; print: boolean; title?: string } | null>(null);
+  const [item, setItem] = useState<{ src: string; print: boolean; title?: string; target?: PrintTarget } | null>(null);
 
   useEffect(() => {
     function onPreview(e: Event) {
-      const detail = (e as CustomEvent<{ src: string; print?: boolean; title?: string }>).detail;
+      const detail = (e as CustomEvent<{ src: string; print?: boolean; title?: string; target?: PrintTarget }>).detail;
       if (!detail?.src) return;
-      setItem({ src: detail.src, print: Boolean(detail.print), title: detail.title });
+      setItem({ src: detail.src, print: Boolean(detail.print), title: detail.title, target: detail.target });
     }
     function onClick(e: MouseEvent) {
       if (e.defaultPrevented || e.button !== 0) return;
@@ -493,7 +519,7 @@ export function PdfPreviewHost() {
       if (!path || (!previewFilePath(href) && !OFFICE_EXT.test(path))) return;
       e.preventDefault();
       e.stopPropagation();
-      setItem({ src: path, print: false });
+      setItem({ src: path, print: false, target: undefined });
     }
     window.addEventListener(EVENT, onPreview);
     document.addEventListener('click', onClick, true);
@@ -534,7 +560,7 @@ export function PdfPreviewHost() {
         <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[12px] hover:bg-white/20" onClick={() => { void downloadStampedFile(item.src, name); }}>
           <Download size={14} /> {t('common.download')}
         </button>
-        <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[12px] hover:bg-white/20" onClick={() => printOriginalFile(item.src)}>
+        <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[12px] hover:bg-white/20" onClick={() => printOriginalFile(item.src, item.target, item.title)}>
           <Printer size={14} /> {t('common.print')}
         </button>
         <button type="button" className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/10 hover:bg-white/20" onClick={() => setItem(null)} title={t('common.close')}>

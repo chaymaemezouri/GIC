@@ -81,6 +81,7 @@ export const navbarGroups: NavGroup[] = [
     icon: ShoppingCart,
     items: [
       { to: '/achats', label: 'nav.purchases', icon: ShoppingCart },
+      { to: '/achats?tab=produits', label: 'nav.purchaseCatalog', icon: Package },
       { to: '/pointage', label: 'nav.attendance', icon: Clock },
       { to: '/operations/paiements', label: 'nav.opsPayments', icon: Banknote },
       { to: '/operations/affectation', label: 'nav.opsAssign', icon: CalendarRange },

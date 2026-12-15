@@ -661,13 +661,16 @@ export default function ChantierDetailPage() {
   const progressPct = Math.round(chantier.progressPct || 0);
   const initials = chantier.name.split(/\s+/).slice(0, 2).map((w: string) => w[0]).join('').toUpperCase();
   const alertCount = overview?.synthèse?.alertes ?? 0;
-  const budgetGlobal = Number(chantier.budgetAchats || 0);
   const missions = chantier.missions || [];
   const images = chantier.images || [];
   const docsFeesTotal = documents.reduce((s: number, d: any) => s + Number(d.feeAmount || 0), 0);
   const subcontractPaid = (chantier.subcontractors || []).reduce((s: number, row: { paidAmount?: number | null }) => s + Number(row.paidAmount || 0), 0);
-  const budgetSpent = purchaseSettledTotal + docsFeesTotal + subcontractPaid;
-  const budgetRemaining = Math.max(0, budgetGlobal - budgetSpent);
+  const overviewSpent = Number(overview?.synthèse?.depense);
+  const budgetGlobal = overview?.synthèse ? Number(overview.synthèse.budgetAchats || 0) : Number(chantier.budgetAchats || 0);
+  const budgetSpent = Number.isFinite(overviewSpent)
+    ? overviewSpent
+    : purchaseSettledTotal + docsFeesTotal + subcontractPaid;
+  const budgetRemaining = budgetGlobal - budgetSpent;
   const budgetOverrun = budgetSpent > budgetGlobal && budgetGlobal > 0;
 
   return (

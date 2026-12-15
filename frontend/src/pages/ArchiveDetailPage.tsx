@@ -164,7 +164,7 @@ export default function ArchiveDetailPage() {
         method: 'DELETE',
         body: JSON.stringify(openedCode ? { currentCode: openedCode } : {}),
       });
-      navigate('/documents?tab=bureau');
+      navigate('/archives?tab=bureau');
     } catch (err) {
       await appAlert(err instanceof Error ? err.message : t('common.error'));
     }
@@ -253,7 +253,7 @@ export default function ArchiveDetailPage() {
   return (
     <div className="space-y-0">
       <div className="mac-detail-hero">
-        <PageBackLink fallbackTo="/documents?tab=bureau" />
+        <PageBackLink fallbackTo="/archives?tab=bureau" />
         <div className="mac-detail-hero-main">
           <div className="mac-detail-photo">
             <div className="mac-detail-photo-fallback">

@@ -89,6 +89,7 @@ export default function CaisseBureauPage() {
   const [accounts, setAccounts] = useState<CashAccount[]>([]);
   const [accountsOpen, setAccountsOpen] = useState(false);
   const [accountName, setAccountName] = useState('');
+  const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
   const [accountError, setAccountError] = useState('');
   const [q, setQ] = useState(searchParams.get('q') || '');
   const [accountFilter, setAccountFilter] = useState(searchParams.get('accountId') || '');
@@ -293,13 +294,30 @@ export default function CaisseBureauPage() {
     return m.account?.name || '';
   }
 
+  function beginEditAccount(account: CashAccount) {
+    setAccountError('');
+    setEditingAccountId(account.id);
+    setAccountName(account.name);
+  }
+
+  function cancelEditAccount() {
+    setEditingAccountId(null);
+    setAccountName('');
+    setAccountError('');
+  }
+
   async function addAccount(e: React.FormEvent) {
     e.preventDefault();
     const name = accountName.trim();
     if (!name) return;
     setAccountError('');
     try {
-      await api('/caisse-bureau/accounts', { method: 'POST', body: JSON.stringify({ name }) });
+      if (editingAccountId) {
+        await api(`/caisse-bureau/accounts/${editingAccountId}`, { method: 'PUT', body: JSON.stringify({ name }) });
+        setEditingAccountId(null);
+      } else {
+        await api('/caisse-bureau/accounts', { method: 'POST', body: JSON.stringify({ name }) });
+      }
       setAccountName('');
       loadAccounts();
     } catch (err) {
@@ -377,7 +395,7 @@ export default function CaisseBureauPage() {
         subtitle={t('pages.cashOfficeSubtitle')}
         actions={
           <>
-            <Btn icon={Plus} variant="secondary" onClick={() => { setAccountError(''); setAccountsOpen(true); }}>{t('msg.cashAccounts')}</Btn>
+            <Btn icon={Plus} variant="secondary" onClick={() => { cancelEditAccount(); setAccountsOpen(true); }}>{t('msg.cashAccounts')}</Btn>
             <Btn icon={Plus} onClick={openCreate}>{t('common.add')}</Btn>
             <div className="mac-action-group">
               <MacActionBtn
@@ -760,7 +778,10 @@ export default function CaisseBureauPage() {
               required
             />
           </div>
-          <Btn type="submit" icon={Plus}>{t('common.add')}</Btn>
+          <Btn type="submit" icon={editingAccountId ? undefined : Plus}>{editingAccountId ? t('common.save') : t('common.add')}</Btn>
+          {editingAccountId && (
+            <Btn type="button" variant="secondary" onClick={cancelEditAccount}>{t('common.cancel')}</Btn>
+          )}
         </form>
         {accountError && <p className="mb-3 text-[11px] text-gic-coral">{accountError}</p>}
         {accounts.length === 0 ? (
@@ -775,7 +796,10 @@ export default function CaisseBureauPage() {
                     {t('kpi.entries')} {formatMad(a.entrees)} · {t('columns.debit')} {formatMad(a.sorties)} · {formatMad(a.solde)}
                   </p>
                 </div>
-                <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => removeAccount(a)} />
+                <div className="flex gap-1">
+                  <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => beginEditAccount(a)} />
+                  <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => removeAccount(a)} />
+                </div>
               </li>
             ))}
           </ul>

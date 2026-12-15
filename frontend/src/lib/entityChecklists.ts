@@ -69,6 +69,11 @@ export const ENTITY_CHECKLISTS: Record<string, ChecklistItem[]> = {
     { key: 'ice', required: true, labelKey: 'checklists.ice' },
     { key: 'rib', required: false, labelKey: 'checklists.rib' },
   ],
+  entreprise: [
+    { key: 'rc', required: true, labelKey: 'checklists.tradeRegister' },
+    { key: 'ice', required: true, labelKey: 'checklists.ice' },
+    { key: 'rib', required: false, labelKey: 'checklists.rib' },
+  ],
   purchase: [
     { key: 'devis', required: false, labelKey: 'checklists.quote' },
     { key: 'bon_commande', required: true, labelKey: 'checklists.purchaseOrder' },

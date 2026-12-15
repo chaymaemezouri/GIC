@@ -15,7 +15,7 @@ export default function RoleRoute({ children }: { children: React.ReactNode }) {
     );
   }
   if (!user) return <Navigate to="/login" replace />;
-  if (!canAccessRoute(user.role, location.pathname, user.accessModules)) {
+  if (!canAccessRoute(user.role, location.pathname, user.accessModules, user.accessGrants)) {
     return <ForbiddenPage />;
   }
   return children;

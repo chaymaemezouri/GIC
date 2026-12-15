@@ -96,6 +96,16 @@ async function readStoredAccount(table: string, id: string) {
   }
 }
 
+async function writeMovementOperationNo(id: string, operationNo: string | null | undefined) {
+  if (operationNo === undefined) return;
+  const value = String(operationNo || '').trim() || null;
+  try {
+    await prisma.$executeRawUnsafe('UPDATE CashMovement SET operationNo = ? WHERE id = ?', value, id);
+  } catch {
+    /* colonne ajoutée au démarrage de la balance */
+  }
+}
+
 async function upsertAutomaticMovement(opts: {
   sourceType: CashSourceType;
   sourceId: string;
@@ -105,6 +115,7 @@ async function upsertAutomaticMovement(opts: {
   debit: number;
   credit: number;
   remarkExtra?: string;
+  operationNo?: string | null;
   proofFile?: string | null;
   accountId?: string | null;
   req?: Request;
@@ -136,6 +147,7 @@ async function upsertAutomaticMovement(opts: {
       },
       include: { account: true },
     });
+    await writeMovementOperationNo(movement.id, opts.operationNo);
     return { movement, created: false };
   }
 
@@ -156,6 +168,7 @@ async function upsertAutomaticMovement(opts: {
     include: { account: true },
   });
 
+  await writeMovementOperationNo(movement.id, opts.operationNo);
   if (opts.req) {
     await audit(opts.req, 'caisse_auto', 'CashMovement', movement.id, opts.designation);
   }
@@ -196,6 +209,7 @@ export async function syncSubcontractPaymentMovement(
     debit: payment.amount,
     credit: 0,
     remarkExtra: [phase ? `Phase : ${phase}` : '', reference ? `N° d'opération ${reference}` : ''].filter(Boolean).join(' · ') || undefined,
+    operationNo: reference || null,
     req,
   });
   await syncOfficeCash({
@@ -271,6 +285,7 @@ export async function syncEncaissementMovement(
     debit: 0,
     credit: payment.amount,
     remarkExtra: payment.payerName ? `Payeur: ${payment.payerName}` : payment.receiptNo,
+    operationNo: payment.operationNo,
     proofFile: payment.proofFile,
     req,
   });
@@ -337,6 +352,7 @@ export async function syncPurchasePaymentMovement(
     debit: payment.amount,
     credit: 0,
     remarkExtra: [purchase.reference + supplierLabel, payment.reference].filter(Boolean).join(' · '),
+    operationNo: payment.reference,
     req,
   });
   await syncOfficeCash({

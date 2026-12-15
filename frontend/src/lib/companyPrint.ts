@@ -203,10 +203,11 @@ export async function printWithCompany(
     ]);
     const title = typeof opts.title === 'function' ? opts.title(settings) : opts.title;
     writePrintWindow(printWindow, buildPrintDocumentHtml({ ...opts, bodyHtml, title, settings }));
-    recordPrint(title, [
+    const targets = [
       ...(opts.targets || []),
       ...(opts.projectId ? [{ entity: 'Project', id: opts.projectId }] : []),
-    ]);
+    ];
+    recordPrint(title, targets.length ? targets : [{ entity: 'Impression', id: 'liste' }]);
     return printWindow;
   } catch (error) {
     printWindow.close();
