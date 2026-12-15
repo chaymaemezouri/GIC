@@ -69,9 +69,8 @@ export default function DocumentsPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab: TabId = 'documents';
-  const [tab] = useState<TabId>(initialTab);
-  const tabRef = useRef(initialTab);
+  const [tab] = useState<TabId>('documents');
+  const tabRef = useRef<TabId>('documents');
   const [docs, setDocs] = useState<Doc[]>([]);
   const [archives, setArchives] = useState<Archive[]>([]);
   const [page, setPage] = useState(Number(searchParams.get('page') || 1));
@@ -87,7 +86,7 @@ export default function DocumentsPage() {
   const [directionFilter, setDirectionFilter] = useState(searchParams.get('direction') || '');
   const [dateFrom, setDateFrom] = useState(searchParams.get('dateFrom') || monthStartISO());
   const [dateTo, setDateTo] = useState(searchParams.get('dateTo') || new Date().toISOString().slice(0, 10));
-  const defaultSort = initialTab === 'bureau' ? 'date' : (searchParams.get('sort') || 'createdAt');
+  const defaultSort = tab === 'bureau' ? 'date' : (searchParams.get('sort') || 'createdAt');
   const [sort, setSort] = useState(defaultSort);
   const [order, setOrder] = useState<SortOrder>(
     (searchParams.get('order') as SortOrder) || defaultOrderForSort(defaultSort),

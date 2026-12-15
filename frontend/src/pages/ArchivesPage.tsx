@@ -355,7 +355,7 @@ export default function ArchivesPage() {
         onClose={() => setDeleteEntry(null)}
         footer={<Btn onClick={() => deleteEntry && remove(deleteEntry, deleteCode)}>{t('common.remove')}</Btn>}
       >
-        <p className="mb-3 text-[12px] text-gic-muted">{t('msg.archiveLocked')}</p>
+        <p className="mb-3 text-[12px] text-gic-muted">{t('msg.archiveLockPrompt')}</p>
         <Input
           label={t('fields.accessCode')}
           type="password"

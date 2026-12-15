@@ -2226,7 +2226,7 @@ const en: Dict = {
     "confirmDeleteArchive": "Delete this entry?",
     "accessCodeInvalid": "The password must be exactly 6 digits.",
     "accessCodeWrong": "Incorrect password.",
-    "archiveLocked": "This paper is protected. Enter the password to open it.",
+    "archiveLockPrompt": "This paper is protected. Enter the password to open it.",
     "archiveUnlock": "Open",
     "confirmDeleteElement": "Delete this item?",
     "confirmUnlinkAccount": "Unlink this employee’s platform account?",

@@ -74,7 +74,7 @@ function serializeSessionUser(user: {
   };
 }
 
-async function sessionUser<T extends { id: string }>(user: T) {
+async function sessionUser(user: Parameters<typeof serializeSessionUser>[0]) {
   const accessGrants = await readAccessGrants(user.id);
   return serializeSessionUser({ ...user, accessGrants });
 }

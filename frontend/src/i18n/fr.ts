@@ -2226,7 +2226,7 @@ const fr: Dict = {
     confirmDeleteArchive: 'Supprimer cette entrée ?',
     accessCodeInvalid: 'Le mot de passe doit contenir exactement 6 chiffres.',
     accessCodeWrong: 'Mot de passe incorrect.',
-    archiveLocked: 'Ce papier est protégé. Saisissez le mot de passe pour l’ouvrir.',
+    archiveLockPrompt: 'Ce papier est protégé. Saisissez le mot de passe pour l’ouvrir.',
     archiveUnlock: 'Ouvrir',
     confirmDeleteElement: 'Supprimer cet élément ?',
     confirmUnlinkAccount: 'Délier le compte plateforme de ce collaborateur ?',

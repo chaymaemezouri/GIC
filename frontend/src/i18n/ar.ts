@@ -2226,7 +2226,7 @@ const ar: Dict = {
     confirmDeleteArchive: 'حذف هذا الإدخال؟',
     accessCodeInvalid: 'يجب أن تتكوّن كلمة السر من 6 أرقام بالضبط.',
     accessCodeWrong: 'كلمة السر غير صحيحة.',
-    archiveLocked: 'هذه الورقة محمية. أدخل كلمة السر لفتحها.',
+    archiveLockPrompt: 'هذه الورقة محمية. أدخل كلمة السر لفتحها.',
     archiveUnlock: 'فتح',
     confirmDeleteElement: 'حذف هذا العنصر؟',
     confirmUnlinkAccount: 'فك ربط حساب المنصة عن هذا المتعاون؟',

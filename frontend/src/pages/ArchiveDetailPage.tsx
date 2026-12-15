@@ -324,7 +324,7 @@ export default function ArchiveDetailPage() {
             </div>
             {entry!.locked && !openedCode ? (
               <form onSubmit={unlock} className="mac-section-card grid max-w-sm gap-3">
-                <p className="text-[12px] text-gic-muted">{t('msg.archiveLocked')}</p>
+                <p className="text-[12px] text-gic-muted">{t('msg.archiveLockPrompt')}</p>
                 <Input
                   label={t('fields.accessCode')}
                   type="password"
