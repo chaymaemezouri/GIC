@@ -17,6 +17,8 @@ jobs:
           command_timeout: 30m
           script: |
             bash -ic 'cd /var/www/projects/gic || exit 1
+            git fetch origin main || exit 1
+            git reset --hard origin/main || exit 1
             bash deploy.sh || echo "deploy.sh a retourné une erreur, compilation forcée ensuite"
             echo "NPM=$(command -v npm || echo MISSING)"
             npm install --prefix backend || exit 1
