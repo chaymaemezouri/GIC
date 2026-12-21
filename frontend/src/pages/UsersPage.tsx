@@ -202,7 +202,7 @@ export default function UsersPage() {
       ],
       columns: [
         { label: t('columns.user'), value: (u) => `${u.firstName} ${u.lastName}` },
-        { label: t('columns.email'), value: (u) => u.email },
+        { label: t('columns.email'), value: (u) => (u.email.endsWith('@staff.gic.local') ? '' : u.email) },
         { label: t('columns.role'), value: (u) => t(roleI18nKey(u.role)) },
         { label: t('columns.hrFile'), value: (u) => (u.internalStaff ? u.internalStaff.reference || t('columns.hrFile') : '') },
         { label: t('columns.status'), value: (u) => (u.isActive ? t('status.active') : t('status.inactive')) },
@@ -373,7 +373,7 @@ export default function UsersPage() {
                     <p>{u.firstName} {u.lastName}</p>
                     {u.twoFactorEnabled && <Shield size={11} className="inline ml-1.5 text-[#007aff]" aria-label="2FA" />}
                   </Td>
-                  <Td mac className="text-[11px]">{u.email}</Td>
+                  <Td mac className="text-[11px]">{u.email.endsWith('@staff.gic.local') ? t('access.emailMissing') : u.email}</Td>
                   <Td mac className="text-[11px]">{u.role === 'ADMIN' || u.role === 'SUPER_ADMIN' ? t('access.full') : u.accessGrants ? t('access.custom') : t(roleI18nKey(u.role))}</Td>
                   <Td mac className="text-[11px]">
                     {u.internalStaff ? (

@@ -4,12 +4,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Download, Printer, Eye, Wallet, Users, Banknote, Shield,
-  SlidersHorizontal, Check, ArrowUp, ArrowDown, Save, CheckCircle,
+  SlidersHorizontal, Check, ArrowUp, ArrowDown, Save, CheckCircle, Pencil, Trash2,
 } from 'lucide-react';
 import { BankAccountField } from '../components/BankAccountField';
-import { api, downloadCsv, formatMad, type PaginatedResponse } from '../lib/api';
+import { api, downloadCsv, formatDate, formatMad, type PaginatedResponse } from '../lib/api';
 import {
-  Btn, Card, EmptyState, KpiCard, MacActionBtn, MacSearch, MacSelect,
+  Btn, Card, EmptyState, KpiCard, MacActionBtn, MacDateInput, MacSearch, MacSelect,
   Modal, PageHeader, Pagination, Select, StatusPill, TableWrap, Tabs, Td, Th,
 } from '../components/ui';
 import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection';
@@ -45,6 +45,9 @@ type StaffSalaryRow = {
     amountPaid: number;
     remaining: number;
     status: string;
+    paidAt?: string | null;
+    paymentMode?: string | null;
+    cashAccountId?: string | null;
     remark?: string | null;
   };
 };
@@ -157,6 +160,11 @@ export default function SalairesEquipeInternePage({ embedded = false }: { embedd
   const [payMode, setPayMode] = useState('virement');
   const [payAccount, setPayAccount] = useState('');
   const [payLoading, setPayLoading] = useState(false);
+  const [editPay, setEditPay] = useState<StaffSalaryRow | null>(null);
+  const [editDate, setEditDate] = useState('');
+  const [editMode, setEditMode] = useState('virement');
+  const [editAccount, setEditAccount] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
   const selection = useRowSelection<StaffSalaryRow>();
 
   function buildQuery(pageNum = page, overrides?: {
@@ -257,6 +265,66 @@ export default function SalairesEquipeInternePage({ embedded = false }: { embedd
     setPayOpen(row);
     setPayMode('virement');
     setPayAccount('');
+  }
+
+  function localDateValue(value: string) {
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return String(value).slice(0, 10);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function openEditPayment(row: StaffSalaryRow, e?: React.MouseEvent) {
+    e?.stopPropagation();
+    if (!row.salary.recordId) return;
+    setEditPay(row);
+    setEditDate(row.salary.paidAt ? localDateValue(row.salary.paidAt) : '');
+    setEditMode(row.salary.paymentMode || 'virement');
+    setEditAccount(row.salary.cashAccountId || '');
+  }
+
+  async function saveEditedPayment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editPay?.salary.recordId) return;
+    if (!editDate) {
+      await appAlert('La date du paiement est obligatoire');
+      return;
+    }
+    if (!editAccount) {
+      await appAlert(t('fields.selectBankAccount'));
+      return;
+    }
+    setEditBusy(true);
+    try {
+      await api(`/equipe-interne/salaires/records/${editPay.salary.recordId}/payment`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          paidAt: editDate,
+          paymentMode: editMode,
+          cashAccountId: editAccount,
+        }),
+      });
+      setEditPay(null);
+      load(pageTab === 'saisie' ? 1 : page);
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('msg.paymentError'));
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  async function deleteStaffPayment(row: StaffSalaryRow, e?: React.MouseEvent) {
+    e?.stopPropagation();
+    if (!row.salary.recordId) return;
+    if (!(await appConfirm(t('msg.staffPaymentDelete'), { danger: true, title: t('actions.deletePayment') }))) return;
+    setEditBusy(true);
+    try {
+      await api(`/equipe-interne/salaires/records/${row.salary.recordId}/payment`, { method: 'DELETE' });
+      load(pageTab === 'saisie' ? 1 : page);
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    } finally {
+      setEditBusy(false);
+    }
   }
 
   async function saveRows(staffIds: string[]) {
@@ -648,6 +716,12 @@ export default function SalairesEquipeInternePage({ embedded = false }: { embedd
                                 {t('actions.pay')}
                               </Btn>
                             )}
+                            {r.salary.status === 'payé' && (
+                              <>
+                                <MacActionBtn icon={Pencil} tone="blue" title={t('actions.editPayment')} onClick={(e) => openEditPayment(r, e)} />
+                                <MacActionBtn icon={Trash2} tone="red" title={t('actions.deletePayment')} onClick={(e) => void deleteStaffPayment(r, e)} />
+                              </>
+                            )}
                           </div>
                         </Td>
                       </tr>
@@ -764,6 +838,12 @@ export default function SalairesEquipeInternePage({ embedded = false }: { embedd
                               {t('actions.pay')}
                             </Btn>
                           )}
+                          {r.salary.status === 'payé' && (
+                            <>
+                              <MacActionBtn icon={Pencil} tone="blue" title={t('actions.editPayment')} onClick={(e) => openEditPayment(r, e)} />
+                              <MacActionBtn icon={Trash2} tone="red" title={t('actions.deletePayment')} onClick={(e) => void deleteStaffPayment(r, e)} />
+                            </>
+                          )}
                           <MacActionBtn icon={Eye} tone="blue" title={t('actions.openFiche')} onClick={() => openDetail(r)} />
                         </div>
                       </Td>
@@ -806,6 +886,41 @@ export default function SalairesEquipeInternePage({ embedded = false }: { embedd
               <option value="versement">{t('fields.modeVersement')}</option>
             </Select>
             <p className="text-[11px] text-gic-muted">{t('msg.payReuseHint')}</p>
+          </form>
+        )}
+      </Modal>
+
+      <Modal
+        open={!!editPay}
+        title={t('actions.editPayment')}
+        onClose={() => setEditPay(null)}
+        footer={
+          <>
+            <Btn variant="secondary" onClick={() => setEditPay(null)}>{t('common.cancel')}</Btn>
+            <Btn form="edit-ei-payment" type="submit" disabled={editBusy}>{editBusy ? t('common.inProgress') : t('common.save')}</Btn>
+          </>
+        }
+      >
+        {editPay && (
+          <form id="edit-ei-payment" onSubmit={saveEditedPayment} className="space-y-3">
+            <p className="text-[12px] font-medium">{editPay.firstName} {editPay.lastName}</p>
+            <p className="text-[11px] text-gic-muted">
+              {editPay.salary.periodLabel}
+              {editPay.salary.paidAt ? ` · ${formatDate(editPay.salary.paidAt)}` : ''}
+              {' · '}
+              {formatMad(editPay.salary.netDue)}
+            </p>
+            <div>
+              <p className="mb-1 text-[11px] font-medium text-gic-muted">{t('fields.paymentDate')}</p>
+              <MacDateInput value={editDate} onChange={setEditDate} placeholder={t('fields.paymentDate')} />
+            </div>
+            <BankAccountField value={editAccount} onChange={setEditAccount} />
+            <Select label={t('fields.settlementMode')} value={editMode} onChange={(e) => setEditMode(e.target.value)}>
+              <option value="virement">{t('fields.modeTransfer')}</option>
+              <option value="especes">{t('fields.modeCash')}</option>
+              <option value="cheque">{t('fields.modeCheck')}</option>
+              <option value="versement">{t('fields.modeVersement')}</option>
+            </Select>
           </form>
         )}
       </Modal>

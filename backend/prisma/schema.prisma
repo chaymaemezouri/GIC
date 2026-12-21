@@ -84,6 +84,21 @@ model AuditLog {
   createdAt  DateTime @default(now())
 }
 
+model PrintSnapshot {
+  id          String   @id @default(cuid())
+  workspaceId String   @default("demo")
+  title       String
+  html        String?
+  sourcePath  String?
+  createdAt   DateTime @default(now())
+}
+
+model PrintSnapshotLink {
+  auditLogId  String @id
+  snapshotId  String
+  workspaceId String @default("demo")
+}
+
 model InternalStaffDocument {
   id        String        @id @default(cuid())
   workspaceId     String   @default("demo")

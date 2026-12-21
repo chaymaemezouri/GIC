@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { Eye, Printer } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { formatDateTime } from '../lib/api';
-import { auditEntityLink } from '../lib/auditDisplay';
 import { appAlert } from '../lib/dialog';
 import type { PrintTarget } from '../lib/printLog';
-import { canReprintPrint, reprintRecorded } from '../lib/reprintPrint';
+import { openRecordedPrint } from '../lib/reprintPrint';
 import { MacActionBtn, TableWrap, Td, Th } from './ui';
 
 type PrintRow = {
@@ -33,16 +31,17 @@ export function PrintHistory({
   onRefresh?: () => void;
 }) {
   const { t } = useI18n();
-  const navigate = useNavigate();
   const [busyId, setBusyId] = useState('');
   const prints = rows.filter(isPrintLog);
 
-  async function reprint(row: PrintRow) {
-    if (!entityId) return;
+  async function openPrint(row: PrintRow, mode: 'view' | 'print') {
+    const preview = window.open('', '_blank');
+    preview?.document.write('<p style="font:13px Segoe UI,sans-serif;padding:24px">Préparation du document…</p>');
     setBusyId(row.id);
     try {
-      await reprintRecorded(entity, entityId, row.details);
+      await openRecordedPrint(row.id, entity, entityId, row.details, mode, preview);
     } catch (err) {
+      preview?.close();
       await appAlert(err instanceof Error ? err.message : t('common.error'));
     } finally {
       setBusyId('');
@@ -78,10 +77,7 @@ export function PrintHistory({
             </tr>
           </thead>
           <tbody>
-            {prints.map((row) => {
-              const link = auditEntityLink(entity, entityId);
-              const reprintable = canReprintPrint(entity, entityId, row.details);
-              return (
+            {prints.map((row) => (
               <tr key={row.id}>
                 <Td mac className="text-[11px]">{row.createdAt ? formatDateTime(row.createdAt) : '—'}</Td>
                 <Td mac className="text-[11px]">{row.user ? `${row.user.firstName || ''} ${row.user.lastName || ''}`.trim() || '—' : '—'}</Td>
@@ -89,17 +85,12 @@ export function PrintHistory({
                 <Td mac className="text-[11px] text-gic-muted">{row.details || '—'}</Td>
                 <Td mac className="text-right">
                   <span className="inline-flex justify-end gap-1">
-                    {link && (
-                      <MacActionBtn icon={Eye} tone="blue" title={t('msg.printView')} onClick={() => navigate(link)} />
-                    )}
-                    {reprintable && (
-                      <MacActionBtn icon={Printer} tone="gray" title={t('msg.printReprint')} disabled={busyId === row.id} onClick={() => { void reprint(row); }} />
-                    )}
+                    <MacActionBtn icon={Eye} tone="blue" title={t('msg.printView')} disabled={busyId === row.id} onClick={() => { void openPrint(row, 'view'); }} />
+                    <MacActionBtn icon={Printer} tone="gray" title={t('msg.printReprint')} disabled={busyId === row.id} onClick={() => { void openPrint(row, 'print'); }} />
                   </span>
                 </Td>
               </tr>
-              );
-            })}
+            ))}
           </tbody>
         </TableWrap>
       )}

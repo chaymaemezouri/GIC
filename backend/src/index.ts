@@ -249,6 +249,19 @@ const DELIVERY_COLUMNS = [
   'ALTER TABLE "Pointage" ADD COLUMN overtimeHours REAL',
   'ALTER TABLE "Project" ADD COLUMN managerStaffId TEXT',
   'ALTER TABLE "User" ADD COLUMN accessGrants TEXT',
+  `CREATE TABLE IF NOT EXISTS "PrintSnapshot" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "workspaceId" TEXT NOT NULL DEFAULT 'demo',
+    "title" TEXT NOT NULL,
+    "html" TEXT,
+    "sourcePath" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS "PrintSnapshotLink" (
+    "auditLogId" TEXT NOT NULL PRIMARY KEY,
+    "snapshotId" TEXT NOT NULL,
+    "workspaceId" TEXT NOT NULL DEFAULT 'demo'
+  )`,
 ];
 
 async function ensureDeliveryColumns(client: typeof prisma) {

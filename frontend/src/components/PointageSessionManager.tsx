@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  CalendarPlus, CheckCircle, ChevronLeft, ChevronRight, Clock, Lock, Pencil, Printer, RotateCcw, Save, Trash2, UserPlus,
+  ArrowLeftRight, CalendarPlus, CheckCircle, ChevronLeft, ChevronRight, Clock, Lock, Pencil, Printer, RotateCcw, Save, Trash2, UserPlus,
   Users, Wallet, X,
 } from 'lucide-react';
-import { api, formatDate, formatMad, type ApiError } from '../lib/api';
+import { api, fetchChantierList, formatDate, formatMad, type ApiError } from '../lib/api';
 import { escHtml } from '../lib/companyPrint';
 import { appAlert, appConfirm } from '../lib/dialog';
 import { printRows } from '../lib/listPrint';
@@ -237,6 +237,10 @@ export default function PointageSessionManager({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteMotif, setDeleteMotif] = useState('');
 
+  const [transferRow, setTransferRow] = useState<SessionRow | null>(null);
+  const [transferDest, setTransferDest] = useState('');
+  const [transferSites, setTransferSites] = useState<{ id: string; name: string }[]>([]);
+  const [assignments, setAssignments] = useState<{ id: string; workforceId: string }[]>([]);
   const [remarkDraft, setRemarkDraft] = useState<string | null>(null);
   const [pendingIso, setPendingIso] = useState<string | null>(null);
   const selection = useRowSelection<SessionRow>();
@@ -256,12 +260,44 @@ export default function PointageSessionManager({
   useEffect(() => {
     if (!chantierId) {
       setTranches([]);
+      setAssignments([]);
       return;
     }
     api<{ id: string; name: string }[]>(`/chantiers/${chantierId}/tranches`)
       .then(setTranches)
       .catch(() => setTranches([]));
-  }, [chantierId]);
+    api<{ id: string; workforceId: string }[]>(`/chantiers/${chantierId}/assign`)
+      .then(setAssignments)
+      .catch(() => setAssignments([]));
+  }, [chantierId, detail?.id]);
+
+  useEffect(() => {
+    fetchChantierList<{ id: string; name: string }>().then(setTransferSites).catch(() => setTransferSites([]));
+  }, []);
+
+  async function transferWorker() {
+    if (!transferRow || !transferDest || !chantierId) return;
+    const assignment = assignments.find((row) => row.workforceId === transferRow.workforceId);
+    if (!assignment) {
+      await appAlert(t('pointageMgmt.transferMissing'));
+      return;
+    }
+    setBusy(true);
+    try {
+      await api(`/chantiers/${chantierId}/assign/${assignment.id}/transfer`, {
+        method: 'POST',
+        body: JSON.stringify({ chantierId: transferDest, tranche: null }),
+      });
+      setTransferRow(null);
+      setTransferDest('');
+      if (detail) loadDetail(detail.id);
+      api<{ id: string; workforceId: string }[]>(`/chantiers/${chantierId}/assign`).then(setAssignments).catch(() => undefined);
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   function loadSessions(selectId?: string | null) {
     if (!chantierId) {
@@ -1215,6 +1251,13 @@ export default function PointageSessionManager({
                                 />
                               )}
                               <MacActionBtn
+                                icon={ArrowLeftRight}
+                                tone="blue"
+                                title={t('pointageMgmt.transferWorker')}
+                                disabled={busy || !assignments.some((row) => row.workforceId === r.workforceId)}
+                                onClick={() => { setTransferDest(''); setTransferRow(r); }}
+                              />
+                              <MacActionBtn
                                 icon={Trash2}
                                 tone="red"
                                 title={t('common.remove')}
@@ -1234,6 +1277,30 @@ export default function PointageSessionManager({
           )}
         </>
       )}
+
+      <Modal
+        open={!!transferRow}
+        title={t('pointageMgmt.transferWorker')}
+        onClose={() => setTransferRow(null)}
+        footer={
+          <>
+            <Btn variant="secondary" onClick={() => setTransferRow(null)}>{t('common.cancel')}</Btn>
+            <Btn onClick={() => void transferWorker()} disabled={busy || !transferDest}>{t('siteOps.transferMove')}</Btn>
+          </>
+        }
+      >
+        <p className="mb-3 text-[13px] text-gic-ink">
+          {transferRow ? `${transferRow.worker.firstName} ${transferRow.worker.lastName}` : ''}
+        </p>
+        <MacSelect
+          value={transferDest}
+          onChange={setTransferDest}
+          options={[
+            { value: '', label: t('pointageMgmt.transferDest') },
+            ...transferSites.filter((site) => site.id !== chantierId).map((site) => ({ value: site.id, label: site.name })),
+          ]}
+        />
+      </Modal>
 
       <Modal
         open={newOpen}

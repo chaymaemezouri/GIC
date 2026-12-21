@@ -2,6 +2,7 @@ import type { RequestHandler } from 'express';
 import multer from 'multer';
 import path from 'path';
 import { randomUUID } from 'crypto';
+import { printUserName } from '../middleware/auth.js';
 import { runWithWorkspace } from './workspace.js';
 import { uploadDir } from './uploadPaths.js';
 
@@ -18,7 +19,7 @@ function keepWorkspace(handler: RequestHandler): RequestHandler {
         next();
         return;
       }
-      runWithWorkspace(user.workspaceId, user.role || '', () => next(), user.email || '');
+      runWithWorkspace(user.workspaceId, user.role || '', () => next(), printUserName(user));
     });
   };
 }

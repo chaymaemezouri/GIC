@@ -2,10 +2,11 @@ import { printFieldGrid, printTable } from '../lib/printBlocks';
 import { requestPrintChoice } from '../components/PrintChoiceModal';
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { Printer, ExternalLink, Wallet, Clock, Users, HardHat } from 'lucide-react';
+import { Printer, ExternalLink, Wallet, Clock, Users, HardHat, Pencil, Trash2 } from 'lucide-react';
 import { api, formatDate, formatMad } from '../lib/api';
+import { appAlert, appConfirm } from '../lib/dialog';
 import {
-  Btn, Card, KpiCard, MacActionBtn, StatusPill, TableWrap, Td, Th,
+  Btn, Card, Input, KpiCard, MacActionBtn, MacDateInput, Modal, Select, StatusPill, TableWrap, Td, Textarea, Th,
   PageBackLink,
 } from '../components/ui';
 import { useI18n } from '../i18n/I18nContext';
@@ -13,6 +14,22 @@ import { workforceDetailPathForCategory } from '../lib/workforceScope';
 function monthStartISO() {
   const d = new Date();
   return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
+}
+
+type SalaryPayment = {
+  id: string | null;
+  recordId: string;
+  amount: number;
+  paidAt?: string | null;
+  paymentMode?: string | null;
+  remark?: string | null;
+  legacy?: boolean;
+};
+
+function localDateValue(value: string) {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value).slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 function formatMadCompact(n: number | null | undefined) {
@@ -36,6 +53,29 @@ export default function SalaireDetailPage() {
   const [detail, setDetail] = useState<any>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [payments, setPayments] = useState<SalaryPayment[]>([]);
+  const [editPay, setEditPay] = useState<SalaryPayment | null>(null);
+  const [editAmount, setEditAmount] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editMode, setEditMode] = useState('especes');
+  const [editRemark, setEditRemark] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
+
+  function paymentPeriod() {
+    const d = new Date(`${dateFrom}T12:00:00`);
+    return { periodYear: d.getFullYear(), periodMonth: d.getMonth() + 1 };
+  }
+
+  async function loadPayments() {
+    if (!id) return;
+    const { periodYear, periodMonth } = paymentPeriod();
+    const qs = new URLSearchParams({
+      periodYear: String(periodYear),
+      periodMonth: String(periodMonth),
+    });
+    const res = await api<{ items: SalaryPayment[] }>(`/chantiers/salaries/${id}/payments?${qs}`);
+    setPayments(res.items || []);
+  }
 
   function load() {
     if (!id) return;
@@ -48,11 +88,68 @@ export default function SalaireDetailPage() {
       .then(setDetail)
       .catch((err) => setError(err instanceof Error ? err.message : t('common.error')))
       .finally(() => setLoading(false));
+    loadPayments().catch(() => setPayments([]));
   }
 
   useEffect(() => {
     load();
   }, [id, dateFrom, dateTo]);
+
+  function openEditPayment(payment: SalaryPayment) {
+    setEditPay(payment);
+    setEditAmount(String(payment.amount));
+    setEditDate(payment.paidAt ? localDateValue(payment.paidAt) : '');
+    setEditMode(payment.paymentMode || 'especes');
+    setEditRemark(payment.remark || '');
+  }
+
+  async function saveEditedPayment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editPay) return;
+    const amount = Number(editAmount);
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    if (!editDate) {
+      await appAlert('La date du paiement est obligatoire');
+      return;
+    }
+    setEditBusy(true);
+    try {
+      const body = JSON.stringify({
+        amount,
+        paidAt: editDate,
+        paymentMode: editMode,
+        remark: editRemark.trim() || null,
+      });
+      if (editPay.id) {
+        await api(`/chantiers/salaries/payments/${editPay.id}`, { method: 'PUT', body });
+      } else {
+        await api(`/chantiers/salaries/records/${editPay.recordId}`, { method: 'PUT', body });
+      }
+      setEditPay(null);
+      await loadPayments();
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('msg.paymentError'));
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  async function deletePayment(payment: SalaryPayment) {
+    if (!(await appConfirm(t('siteOps.payDeleteEvent'), { danger: true, title: t('actions.deletePayment') }))) return;
+    setEditBusy(true);
+    try {
+      if (payment.id) {
+        await api(`/chantiers/salaries/payments/${payment.id}`, { method: 'DELETE' });
+      } else {
+        await api(`/chantiers/salaries/records/${payment.recordId}`, { method: 'DELETE' });
+      }
+      await loadPayments();
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    } finally {
+      setEditBusy(false);
+    }
+  }
 
   function printFiche() {
     if (!detail) return;
@@ -212,6 +309,62 @@ export default function SalaireDetailPage() {
           )}
         </div>
       </Card>
+
+      <Card>
+        <div className="mac-section-card !shadow-none !border-0 !p-0">
+          <h2 className="text-sm font-semibold mb-3">{t('detail.paymentHistory')}</h2>
+          {payments.length === 0 ? (
+            <p className="text-[12px] text-gic-muted py-6 text-center">{t('msg.noAdvanceYet')}</p>
+          ) : (
+            <ul className="space-y-2">
+              {payments.map((payment) => (
+                <li key={payment.id || payment.recordId} className="flex items-center justify-between gap-2 rounded-lg border border-gic-border px-3 py-2">
+                  <div>
+                    <p className="text-[12px] font-medium">{formatMad(payment.amount)}</p>
+                    <p className="text-[11px] text-gic-muted">
+                      {payment.paidAt ? formatDate(payment.paidAt) : '—'}
+                      {payment.paymentMode ? ` · ${payment.paymentMode}` : ''}
+                    </p>
+                  </div>
+                  <div className="mac-actions">
+                    <MacActionBtn icon={Pencil} tone="blue" title={t('actions.editPayment')} onClick={() => openEditPayment(payment)} />
+                    <MacActionBtn icon={Trash2} tone="red" title={t('actions.deletePayment')} onClick={() => void deletePayment(payment)} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </Card>
+
+      <Modal
+        open={!!editPay}
+        title={t('actions.editPayment')}
+        onClose={() => setEditPay(null)}
+        footer={
+          <>
+            <Btn variant="secondary" onClick={() => setEditPay(null)}>{t('common.cancel')}</Btn>
+            <Btn form="edit-salary-detail-payment" type="submit" disabled={editBusy}>{editBusy ? t('common.inProgress') : t('common.save')}</Btn>
+          </>
+        }
+      >
+        {editPay && (
+          <form id="edit-salary-detail-payment" onSubmit={saveEditedPayment} className="space-y-3">
+            <Input label={t('fields.amountMad')} type="number" min="0" step="0.01" value={editAmount} onChange={(e) => setEditAmount(e.target.value)} required />
+            <div>
+              <p className="mb-1 text-[11px] font-medium text-gic-muted">{t('fields.paymentDate')}</p>
+              <MacDateInput value={editDate} onChange={setEditDate} placeholder={t('fields.paymentDate')} />
+            </div>
+            <Select label={t('fields.mode')} value={editMode} onChange={(e) => setEditMode(e.target.value)}>
+              <option value="especes">{t('fields.modeCash')}</option>
+              <option value="virement">{t('fields.modeTransfer')}</option>
+              <option value="cheque">{t('fields.modeCheck')}</option>
+              <option value="versement">{t('fields.modeVersement')}</option>
+            </Select>
+            <Textarea label={t('fields.remark')} value={editRemark} onChange={(e) => setEditRemark(e.target.value)} rows={2} />
+          </form>
+        )}
+      </Modal>
     </div>
   );
 }

@@ -25,6 +25,7 @@ export default function LoginPage() {
   const [forgotOpen, setForgotOpen] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotMsg, setForgotMsg] = useState('');
+  const [forgotSimulated, setForgotSimulated] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
@@ -67,13 +68,15 @@ export default function LoginPage() {
   async function handleForgot(e: React.FormEvent) {
     e.preventDefault();
     setForgotMsg('');
+    setForgotSimulated(false);
     setSubmitting(true);
     try {
-      const res = await api<{ message?: string }>('/auth/forgot-password', {
+      const res = await api<{ message?: string; simulated?: boolean }>('/auth/forgot-password', {
         method: 'POST',
         body: JSON.stringify({ email: forgotEmail }),
       });
-      setForgotMsg(res.message || t('auth.forgotEmailSent'));
+      setForgotSimulated(Boolean(res.simulated));
+      setForgotMsg(res.simulated ? (res.message || t('auth.forgotMailUnavailable')) : (res.message || t('auth.forgotEmailSent')));
     } catch (err) {
       setForgotMsg(err instanceof Error ? err.message : t('common.error'));
     } finally {
@@ -134,8 +137,8 @@ export default function LoginPage() {
           ) : forgotOpen ? (
             <form onSubmit={handleForgot} className="space-y-3">
               <p className="text-[12px] text-gic-muted">{t('auth.forgotHint')}</p>
-              <Input label={t('common.email')} type="email" required value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} />
-              {forgotMsg && <p className="text-[11px] text-gic-emerald">{forgotMsg}</p>}
+              <Input label={t('auth.email')} type="text" required value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} />
+              {forgotMsg && <p className={`text-[11px] ${forgotSimulated ? 'text-gic-coral' : 'text-gic-emerald'}`}>{forgotMsg}</p>}
               <Btn type="submit" className="w-full" disabled={submitting}>
                 {submitting ? t('auth.sending') : t('auth.sendLink')}
               </Btn>

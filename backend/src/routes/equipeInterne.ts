@@ -364,6 +364,18 @@ router.get('/salaires', requireRole(...STAFF_ROLES), async (req, res) => {
         },
       })
     : [];
+  const cashByRecord = new Map<string, string | null>();
+  if (records.length) {
+    try {
+      const rows = await prisma.$queryRawUnsafe<Array<{ id: string; cashAccountId: string | null }>>(
+        `SELECT id, cashAccountId FROM InternalStaffSalaryRecord WHERE id IN (${records.map(() => '?').join(',')})`,
+        ...records.map((record) => record.id),
+      );
+      for (const row of rows) cashByRecord.set(row.id, row.cashAccountId);
+    } catch {
+      /* colonne ajoutée au démarrage */
+    }
+  }
   const byStaff = new Map<string, typeof records[0]>();
   for (const s of staffList) {
     const period = normalizeSalaryPeriod(s.salaryPeriod);
@@ -430,6 +442,8 @@ router.get('/salaires', requireRole(...STAFF_ROLES), async (req, res) => {
         remaining,
         status,
         paidAt: rec?.paidAt ?? null,
+        paymentMode: rec?.paymentMode ?? null,
+        cashAccountId: rec ? (cashByRecord.get(rec.id) ?? null) : null,
         remark: rec?.remark ?? null,
       },
     };
@@ -671,6 +685,76 @@ router.post('/salaires/:staffId/pay', requireRole(...STAFF_ROLES), async (req, r
   });
 });
 
+function staffPaymentDate(value: unknown) {
+  const raw = String(value || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+  const [year, month, day] = raw.split('-').map(Number);
+  return new Date(year, month - 1, day, 12, 0, 0, 0);
+}
+
+router.put('/salaires/records/:recordId/payment', requireRole(...STAFF_ROLES), async (req, res) => {
+  const recordId = String(req.params.recordId);
+  const paidAt = staffPaymentDate(req.body.paidAt);
+  if (!paidAt) return res.status(400).json({ message: 'La date du paiement est obligatoire' });
+  const paymentMode = String(req.body.paymentMode || 'virement');
+  const bankAccount = await assertBankAccount(req.body.cashAccountId);
+  if ('error' in bankAccount && bankAccount.error) return res.status(400).json({ message: bankAccount.error });
+
+  const record = await prisma.internalStaffSalaryRecord.findUnique({
+    where: { id: recordId },
+    include: { staff: { select: { firstName: true, lastName: true } } },
+  });
+  if (!record) return res.status(404).json({ message: 'Paiement introuvable' });
+  if (record.status !== 'payé') return res.status(400).json({ message: 'Ce bulletin n\'est pas payé' });
+
+  const updated = await prisma.internalStaffSalaryRecord.update({
+    where: { id: recordId },
+    data: { paidAt },
+    include: { staff: { select: { firstName: true, lastName: true } } },
+  });
+  await ensureOfficeCashColumns();
+  await prisma.$executeRawUnsafe(
+    `UPDATE InternalStaffSalaryRecord SET paymentMode = ?, cashAccountId = ? WHERE id = ?`,
+    paymentMode,
+    bankAccount.accountId,
+    updated.id,
+  );
+  await syncStaffSalaryMovement(updated, req, paymentMode);
+  await audit(req, 'modification', 'InternalStaffSalaryRecord', recordId, `${record.staff.firstName} ${record.staff.lastName}`);
+  res.json({
+    id: updated.id,
+    status: updated.status,
+    paidAt: updated.paidAt,
+    paymentMode,
+    cashAccountId: bankAccount.accountId,
+  });
+});
+
+router.delete('/salaires/records/:recordId/payment', requireRole(...STAFF_ROLES), async (req, res) => {
+  const recordId = String(req.params.recordId);
+  const record = await prisma.internalStaffSalaryRecord.findUnique({
+    where: { id: recordId },
+    include: { staff: { select: { firstName: true, lastName: true } } },
+  });
+  if (!record) return res.status(404).json({ message: 'Paiement introuvable' });
+  if (record.status !== 'payé') return res.status(400).json({ message: 'Ce bulletin n\'est pas payé' });
+
+  const updated = await prisma.internalStaffSalaryRecord.update({
+    where: { id: recordId },
+    data: { status: 'validé', paidAt: null },
+    include: { staff: { select: { firstName: true, lastName: true } } },
+  });
+  await ensureOfficeCashColumns();
+  await prisma.$executeRawUnsafe(
+    `UPDATE InternalStaffSalaryRecord SET paymentMode = NULL, cashAccountId = NULL WHERE id = ?`,
+    updated.id,
+  );
+  await removeAutomaticMovement('equipe_interne', updated.id);
+  await syncStaffSalaryMovement(updated, req);
+  await audit(req, 'suppression', 'InternalStaffSalaryRecord', recordId, `${record.staff.firstName} ${record.staff.lastName}`);
+  res.json({ id: updated.id, status: updated.status, paidAt: null });
+});
+
 router.get('/', requireRole(...STAFF_ROLES), async (req, res) => {
   const q = String(req.query.q || '').trim();
   const active = String(req.query.active || '');
@@ -739,7 +823,22 @@ router.get('/:id/salary-records', requireRole(...STAFF_ROLES), async (req, res) 
     orderBy: [{ periodYear: 'desc' }, { periodMonth: 'desc' }],
     take: 24,
   });
-  res.json(records);
+  const cashByRecord = new Map<string, string | null>();
+  if (records.length) {
+    try {
+      const rows = await prisma.$queryRawUnsafe<Array<{ id: string; cashAccountId: string | null }>>(
+        `SELECT id, cashAccountId FROM InternalStaffSalaryRecord WHERE id IN (${records.map(() => '?').join(',')})`,
+        ...records.map((record) => record.id),
+      );
+      for (const row of rows) cashByRecord.set(row.id, row.cashAccountId);
+    } catch {
+      /* colonne ajoutée au démarrage */
+    }
+  }
+  res.json(records.map((record) => ({
+    ...record,
+    cashAccountId: cashByRecord.get(record.id) ?? null,
+  })));
 });
 
 router.post('/:id/salary-records', requireRole(...STAFF_ROLES), async (req, res) => {
@@ -968,8 +1067,9 @@ router.delete('/:id/link-user', requireRole(...ADMIN_ROLES), async (req, res) =>
 router.post('/:id/create-user', requireRole(...ADMIN_ROLES), async (req, res) => {
   const staffId = String(req.params.id);
   const { email, password, role } = req.body;
-  if (!email?.trim() || !password) {
-    return res.status(400).json({ message: 'Email et mot de passe requis' });
+  const accountEmail = String(email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(accountEmail) || accountEmail.endsWith('@staff.gic.local') || !password) {
+    return res.status(400).json({ message: 'E-mail et mot de passe requis' });
   }
 
   const staff = await prisma.internalStaff.findUnique({ where: { id: staffId } });
@@ -981,13 +1081,13 @@ router.post('/:id/create-user', requireRole(...ADMIN_ROLES), async (req, res) =>
     return res.status(403).json({ message: 'Seul un super administrateur peut créer ce rôle' });
   }
 
-  const existing = await prisma.user.findUnique({ where: { email: String(email).trim().toLowerCase() } });
+  const existing = await prisma.user.findUnique({ where: { email: accountEmail } });
   if (existing) return res.status(400).json({ message: 'Email déjà utilisé' });
 
   const passwordHash = await bcrypt.hash(String(password), 10);
   const user = await prisma.user.create({
     data: {
-      email: String(email).trim().toLowerCase(),
+      email: accountEmail,
       passwordHash,
       firstName: staff.firstName,
       lastName: staff.lastName,

@@ -6,7 +6,6 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Trash2, Printer, Clock, Wallet, Mail, Phone, Calendar, MapPin, Hash, FileText, User, BadgeCheck, Info as InfoIcon, History, MessageCircle, Truck } from 'lucide-react';
 import { api, formatDate, formatDateTime, formatMad, openPrintUrl, uploadForm } from '../lib/api';
-import { recordPrint } from '../lib/printLog';
 import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { Btn, Card, KpiCard, MacActionBtn, MacDateInput, Modal, StatusPill, TableWrap, Td, Th, PageBackLink } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
@@ -265,8 +264,7 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
   function printFichePaie() {
     if (!id) return;
     const qs = new URLSearchParams({ dateFrom: docPeriodFrom, dateTo: docPeriodTo });
-    openPrintUrl(`/chantiers/workforce/${id}/print/fiche_paie?${qs}`);
-    recordPrint('Fiche de paie', [{ entity: 'Workforce', id }]);
+    openPrintUrl(`/chantiers/workforce/${id}/print/fiche_paie?${qs}`, { title: 'Fiche de paie', targets: [{ entity: 'Workforce', id }] });
     setTimeout(loadDocuments, 500);
   }
 
@@ -284,8 +282,7 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
         /* ignore */
       }
     }
-    openPrintUrl(`/chantiers/workforce/${id}/print/${d.docType}${qs}`);
-    recordPrint(d.docType, [{ entity: 'Workforce', id }]);
+    openPrintUrl(`/chantiers/workforce/${id}/print/${d.docType}${qs}`, { title: d.docType, targets: [{ entity: 'Workforce', id }] });
   }
 
   return (
@@ -592,7 +589,7 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wide text-gic-muted mb-2">{t('actions.generateDocument')}</p>
               <div className="flex flex-wrap items-end gap-2">
-                <Btn variant="secondary" size="sm" icon={Printer} onClick={() => { openPrintUrl(`/chantiers/workforce/${id}/print/attestation`); if (id) recordPrint('Attestation', [{ entity: 'Workforce', id }]); setTimeout(loadDocuments, 500); }}>
+                <Btn variant="secondary" size="sm" icon={Printer} onClick={() => { if (id) openPrintUrl(`/chantiers/workforce/${id}/print/attestation`, { title: 'Attestation', targets: [{ entity: 'Workforce', id }] }); setTimeout(loadDocuments, 500); }}>
                   {t('msg.workAttestation')}
                 </Btn>
                 <MacDateInput label={t('fields.from')} value={docPeriodFrom} onChange={setDocPeriodFrom} />

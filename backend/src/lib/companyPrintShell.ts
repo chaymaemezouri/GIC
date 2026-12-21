@@ -19,24 +19,22 @@ function safeColor(value?: string | null) {
   return /^(#[0-9a-f]{3,8}|rgb\([\d\s,.%]+\)|hsl\([\d\s,.%]+\))$/i.test(color) ? color : '#007aff';
 }
 
+function printStampParts(value: Date = new Date()) {
+  return {
+    name: getPrintAccount().trim() || '—',
+    date: new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(value),
+    time: new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(value),
+  };
+}
+
 export function printStampText(value: Date = new Date()) {
-  const account = getPrintAccount().trim() || '—';
-  return `Imprimé le ${formatPrintDate(value)} · Compte : ${account}`;
+  const stamp = printStampParts(value);
+  return `${stamp.name} · ${stamp.date} · ${stamp.time}`;
 }
 
 function printStampHtml() {
-  const account = getPrintAccount().trim() || '—';
-  return `Imprimé le ${esc(formatPrintDate())}<br/>Compte : ${esc(account)}`;
-}
-
-function formatPrintDate(value: Date = new Date()): string {
-  return new Intl.DateTimeFormat('fr-MA', {
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(value);
+  const stamp = printStampParts();
+  return `<span>${esc(stamp.name)}</span><span>${esc(stamp.date)}</span><span>${esc(stamp.time)}</span>`;
 }
 
 export function wrapCompanyPrintHtml(opts: {
@@ -66,7 +64,7 @@ export function wrapCompanyPrintHtml(opts: {
 <html lang="fr"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width"/>
 <title>${esc(title)}</title>
 <style>
-  @page{size:A4;margin:14mm 13mm 22mm}
+  @page{size:A4;margin:12mm 12mm 14mm}
   *{box-sizing:border-box}
   :root{--accent:${accent};--ink:#1d1d1f;--muted:#666;--line:#d9d9de;--soft:#f7f7f9}
   body{margin:0;color:var(--ink);font:11px/1.45 "Segoe UI",Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -86,20 +84,22 @@ export function wrapCompanyPrintHtml(opts: {
   td{padding:6px;border-bottom:1px solid #e8e8ec;vertical-align:top}tbody tr:nth-child(even){background:#fcfcfd}
   .mono{font-family:Consolas,monospace}.muted{color:var(--muted)}.totals{margin-top:14px}.totals p{margin:4px 0}
   .total{font-weight:700;text-align:right;margin-top:12px}
-  .print-footer{position:fixed;right:0;bottom:0;left:0;margin-top:20px;padding-top:9px;border-top:1px solid var(--line);display:flex;gap:12px;justify-content:space-between;color:var(--muted);font-size:9px;background:#fff}
-  .footer-copy{max-width:62%}.legal{margin-top:3px}.printed-at{text-align:right;line-height:1.45}
+  .print-footer{position:fixed;right:0;bottom:0;left:0;height:7mm;margin:0;padding:1.2mm 0 0;border-top:0.4pt solid var(--line);display:flex;align-items:flex-start;justify-content:space-between;gap:8px;color:var(--muted);font-size:8px;line-height:1.15;background:#fff}
+  .footer-copy{max-width:52%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.legal{margin:8px 0 0;color:var(--muted);font-size:8px}.printed-at{display:flex;gap:8px;justify-content:flex-end;white-space:nowrap;margin-left:auto}
+  .print-sheet{padding:16px 16px 9mm}
   .sign{margin:26px 0 8px;text-align:right}.sign-box{display:inline-block;width:210px;text-align:center;color:var(--muted)}.sign-line{margin-top:45px;border-top:1px solid var(--ink);padding-top:5px}
   .sign-slots{display:flex;justify-content:space-between;gap:16px;margin-top:28px}.sign-slot{flex:1;max-width:200px;text-align:center;color:var(--muted);font-size:10px}
   .toolbar{display:flex;gap:8px;margin:0 0 12px}.toolbar button{border:1px solid var(--line);background:white;border-radius:7px;padding:7px 12px;cursor:pointer}
-  @media print{.toolbar{display:none}.print-sheet{max-width:none;padding:0}tr{break-inside:avoid}h2{break-after:avoid}}
+  @media print{.toolbar{display:none}.print-sheet{max-width:none;padding:0 0 9mm}tr{break-inside:avoid}h2{break-after:avoid}}
 </style></head><body><main class="print-sheet">
   <div class="toolbar"><button onclick="window.print()">Imprimer / PDF</button><button onclick="window.close()">Fermer</button></div>
   <div class="accent"></div>
   <header class="company-header">${logo}<div class="company-brand"><div class="company-name">${esc(company)}</div><div class="company-details">${identity.map((item) => `<span>${esc(item)}</span>`).join('')}</div></div>
-    <div class="header-meta">${metaRight ? esc(metaRight) : esc(formatPrintDate())}</div>
+    <div class="header-meta">${metaRight ? esc(metaRight) : ''}</div>
   </header>
   <section class="document-heading"><h1>${esc(title)}</h1>${effectiveSubtitle ? `<p class="document-subtitle">${esc(effectiveSubtitle)}</p>` : ''}</section>
   <section class="document-body">${bodyHtml}</section>
-  <footer class="print-footer"><div class="footer-copy">${settings.printFooterText ? `<div>${lineBreaks(settings.printFooterText)}</div>` : ''}${settings.printLegalMentions ? `<div class="legal">${lineBreaks(settings.printLegalMentions)}</div>` : ''}</div><div class="printed-at">${printStampHtml()}</div></footer>
+  ${settings.printLegalMentions ? `<p class="legal">${lineBreaks(settings.printLegalMentions)}</p>` : ''}
+  <footer class="print-footer"><div class="footer-copy">${settings.printFooterText ? lineBreaks(settings.printFooterText).replace(/<br\/>/g, ' · ') : ''}</div><div class="printed-at">${printStampHtml()}</div></footer>
 </main></body></html>`;
 }

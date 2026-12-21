@@ -94,11 +94,22 @@ async function attachGrantMap<T extends { id: string }>(rows: T[]) {
   }
 }
 
-function loginIdentity(raw: string) {
-  const value = String(raw || '').trim();
-  if (value.includes('@')) return { email: value.toLowerCase(), username: null as string | null };
-  const username = value.toLowerCase();
-  return { email: `${username}@staff.gic.local`, username };
+function realEmail(raw: unknown) {
+  const email = String(raw || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return '';
+  if (email.endsWith('@staff.gic.local')) return '';
+  return email;
+}
+
+function cleanUsername(raw: unknown) {
+  const username = String(raw || '').trim().toLowerCase();
+  if (!username) return null;
+  if (username.includes('@') || username.length < 2 || username.length > 40) return '';
+  return username;
+}
+
+function mailConfigured() {
+  return Boolean(String(process.env.SMTP_HOST || '').trim());
 }
 
 router.post('/login', async (req, res) => {
@@ -420,23 +431,33 @@ router.get('/me/activity', requireAuth, async (req, res) => {
 
 router.put('/me/profile', requireAuth, async (req, res) => {
   const userId = req.user!.id;
-  const { firstName, lastName, username } = req.body;
+  const { firstName, lastName, username, email } = req.body;
   if (!firstName?.trim() || !lastName?.trim()) {
     return res.status(400).json({ message: 'Prénom et nom requis' });
   }
-  if (username) {
+  const nextUsername = username === undefined ? undefined : cleanUsername(username);
+  if (nextUsername === '') return res.status(400).json({ message: 'Identifiant invalide' });
+  if (nextUsername) {
     const exists = await prisma.user.findFirst({
-      where: { username, NOT: { id: userId } },
+      where: { username: nextUsername, NOT: { id: userId } },
     });
     if (exists) return res.status(400).json({ message: 'Nom d\'utilisateur déjà pris' });
   }
+  const data: { firstName: string; lastName: string; username?: string | null; email?: string } = {
+    firstName: String(firstName).trim(),
+    lastName: String(lastName).trim(),
+  };
+  if (nextUsername !== undefined) data.username = nextUsername;
+  if (email !== undefined) {
+    const nextEmail = realEmail(email);
+    if (!nextEmail) return res.status(400).json({ message: 'L’adresse e-mail est obligatoire' });
+    const taken = await prisma.user.findFirst({ where: { email: nextEmail, NOT: { id: userId } } });
+    if (taken) return res.status(400).json({ message: 'Cette adresse e-mail est déjà utilisée' });
+    data.email = nextEmail;
+  }
   const user = await prisma.user.update({
     where: { id: userId },
-    data: {
-      firstName: String(firstName).trim(),
-      lastName: String(lastName).trim(),
-      username: username ? String(username).trim() : null,
-    },
+    data,
   });
   await audit(req, 'modification', 'User', userId, 'Profil compte');
   res.json(await sessionUser(user));
@@ -496,21 +517,34 @@ router.get('/me', requireAuth, async (req, res) => {
 
 router.put('/password', requireAuth, async (req, res) => {
   const { currentPassword, newPassword } = req.body;
+  if (String(newPassword || '').length < 8) {
+    return res.status(400).json({ message: 'Le nouveau mot de passe doit contenir au moins 8 caractères' });
+  }
   const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
   if (!user || !(await bcrypt.compare(currentPassword, user.passwordHash))) {
     return res.status(401).json({ message: 'Mot de passe actuel incorrect' });
   }
-  const passwordHash = await bcrypt.hash(newPassword, 10);
+  const passwordHash = await bcrypt.hash(String(newPassword), 10);
   await prisma.user.update({ where: { id: user.id }, data: { passwordHash } });
   await audit(req, 'changement_mot_de_passe', 'User', user.id);
   res.json({ ok: true });
 });
 
 router.post('/forgot-password', async (req, res) => {
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  if (!email) return res.status(400).json({ message: 'Email requis' });
-  const user = await prisma.user.findFirst({ where: { email, isActive: true } });
-  if (user) {
+  const identity = String(req.body?.email || '').trim().toLowerCase();
+  if (!identity) return res.status(400).json({ message: 'Email requis' });
+  if (!mailConfigured()) {
+    return res.json({
+      ok: true,
+      simulated: true,
+      message: 'La messagerie n’est pas configurée. L’e-mail de réinitialisation n’a pas été envoyé.',
+    });
+  }
+  const user = await prisma.user.findFirst({
+    where: { isActive: true, OR: [{ email: identity }, { username: identity }] },
+  });
+  const destination = user ? realEmail(user.email) : '';
+  if (user && destination) {
     const token = crypto.randomBytes(32).toString('hex');
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
     await prisma.passwordResetToken.create({
@@ -519,12 +553,12 @@ router.post('/forgot-password', async (req, res) => {
     const base = process.env.FRONTEND_URL || 'http://localhost:5173';
     const link = `${base}/login?reset=${token}`;
     await sendEmail(
-      user.email,
+      destination,
       'Réinitialisation mot de passe GIC',
       `Bonjour ${user.firstName},\n\nCliquez sur ce lien pour réinitialiser votre mot de passe (valide 1h) :\n${link}\n\nGIC — ECC`
     ).catch(() => {});
   }
-  res.json({ ok: true, message: 'Si le compte existe, un email a été envoyé.' });
+  res.json({ ok: true, simulated: false, message: 'Si le compte existe, un email a été envoyé.' });
 });
 
 router.post('/reset-password', async (req, res) => {
@@ -733,13 +767,15 @@ router.get('/users/:id', requireAuth, requireRole('SUPER_ADMIN', 'ADMIN'), async
 
 router.post('/users', requireAuth, requireRole('SUPER_ADMIN', 'ADMIN'), async (req, res) => {
   const { email, password, firstName, lastName, role, accessMode } = req.body;
-  if (!email?.trim() || !password || !firstName?.trim() || !lastName?.trim()) {
-    return res.status(400).json({ message: 'Identifiant, mot de passe, prénom et nom requis' });
+  const accountEmail = realEmail(email);
+  const username = cleanUsername(req.body.username);
+  if (!accountEmail || !password || !firstName?.trim() || !lastName?.trim()) {
+    return res.status(400).json({ message: 'E-mail, mot de passe, prénom et nom requis' });
   }
+  if (username === '') return res.status(400).json({ message: 'Identifiant invalide' });
   if (String(password).length < 6) {
     return res.status(400).json({ message: 'Le mot de passe doit contenir au moins 6 caractères' });
   }
-  const identity = loginIdentity(email);
   let roleVal = ROLES.includes(role) ? role : 'USER';
   let grants: AccessGrants | null = null;
   if (accessMode === 'full') {
@@ -753,14 +789,14 @@ router.post('/users', requireAuth, requireRole('SUPER_ADMIN', 'ADMIN'), async (r
     return res.status(403).json({ message: 'Seul un super administrateur peut créer ce rôle' });
   }
   const existing = await prisma.user.findFirst({
-    where: { OR: [{ email: identity.email }, ...(identity.username ? [{ username: identity.username }] : [])] },
+    where: { OR: [{ email: accountEmail }, ...(username ? [{ username }] : [])] },
   });
-  if (existing) return res.status(400).json({ message: 'Cet identifiant est déjà utilisé' });
+  if (existing) return res.status(400).json({ message: 'Cet e-mail ou cet identifiant est déjà utilisé' });
   const passwordHash = await bcrypt.hash(String(password), 10);
   const user = await prisma.user.create({
     data: {
-      email: identity.email,
-      username: identity.username,
+      email: accountEmail,
+      username,
       passwordHash,
       firstName: String(firstName).trim(),
       lastName: String(lastName).trim(),
@@ -790,6 +826,22 @@ router.put('/users/:id', requireAuth, requireRole('SUPER_ADMIN', 'ADMIN'), async
     }
     data.role = req.body.role;
   }
+  if (req.body.email !== undefined) {
+    const nextEmail = realEmail(req.body.email);
+    if (!nextEmail) return res.status(400).json({ message: 'L’adresse e-mail est obligatoire' });
+    const taken = await prisma.user.findFirst({ where: { email: nextEmail, NOT: { id } } });
+    if (taken) return res.status(400).json({ message: 'Cette adresse e-mail est déjà utilisée' });
+    data.email = nextEmail;
+  }
+  if (req.body.username !== undefined) {
+    const nextUsername = cleanUsername(req.body.username);
+    if (nextUsername === '') return res.status(400).json({ message: 'Identifiant invalide' });
+    if (nextUsername) {
+      const taken = await prisma.user.findFirst({ where: { username: nextUsername, NOT: { id } } });
+      if (taken) return res.status(400).json({ message: 'Cet identifiant est déjà utilisé' });
+    }
+    data.username = nextUsername;
+  }
   if (req.body.password) {
     if (String(req.body.password).length < 6) {
       return res.status(400).json({ message: 'Le mot de passe doit contenir au moins 6 caractères' });
@@ -809,9 +861,26 @@ router.put('/users/:id', requireAuth, requireRole('SUPER_ADMIN', 'ADMIN'), async
   }
   const user = await prisma.user.update({ where: { id }, data: data as never, select: userPublicSelect });
   if (grants !== undefined) await writeAccessGrants(user.id, grants);
-  await audit(req, 'modification', 'User', user.id, user.email);
+  await audit(req, req.body.password ? 'reinitialisation_mot_de_passe' : 'modification', 'User', user.id, user.email);
   const [withGrants] = await attachGrantMap([user]);
   res.json(withGrants);
+});
+
+router.post('/users/:id/reset-password', requireAuth, requireRole('SUPER_ADMIN', 'ADMIN'), async (req, res) => {
+  const id = String(req.params.id);
+  const target = await prisma.user.findUnique({ where: { id } });
+  if (!target) return res.status(404).json({ message: 'Utilisateur introuvable' });
+  if (target.role === 'SUPER_ADMIN' && req.user!.role !== 'SUPER_ADMIN' && req.user!.id !== id) {
+    return res.status(403).json({ message: 'Modification non autorisée' });
+  }
+  const password = String(req.body?.password || '');
+  if (password.length < 6) {
+    return res.status(400).json({ message: 'Le mot de passe doit contenir au moins 6 caractères' });
+  }
+  const passwordHash = await bcrypt.hash(password, 10);
+  await prisma.user.update({ where: { id }, data: { passwordHash } });
+  await audit(req, 'reinitialisation_mot_de_passe', 'User', id, target.email);
+  res.json({ ok: true });
 });
 
 export default router;

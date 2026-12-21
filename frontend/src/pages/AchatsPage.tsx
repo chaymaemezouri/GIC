@@ -8,7 +8,6 @@ import {
 } from 'lucide-react';
 import { api, downloadCsv, downloadExcel, fetchSupplierList, fetchChantierList, formatDate, formatMad, openPrintUrl, type PaginatedResponse } from '../lib/api';
 import { chantierChoice, supplierChoice } from '../lib/filterChoice';
-import { recordPrint } from '../lib/printLog';
 import {
   Btn, Card, EmptyState, KpiCard, MacActionBtn, MacDateInput, MacSearch, MacSelect,
   Modal, PageHeader, Pagination, TableWrap, Td, Th, MacToolbarTabs,
@@ -53,25 +52,47 @@ type Purchase = {
   quantity?: number;
   unitPrice?: number;
   unit?: string | null;
-  lines?: { quantity: number; unitPrice: number; unit?: string | null }[];
+  lines?: { id?: string; product?: string | null; quantity: number; unitPrice: number; unit?: string | null; amountTTC?: number; amountHT?: number }[];
   _count?: { lines: number; deliveries: number; payments: number };
+  purchaseId?: string;
+  firstLine?: boolean;
 };
 
 function formatQty(value: number) {
   return Number(value || 0).toLocaleString('fr-FR', { maximumFractionDigits: 3 });
 }
 
-function purchaseFigures(p: Purchase) {
-  if (p.lines?.length) return p.lines;
-  return [{ quantity: Number(p.quantity || 0), unitPrice: Number(p.unitPrice || 0), unit: p.unit }];
+function purchaseKey(p: Purchase) {
+  return p.purchaseId || p.id;
+}
+
+function expandPurchaseLines(list: Purchase[]): Purchase[] {
+  return list.flatMap((purchase) => {
+    const lines = purchase.lines?.length
+      ? purchase.lines
+      : [{ product: purchase.designation, quantity: Number(purchase.quantity || 0), unitPrice: Number(purchase.unitPrice || 0), unit: purchase.unit, amountTTC: purchase.totalPrice, amountHT: purchase.amountHT }];
+    return lines.map((line, index) => ({
+      ...purchase,
+      id: `${purchase.id}:${line.id || index}`,
+      purchaseId: purchase.id,
+      designation: line.product || purchase.designation,
+      quantity: line.quantity,
+      unitPrice: line.unitPrice,
+      unit: line.unit,
+      totalPrice: Number(line.amountTTC ?? purchase.totalPrice),
+      amountHT: line.amountHT ?? (index === 0 ? purchase.amountHT : undefined),
+      paidAmount: index === 0 ? purchase.paidAmount : 0,
+      remaining: index === 0 ? purchase.remaining : 0,
+      lines: [line],
+      firstLine: index === 0,
+    }));
+  });
 }
 
 function figureText(p: Purchase, mode: 'quantity' | 'price') {
-  return purchaseFigures(p).map((line) => (
-    mode === 'quantity'
-      ? `${formatQty(line.quantity)}${line.unit ? ` ${line.unit}` : ''}`
-      : formatMad(line.unitPrice)
-  )).join(' · ');
+  const quantity = Number(p.quantity || 0);
+  if (mode === 'quantity') return `${formatQty(quantity)}${p.unit ? ` ${p.unit}` : ''}`;
+  return formatMad(Number(p.unitPrice || 0));
 }
 
 type Stats = Record<string, number> & { total: number; enCours: number; amount: number; paid: number; remaining: number; advances: number };
@@ -213,7 +234,7 @@ export default function AchatsPage() {
     if (listStepDone(row, step) || stepBusy) return;
     setStepBusy(`${row.id}:${step}`);
     try {
-      await api(`/achats/purchases/${row.id}/steps`, { method: 'POST', body: JSON.stringify({ step }) });
+      await api(`/achats/purchases/${purchaseKey(row)}/steps`, { method: 'POST', body: JSON.stringify({ step }) });
       load();
     } catch (err) {
       await appAlert(err instanceof Error ? err.message : t('common.error'));
@@ -305,7 +326,7 @@ export default function AchatsPage() {
   }, [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function openEdit(p: Purchase) {
-    api<PurchaseDetail>(`/achats/purchases/${p.id}`).then((full) => {
+    api<PurchaseDetail>(`/achats/purchases/${purchaseKey(p)}`).then((full) => {
       setEditing(full);
       setForm(purchaseToForm(full));
       setFormError('');
@@ -423,7 +444,7 @@ export default function AchatsPage() {
         { label: t('purchase.list.delivery'), value: (p) => t(`purchase.delivery.${p.deliveryStatus}`) },
         { label: t('columns.status'), value: (p) => statusLabel(p.status) },
       ],
-      rows: selection.count ? selection.rows : () => fetchAllRows<Purchase>('/achats/purchases', buildQuery(1)),
+      rows: selection.count ? selection.rows : async () => expandPurchaseLines(await fetchAllRows<Purchase>('/achats/purchases', buildQuery(1))),
       selectedCount: selection.count,
     });
   }
@@ -688,27 +709,18 @@ export default function AchatsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {items.map((p) => (
-                    <tr key={p.id} className={`cursor-pointer${p.chefReview === 'non_valide' ? ' purchase-row-rejected' : ''}`} onClick={() => navigate(`/achats/${p.id}`)}>
+                  {expandPurchaseLines(items).map((p) => (
+                    <tr key={p.id} className={`cursor-pointer${p.chefReview === 'non_valide' ? ' purchase-row-rejected' : ''}`} onClick={() => navigate(`/achats/${purchaseKey(p)}`)}>
                       <SelectTd selection={selection} row={p} />
                       <Td mac>
-                        <Link to={`/achats/${p.id}`} className="mac-table-ref" onClick={(e) => e.stopPropagation()}>{p.reference}</Link>
+                        <Link to={`/achats/${purchaseKey(p)}`} className="mac-table-ref" onClick={(e) => e.stopPropagation()}>{p.reference}</Link>
                       </Td>
                       <Td mac className="text-[11px]">{new Date(p.date).toLocaleDateString('fr-MA')}</Td>
                       <Td mac>
                         <p className="truncate max-w-[220px]">{p.designation}</p>
-                        <p className="text-[10px] text-gic-muted">{t('purchase.list.productsCount', { count: p._count?.lines || 0 })}</p>
                       </Td>
-                      <Td mac>
-                        {purchaseFigures(p).map((line, index) => (
-                          <p key={index}>{formatQty(line.quantity)}{line.unit ? ` ${line.unit}` : ''}</p>
-                        ))}
-                      </Td>
-                      <Td mac>
-                        {purchaseFigures(p).map((line, index) => (
-                          <p key={index}>{formatMad(line.unitPrice)}</p>
-                        ))}
-                      </Td>
+                      <Td mac>{formatQty(Number(p.quantity || 0))}{p.unit ? ` ${p.unit}` : ''}</Td>
+                      <Td mac>{formatMad(Number(p.unitPrice || 0))}</Td>
                       <Td mac>
                         {p.supplier ? (
                           <Link to={`/fournisseurs/${p.supplier.id}`} className="mac-table-muted hover:text-[#007aff]" onClick={(e) => e.stopPropagation()}>
@@ -757,21 +769,21 @@ export default function AchatsPage() {
                       <Td mac><PurchaseStatusPill status={p.status} /></Td>
                       <Td mac className="mac-td-actions" onClick={(e) => e.stopPropagation()}>
                         <div className="mac-actions">
-                          <Link to={`/achats/${p.id}`} className="mac-action-btn mac-action-btn-blue" title={t('actions.ficheDetail')}>
+                          <Link to={`/achats/${purchaseKey(p)}`} className="mac-action-btn mac-action-btn-blue" title={t('actions.ficheDetail')}>
                             <Eye size={14} strokeWidth={2.15} />
                           </Link>
                           {p.status !== 'archive' && (
                             <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => openEdit(p)} />
                           )}
-                          <MacActionBtn icon={Printer} tone="gray" title={t('purchase.actions.printOrder')} onClick={() => { openPrintUrl(`/achats/purchases/${p.id}/print/bon_commande`); recordPrint('Bon de commande', [{ entity: 'Purchase', id: p.id }]); }} />
+                          <MacActionBtn icon={Printer} tone="gray" title={t('purchase.actions.printOrder')} onClick={() => { openPrintUrl(`/achats/purchases/${purchaseKey(p)}/print/bon_commande`, { title: 'Bon de commande', targets: [{ entity: 'Purchase', id: purchaseKey(p) }] }); }} />
                           {p.status === 'elabore' && (
-                            <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => { setDeleteId(p.id); setDeleteMotif(''); }} />
+                            <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => { setDeleteId(purchaseKey(p)); setDeleteMotif(''); }} />
                           )}
                           <MacActionBtn
                             icon={BadgeCheck}
                             tone={p.chefReview === 'non_valide' ? 'red' : p.chefReview === 'valide' ? 'green' : 'gray'}
                             title={p.chefReviewRemark ? `${t('purchase.actions.review')} — ${p.chefReviewRemark}` : t('purchase.actions.review')}
-                            onClick={() => setReviewId(p.id)}
+                            onClick={() => setReviewId(purchaseKey(p))}
                           />
                         </div>
                       </Td>

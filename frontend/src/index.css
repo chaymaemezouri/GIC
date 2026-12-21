@@ -1898,6 +1898,11 @@ html[dir="rtl"] .shell-dropdown-right {
   font-variant-numeric: tabular-nums;
 }
 
+.mac-table thead th.mac-th-lead,
+.mac-table tbody td.mac-td-lead {
+  padding-left: 16px;
+}
+
 .mac-table .mac-td-actions .mac-actions {
   display: inline-flex;
   align-items: center;

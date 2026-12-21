@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
-import { fetchDropdownOptions } from '../lib/api';
+import { api, fetchDropdownOptions } from '../lib/api';
 import { PURCHASE_PAYMENT_MODES, PURCHASE_TYPES, computeLineAmounts, formatAmount, parsePurchaseType, round2, type PurchaseDetail, type PurchaseType } from '../lib/purchases';
 import { Btn, Input, MacSelect, Select, Textarea } from './ui';
 
@@ -37,10 +37,17 @@ const PURCHASE_FAMILIES = [
   'Finitions',
 ];
 
-function productsOf(catalog: { label: string; family: string }[], family: string) {
-  if (!family) return [];
-  return catalog.filter((item) => item.family === family);
+function familyKey(value: string) {
+  return value.trim().replace(/\s+/g, ' ').toLocaleLowerCase('fr');
 }
+
+function productsOf(catalog: { label: string; family: string }[], family: string) {
+  const key = familyKey(family);
+  if (!key) return [];
+  return catalog.filter((item) => familyKey(item.family) === key);
+}
+
+type CatalogFamily = { id: string; name: string; designations?: { label: string }[] };
 
 function FamilyField({
   value,
@@ -52,17 +59,17 @@ function FamilyField({
   onChange: (value: string) => void;
 }) {
   const { t } = useI18n();
-  const known = names.includes(value);
+  const known = names.some((name) => familyKey(name) === familyKey(value));
   const [other, setOther] = useState(() => Boolean(value) && !known);
   useEffect(() => {
-    if (value && !names.includes(value)) setOther(true);
+    if (value && !names.some((name) => familyKey(name) === familyKey(value))) setOther(true);
   }, [value, names]);
   const showOther = other || Boolean(value && !known);
 
   function onSelect(next: string) {
     if (next === '__other__') {
       setOther(true);
-      if (!value || names.includes(value)) onChange('');
+      if (!value || names.some((name) => familyKey(name) === familyKey(value))) onChange('');
       return;
     }
     setOther(false);
@@ -318,7 +325,7 @@ export function PurchaseFormFields({
   setForm: (f: PurchaseFormData) => void;
   suppliers: { id: string; reference: string; companyName: string }[];
   chantiers: { id: string; name: string; project?: { id: string; name: string } | null }[];
-  families: { id: string; name: string; designations?: { label: string }[] }[];
+  families: CatalogFamily[];
   tranches?: { id: string; name: string }[];
   reference?: string;
   /** Achat déjà soumis : seules les informations de suivi restent modifiables */
@@ -336,6 +343,7 @@ export function PurchaseFormFields({
   const [units, setUnits] = useState<{ value: string; label: string }[]>(
     FALLBACK_PURCHASE_UNITS.map((u) => ({ value: u, label: u })),
   );
+  const [catalogFamilies, setCatalogFamilies] = useState<CatalogFamily[]>(families);
 
   useEffect(() => {
     fetchDropdownOptions('purchase_unit')
@@ -345,17 +353,31 @@ export function PurchaseFormFields({
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    setCatalogFamilies(families);
+  }, [families]);
+
+  useEffect(() => {
+    let alive = true;
+    api<CatalogFamily[]>('/achats/families')
+      .then((rows) => {
+        if (alive && Array.isArray(rows)) setCatalogFamilies(rows);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
   const catalog = useMemo(
-    () => families.flatMap((f) => (f.designations || []).map((d) => ({ label: d.label, family: f.name }))),
-    [families],
+    () => catalogFamilies.flatMap((f) => (f.designations || []).map((d) => ({ label: d.label, family: f.name }))),
+    [catalogFamilies],
   );
   const familyNames = useMemo(() => {
-    const names = [...PURCHASE_FAMILIES];
-    for (const family of families) {
-      if (family.name && !names.includes(family.name)) names.push(family.name);
+    const names: string[] = [];
+    for (const family of catalogFamilies) {
+      if (family.name && !names.some((name) => familyKey(name) === familyKey(family.name))) names.push(family.name);
     }
-    return names;
-  }, [families]);
+    return names.length ? names : [...PURCHASE_FAMILIES];
+  }, [catalogFamilies]);
   const totals = computePurchaseFormTotals(form);
   const chantierId = lockChantier || form.chantierId;
   const project = chantiers.find((c) => c.id === chantierId)?.project;

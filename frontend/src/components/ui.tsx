@@ -804,6 +804,10 @@ const STATUS_LABELS: Record<string, string> = {
   résiliée: 'Résiliée',
   annulée: 'Annulée',
   brouillon: 'Brouillon',
+  paid: 'Payé',
+  partial: 'Partiel',
+  pending: 'À payer',
+  none: 'Rien à payer',
 };
 
 export function StatusPill({ status, quiet = false }: { status: string; quiet?: boolean }) {
@@ -820,6 +824,7 @@ export function StatusPill({ status, quiet = false }: { status: string; quiet?: 
       payé: 'mac-status mac-status-ok',
       partial: 'mac-status mac-status-warn',
       pending: 'mac-status mac-status-warn',
+      none: 'mac-status',
       en_cours: 'mac-status mac-status-warn',
       en_cours_paiement: 'mac-status mac-status-warn',
       suspendue: 'mac-status mac-status-warn',

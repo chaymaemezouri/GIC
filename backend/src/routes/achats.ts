@@ -63,7 +63,7 @@ const supplierAccountInclude = {
   quantity: true,
   unitPrice: true,
   unit: true,
-  lines: { select: { id: true, quantity: true, unitPrice: true, unit: true, amountTTC: true, product: true } },
+  lines: { select: { id: true, quantity: true, unitPrice: true, unit: true, amountTTC: true, product: true }, orderBy: { sortOrder: 'asc' as const } },
   deliveries: {
     orderBy: { date: 'desc' as const },
     select: {
@@ -373,29 +373,31 @@ router.get('/suppliers/:id/account', async (req, res) => {
     const total = roundMoney(Number(purchase.totalPrice || 0));
     const paidOnPurchase = roundMoney(purchase.payments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0));
     const remaining = roundMoney(Math.max(0, total - paidOnPurchase));
+    const productLines = purchase.lines.length
+      ? purchase.lines
+      : [{ id: purchase.id, product: purchase.designation, quantity: purchase.quantity, unitPrice: purchase.unitPrice, unit: purchase.unit, amountTTC: total }];
     if (total > 0) {
-      rows.push({
-        id: `achat-${purchase.id}`,
-        date: purchase.date,
-        kind: 'achat',
-        purchaseId: purchase.id,
-        purchaseReference: purchase.reference,
-        designation: purchase.designation,
-        operationNo: null,
-        mode: null,
-        debit: 0,
-        credit: total,
-        remaining,
-        status: purchase.status,
-        lines: (purchase.lines.length ? purchase.lines : [{
-          quantity: purchase.quantity,
-          unitPrice: purchase.unitPrice,
-          unit: purchase.unit,
-        }]).map((line) => ({
-          quantity: Number(line.quantity || 0),
-          unitPrice: Number(line.unitPrice || 0),
-          unit: line.unit || null,
-        })),
+      productLines.forEach((line, index) => {
+        const credit = purchase.lines.length ? roundMoney(Number(line.amountTTC || 0)) : total;
+        rows.push({
+          id: `achat-${purchase.id}-${line.id || index}`,
+          date: purchase.date,
+          kind: 'achat',
+          purchaseId: purchase.id,
+          purchaseReference: purchase.reference,
+          designation: line.product || purchase.designation,
+          operationNo: null,
+          mode: null,
+          debit: 0,
+          credit,
+          remaining: index === 0 ? remaining : 0,
+          status: purchase.status,
+          lines: [{
+            quantity: Number(line.quantity || 0),
+            unitPrice: Number(line.unitPrice || 0),
+            unit: line.unit || null,
+          }],
+        });
       });
     }
     for (const payment of purchase.payments) {

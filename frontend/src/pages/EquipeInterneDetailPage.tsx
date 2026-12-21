@@ -5,11 +5,11 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Printer, Shield, Wallet, FileText, BadgeCheck, Phone, MapPin, Link2, Unlink, UserPlus, ExternalLink, Info, History, MessageCircle, User, Trash2 } from 'lucide-react';
 import { api, formatDate, formatDateTime, formatMad, openPrintUrl, uploadForm } from '../lib/api';
-import { recordPrint } from '../lib/printLog';
 import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { useAuth } from '../context/AuthContext';
 import { roleLabel, canManageUsers } from '../lib/permissions';
-import { Btn, Card, Input, KpiCard, MacActionBtn, Modal, StatusPill, Select, PageBackLink } from '../components/ui';
+import { BankAccountField } from '../components/BankAccountField';
+import { Btn, Card, Input, KpiCard, MacActionBtn, MacDateInput, Modal, StatusPill, Select, PageBackLink } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
 import { useI18n } from '../i18n/I18nContext';import { EntityDocChecklist } from '../components/EntityDocChecklist';
 import MacProfilePhoto from '../components/MacProfilePhoto';
@@ -73,6 +73,8 @@ type SalaryRecord = {
   netSalary: number;
   status: string;
   paidAt?: string | null;
+  paymentMode?: string | null;
+  cashAccountId?: string | null;
   remark?: string | null;
 };
 
@@ -122,6 +124,11 @@ export default function EquipeInterneDetailPage() {
   const [createUserForm, setCreateUserForm] = useState({ email: '', password: '', role: 'COMMERCIAL' });
   const [accountError, setAccountError] = useState('');
   const [accountBusy, setAccountBusy] = useState(false);
+  const [editPay, setEditPay] = useState<SalaryRecord | null>(null);
+  const [editDate, setEditDate] = useState('');
+  const [editMode, setEditMode] = useState('virement');
+  const [editAccount, setEditAccount] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
 
   function load() {
     if (!id) return;
@@ -137,6 +144,62 @@ export default function EquipeInterneDetailPage() {
   function loadSalary() {
     if (!id) return;
     api<SalaryRecord[]>(`/equipe-interne/${id}/salary-records`).then(setSalaryRecords).catch(() => setSalaryRecords([]));
+  }
+
+  function localDateValue(value: string) {
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return String(value).slice(0, 10);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function openEditPayment(record: SalaryRecord) {
+    setEditPay(record);
+    setEditDate(record.paidAt ? localDateValue(record.paidAt) : '');
+    setEditMode(record.paymentMode || 'virement');
+    setEditAccount(record.cashAccountId || '');
+  }
+
+  async function saveEditedPayment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editPay) return;
+    if (!editDate) {
+      await appAlert('La date du paiement est obligatoire');
+      return;
+    }
+    if (!editAccount) {
+      await appAlert(t('fields.selectBankAccount'));
+      return;
+    }
+    setEditBusy(true);
+    try {
+      await api(`/equipe-interne/salaires/records/${editPay.id}/payment`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          paidAt: editDate,
+          paymentMode: editMode,
+          cashAccountId: editAccount,
+        }),
+      });
+      setEditPay(null);
+      loadSalary();
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('msg.paymentError'));
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  async function deleteStaffPayment(record: SalaryRecord) {
+    if (!(await appConfirm(t('msg.staffPaymentDelete'), { danger: true, title: t('actions.deletePayment') }))) return;
+    setEditBusy(true);
+    try {
+      await api(`/equipe-interne/salaires/records/${record.id}/payment`, { method: 'DELETE' });
+      loadSalary();
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    } finally {
+      setEditBusy(false);
+    }
   }
 
   function loadDocuments() {
@@ -555,7 +618,7 @@ export default function EquipeInterneDetailPage() {
                     type="button"
                     variant="secondary"
                     icon={Printer}
-                    onClick={() => { openPrintUrl(`/equipe-interne/${id}/print/fiche_paie?periodYear=${payForm.periodYear}&periodMonth=${payForm.periodMonth}`); if (id) recordPrint('Fiche de paie', [{ entity: 'InternalStaff', id }]); }}
+                    onClick={() => { if (id) openPrintUrl(`/equipe-interne/${id}/print/fiche_paie?periodYear=${payForm.periodYear}&periodMonth=${payForm.periodMonth}`, { title: 'Fiche de paie', targets: [{ entity: 'InternalStaff', id }] }); }}
                   >
                     {t('msg.payrollPdf')}
                   </Btn>
@@ -563,7 +626,7 @@ export default function EquipeInterneDetailPage() {
                     type="button"
                     variant="secondary"
                     icon={Printer}
-                    onClick={() => { openPrintUrl(`/equipe-interne/${id}/print/attestation`); if (id) recordPrint('Attestation', [{ entity: 'InternalStaff', id }]); }}
+                    onClick={() => { if (id) openPrintUrl(`/equipe-interne/${id}/print/attestation`, { title: 'Attestation', targets: [{ entity: 'InternalStaff', id }] }); }}
                   >
                     {t('msg.attestationShort')}
                   </Btn>
@@ -582,7 +645,15 @@ export default function EquipeInterneDetailPage() {
                         <p className="font-medium">{monthName(r.periodMonth)} {r.periodYear}</p>
                         <p className="text-gic-muted">{t('msg.netPrefix', { amount: formatMad(r.netSalary) })}</p>
                       </div>
-                      <StatusPill status={r.status} quiet />
+                      <div className="flex items-center gap-2">
+                        <StatusPill status={r.status} quiet />
+                        {r.status === 'payé' && (
+                          <div className="mac-actions">
+                            <MacActionBtn icon={Pencil} tone="blue" title={t('actions.editPayment')} onClick={() => openEditPayment(r)} />
+                            <MacActionBtn icon={Trash2} tone="red" title={t('actions.deletePayment')} onClick={() => void deleteStaffPayment(r)} />
+                          </div>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -668,6 +739,34 @@ export default function EquipeInterneDetailPage() {
         )}
       >
         <textarea className="w-full h-24 rounded-xl border border-gic-border p-3 text-[12px]" placeholder={t('msg.motifPlaceholder')} value={deleteMotif} onChange={(e) => setDeleteMotif(e.target.value)} />
+      </Modal>
+      <Modal
+        open={!!editPay}
+        title={t('actions.editPayment')}
+        onClose={() => setEditPay(null)}
+        footer={
+          <>
+            <Btn variant="secondary" onClick={() => setEditPay(null)}>{t('common.cancel')}</Btn>
+            <Btn form="edit-staff-payment" type="submit" disabled={editBusy}>{editBusy ? t('common.inProgress') : t('common.save')}</Btn>
+          </>
+        }
+      >
+        {editPay && (
+          <form id="edit-staff-payment" onSubmit={saveEditedPayment} className="space-y-3">
+            <p className="text-[12px] font-medium">{formatMad(editPay.netSalary)}</p>
+            <div>
+              <p className="mb-1 text-[11px] font-medium text-gic-muted">{t('fields.paymentDate')}</p>
+              <MacDateInput value={editDate} onChange={setEditDate} placeholder={t('fields.paymentDate')} />
+            </div>
+            <BankAccountField value={editAccount} onChange={setEditAccount} />
+            <Select label={t('fields.settlementMode')} value={editMode} onChange={(e) => setEditMode(e.target.value)}>
+              <option value="virement">{t('fields.modeTransfer')}</option>
+              <option value="especes">{t('fields.modeCash')}</option>
+              <option value="cheque">{t('fields.modeCheck')}</option>
+              <option value="versement">{t('fields.modeVersement')}</option>
+            </Select>
+          </form>
+        )}
       </Modal>
       <PrintChoiceModal
         open={printOpen}

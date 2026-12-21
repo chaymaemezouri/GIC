@@ -1,5 +1,6 @@
 import type { Response } from 'express';
 import { getOrCreateCompanySettings } from './companySettings.js';
+import { printStampText } from './companyPrintShell.js';
 
 type PdfColumn = { key: string; label: string; width?: number };
 
@@ -24,25 +25,18 @@ export async function sendPdfTable(
   if (company.printFooterText) {
     lines.push('', company.printFooterText.replace(/\n/g, ' · '));
   }
-  const account = res.req.user?.email || '—';
-  const when = new Intl.DateTimeFormat('fr-MA', {
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date());
-  lines.push('', `Imprimé le ${when} · Compte : ${account}`);
+  const stamp = printStampText();
 
   let y = 800;
   const content: string[] = ['BT', '/F1 10 Tf', '50 800 Td'];
   for (const line of lines) {
-    if (y < 50) break;
+    if (y < 48) break;
     content.push(`(${escape(line)}) Tj`);
     content.push('0 -14 Td');
     y -= 14;
   }
   content.push('ET');
+  content.push('BT', '/F1 8 Tf', `50 28 Td`, `(${escape(stamp)}) Tj`, 'ET');
 
   const stream = content.join('\n');
   const len = stream.length;

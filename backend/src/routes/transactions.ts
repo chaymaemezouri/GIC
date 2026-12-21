@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { nextContractPaymentReceipt, nextReference } from '../lib/references.js';
-import { requireAuth } from '../middleware/auth.js';
+import { printUserName, requireAuth } from '../middleware/auth.js';
 import { requirePermission } from '../middleware/permissions.js';
 import { audit } from '../lib/audit.js';
 import {
@@ -2452,7 +2452,7 @@ function inUserWorkspace(req: Request, res: Response, next: (err?: unknown) => v
   const user = req.user;
   runWithWorkspace(user?.workspaceId || DEMO_WORKSPACE, user?.role || '', () => {
     void run(req, res).catch(next);
-  }, user?.email || '');
+  }, printUserName(user));
 }
 
 router.post('/payments', upload.single('proof'), (req, res, next) => {

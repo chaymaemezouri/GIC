@@ -118,7 +118,7 @@ export default function ParametresPage() {
       : 'profil',
   );
   const [stats, setStats] = useState<Stats | null>(null);
-  const [profile, setProfile] = useState({ firstName: '', lastName: '', username: '' });
+  const [profile, setProfile] = useState({ firstName: '', lastName: '', username: '', email: '' });
   const [setup, setSetup] = useState<{ secret: string; otpauthUrl: string } | null>(null);
   const [twoFaCode, setTwoFaCode] = useState('');
   const [disablePwd, setDisablePwd] = useState('');
@@ -267,6 +267,7 @@ export default function ParametresPage() {
         firstName: user.firstName || '',
         lastName: user.lastName || '',
         username: user.username || '',
+        email: user.email?.endsWith('@staff.gic.local') ? '' : (user.email || ''),
       });
     }
   }, [user]);
@@ -818,7 +819,7 @@ export default function ParametresPage() {
                 <Input label={t('fields.firstNameRequired')} required value={profile.firstName} onChange={(e) => setProfile({ ...profile, firstName: e.target.value })} />
                 <Input label={t('fields.lastNameRequired')} required value={profile.lastName} onChange={(e) => setProfile({ ...profile, lastName: e.target.value })} />
                 <Input label={t('fields.username')} data-keep-case value={profile.username} onChange={(e) => setProfile({ ...profile, username: e.target.value })} placeholder={t('settings.optionalPlaceholder')} />
-                <Input label={t('fields.emailReadOnly')} value={user?.email || ''} disabled />
+                <Input label={t('fields.emailAccount')} type="email" required value={profile.email} onChange={(e) => setProfile({ ...profile, email: e.target.value })} />
                 <div className="sm:col-span-2">
                   <Btn type="submit" disabled={saving}>{saving ? t('auth.saving') : t('settings.saveProfile')}</Btn>
                 </div>

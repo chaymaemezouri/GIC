@@ -6,7 +6,6 @@ import {
   HardHat, Layers, Wallet, Info as InfoIcon, Package, Upload, Plus, User, UserCheck, Building2, Receipt, ClipboardCheck, BadgeCheck,
 } from 'lucide-react';
 import { api, fetchSupplierList, fetchChantierList, formatDate, formatDateTime, formatMad, openPrintUrl, uploadForm } from '../lib/api';
-import { recordPrint } from '../lib/printLog';
 import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { Btn, Card, Input, KpiCard, MacActionBtn, Modal, Select, TableWrap, Td, Textarea, Th, PageBackLink } from '../components/ui';
 import DetailSectionNav, { DetailShell } from '../components/DetailSectionNav';
@@ -555,12 +554,12 @@ export default function AchatDetailPage() {
               {t('purchase.detail.back')}
             </Btn>
           )}
-          <Btn variant="secondary" icon={Printer} onClick={() => { openPrintUrl(`/achats/purchases/${id}/print/bon_commande`); if (id) recordPrint('Bon de commande', [{ entity: 'Purchase', id }]); }}>
+          <Btn variant="secondary" icon={Printer} onClick={() => { if (id) openPrintUrl(`/achats/purchases/${id}/print/bon_commande`, { title: 'Bon de commande', targets: [{ entity: 'Purchase', id }] }); }}>
             {t('purchase.actions.printOrder')}
           </Btn>
           <div className="mac-action-group ml-0.5">
             {p.deliveries.length > 0 && (
-              <MacActionBtn icon={ClipboardCheck} tone="teal" title={t('purchase.actions.printReception')} onClick={() => { openPrintUrl(`/achats/purchases/${id}/print/bon_reception`); if (id) recordPrint('Bon de réception', [{ entity: 'Purchase', id }]); }} />
+              <MacActionBtn icon={ClipboardCheck} tone="teal" title={t('purchase.actions.printReception')} onClick={() => { if (id) openPrintUrl(`/achats/purchases/${id}/print/bon_reception`, { title: 'Bon de réception', targets: [{ entity: 'Purchase', id }] }); }} />
             )}
             {!isArchived && <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={openEdit} />}
             <MacActionBtn

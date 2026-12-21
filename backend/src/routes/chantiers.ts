@@ -877,8 +877,21 @@ function computeSalary(
   const advances = roundMoneyAmount(pointages.reduce((s, p) => s + p.advance, 0));
   const bonuses = roundMoneyAmount(pointages.reduce((s, p) => s + p.bonus, 0));
   const brut = roundSalaryAmount(pointages.reduce((s, p) => s + pointageBrut(p, dailySalary), 0));
-  const net = Math.max(0, brut + bonuses - advances);
+  const net = Math.max(0, roundMoneyAmount(brut + bonuses - advances));
   return { totalDays, advances, bonuses, brut, net, pointageCount: pointages.length };
+}
+
+function payrollRecordPaid(record: { amountPaid?: number | null; payments?: Array<{ amount: number }> | null }) {
+  const sum = (record.payments || []).reduce((total, payment) => total + (Number(payment.amount) || 0), 0);
+  if (sum > 0.001) return roundMoneyAmount(Math.max(sum, Number(record.amountPaid) || 0));
+  return roundMoneyAmount(Number(record.amountPaid) || 0);
+}
+
+function salaryPayStatus(netDue: number, amountPaid: number, remaining: number) {
+  if (amountPaid > 0 && remaining <= 0) return 'paid';
+  if (amountPaid > 0) return 'partial';
+  if (netDue > 0) return 'pending';
+  return 'none';
 }
 
 /** Paie au mois = hors pointage (salaire fixe). */
@@ -887,6 +900,12 @@ function paymentInstant(value: unknown) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return new Date();
   const [year, month, day] = raw.split('-').map(Number);
   return new Date(year, month - 1, day, 12, 0, 0, 0);
+}
+
+function requiredPaymentDate(value: unknown) {
+  const raw = String(value || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+  return paymentInstant(raw);
 }
 
 async function recomputePayrollPaid(recordId: string, req: Parameters<typeof audit>[0]) {
@@ -997,7 +1016,6 @@ async function getSalaryRows(
     prisma.pointage.findMany({
       where: {
         workforceId: { in: workerIds },
-        validated: true,
         ...(chantierId ? { chantierId } : {}),
         ...(from || to
           ? {
@@ -1015,6 +1033,7 @@ async function getSalaryRows(
         periodYear: py,
         periodMonth: pm,
       },
+      include: { payments: { select: { amount: true } } },
     }),
   ]);
 
@@ -1022,31 +1041,12 @@ async function getSalaryRows(
     const worker = workers.find((row) => row.id === p.workforceId);
     return { ...p, bonus: resolvedOvertimeAmount(p, worker?.dailySalary || 0) };
   });
-  const [draftAdvances, payrollExtras] = await Promise.all([
-    prisma.pointage.findMany({
-      where: {
-        workforceId: { in: workerIds },
-        validated: false,
-        advance: { gt: 0 },
-        ...(chantierId ? { chantierId } : {}),
-        ...(from || to
-          ? {
-              date: {
-                ...(from ? { gte: from } : {}),
-                ...(to ? { lte: to } : {}),
-              },
-            }
-          : {}),
-      },
-      select: { workforceId: true, advance: true },
-    }),
-    listPayrollExtras({
-      workforceIds: workerIds,
-      ...(chantierId ? { chantierId } : {}),
-      from,
-      to,
-    }),
-  ]);
+  const payrollExtras = await listPayrollExtras({
+    workforceIds: workerIds,
+    ...(chantierId ? { chantierId } : {}),
+    from,
+    to,
+  });
   const byWorker = new Map<string, typeof pointages>();
   for (const p of pointages) {
     const list = byWorker.get(p.workforceId) || [];
@@ -1067,28 +1067,20 @@ async function getSalaryRows(
     const matched = chantierId
       ? records.filter((r) => r.chantierId === siteKey)
       : records;
-    let amountPaid = roundMoneyAmount(matched.reduce((s, r) => s + r.amountPaid, 0));
+    let amountPaid = roundMoneyAmount(matched.reduce((s, r) => s + payrollRecordPaid(r), 0));
     if (siteKey) {
       const globalPaid = roundMoneyAmount(
-        records.filter((r) => !String(r.chantierId || '')).reduce((s, r) => s + r.amountPaid, 0),
+        records.filter((r) => !String(r.chantierId || '')).reduce((s, r) => s + payrollRecordPaid(r), 0),
       );
       amountPaid = roundMoneyAmount(amountPaid + globalPaid);
     }
     const payroll = matched.find((r) => r.chantierId === siteKey) || matched[0];
-    const draftPaid = roundMoneyAmount(
-      draftAdvances.filter((row) => row.workforceId === w.id).reduce((sum, row) => sum + row.advance, 0),
-    );
     const extra = extraTotals(payrollExtras.filter((row) => row.workforceId === w.id));
-    const advances = roundMoneyAmount(computed.advances + draftPaid + extra.advances);
+    const advances = roundMoneyAmount(computed.advances + extra.advances);
     const bonuses = roundMoneyAmount(computed.bonuses + extra.bonuses);
     const netDue = Math.max(0, roundMoneyAmount(computed.brut + bonuses - advances));
     const remaining = Math.max(0, roundMoneyAmount(netDue - amountPaid));
-    let status = 'none';
-    if (netDue > 0) {
-      if (remaining <= 0) status = 'paid';
-      else if (amountPaid > 0) status = 'partial';
-      else status = 'pending';
-    }
+    const status = salaryPayStatus(netDue, amountPaid, remaining);
     return {
       id: w.id,
       firstName: w.firstName,
@@ -1120,6 +1112,12 @@ async function getSalaryRows(
         payrollId: payroll?.id ?? null,
       },
     };
+  }).filter((row) => {
+    if (row.salaryPeriod === 'mois') return true;
+    if (row.salary.pointageCount > 0) return true;
+    if (row.salary.amountPaid > 0) return true;
+    if (row.salary.advances > 0 || row.salary.bonuses > 0) return true;
+    return false;
   });
 }
 
@@ -1241,12 +1239,18 @@ router.post('/salaries/:workforceId/pay', async (req, res) => {
   const trancheKey = siteKey && trancheSpecified ? String(req.body.tranche || '').trim() : '';
   const periodStart = new Date(periodYear, periodMonth - 1, 1);
   const periodEnd = new Date(periodYear, periodMonth, 0, 23, 59, 59, 999);
+  const dateFromBody = String(req.body.dateFrom || '');
+  const dateToBody = String(req.body.dateTo || '');
+  const ranged = dateFromBody || dateToBody
+    ? parseDateRange(dateFromBody || undefined, dateToBody || undefined)
+    : { from: periodStart, to: periodEnd };
+  const from = ranged.from || periodStart;
+  const to = ranged.to || periodEnd;
 
   const rawPointages = await prisma.pointage.findMany({
     where: {
       workforceId,
-      validated: true,
-      date: { gte: periodStart, lte: periodEnd },
+      date: { gte: from, lte: to },
       ...(siteKey ? { chantierId: siteKey } : {}),
       ...(siteKey && trancheSpecified ? pointageTrancheMatch(trancheKey) : {}),
     },
@@ -1260,26 +1264,13 @@ router.post('/salaries/:workforceId/pay', async (req, res) => {
     workforceId,
     chantierId: siteKey || undefined,
     tranche: siteKey && trancheSpecified ? trancheKey : undefined,
-    from: periodStart,
-    to: periodEnd,
+    from,
+    to,
   });
   const extra = extraTotals(extras);
-  const draftAdvanceRows = await prisma.pointage.findMany({
-    where: {
-      workforceId,
-      validated: false,
-      advance: { gt: 0 },
-      date: { gte: periodStart, lte: periodEnd },
-      ...(siteKey ? { chantierId: siteKey } : {}),
-      ...(siteKey && trancheSpecified ? pointageTrancheMatch(trancheKey) : {}),
-    },
-    select: { advance: true },
-  });
   const bonuses = roundMoneyAmount(computed.bonuses + extra.bonuses);
-  const advances = roundMoneyAmount(
-    computed.advances + extra.advances + draftAdvanceRows.reduce((sum, row) => sum + row.advance, 0),
-  );
-  const netDue = Math.max(0, computed.brut + bonuses - advances);
+  const advances = roundMoneyAmount(computed.advances + extra.advances);
+  const netDue = Math.max(0, roundMoneyAmount(computed.brut + bonuses - advances));
 
   if (netDue <= 0) {
     return res.status(400).json({ message: 'Aucun salaire dû pour cette période' });
@@ -1287,22 +1278,23 @@ router.post('/salaries/:workforceId/pay', async (req, res) => {
 
   const periodRecords = await prisma.workforcePayrollRecord.findMany({
     where: { workforceId, periodYear, periodMonth },
+    include: { payments: { select: { amount: true } } },
   });
   const existing = periodRecords.find((r) => r.chantierId === siteKey && String(r.tranche || '') === trancheKey);
   const paidElsewhere = roundMoneyAmount(periodRecords
     .filter((r) => r.chantierId !== siteKey)
-    .reduce((s, r) => s + r.amountPaid, 0));
-  const prevPaid = roundMoneyAmount(existing?.amountPaid ?? 0);
-  const amountPaid = prevPaid + amount;
+    .reduce((s, r) => s + payrollRecordPaid(r), 0));
+  const prevPaid = payrollRecordPaid(existing || { amountPaid: 0, payments: [] });
+  const amountPaid = roundMoneyAmount(prevPaid + amount);
   const globalPaid = roundMoneyAmount(
-    periodRecords.filter((r) => !String(r.chantierId || '')).reduce((s, r) => s + r.amountPaid, 0),
+    periodRecords.filter((r) => !String(r.chantierId || '')).reduce((s, r) => s + payrollRecordPaid(r), 0),
   );
-  const cap = siteKey ? Math.max(0, netDue - globalPaid) : Math.max(0, netDue - paidElsewhere);
+  const cap = siteKey ? Math.max(0, roundMoneyAmount(netDue - globalPaid)) : Math.max(0, roundMoneyAmount(netDue - paidElsewhere));
   const paidOnSite = siteKey && !trancheSpecified
-    ? roundMoneyAmount(periodRecords.filter((r) => r.chantierId === siteKey).reduce((s, r) => s + r.amountPaid, 0))
+    ? roundMoneyAmount(periodRecords.filter((r) => r.chantierId === siteKey).reduce((s, r) => s + payrollRecordPaid(r), 0))
     : prevPaid;
   const paidForCap = siteKey && !trancheSpecified ? paidOnSite : prevPaid;
-  const nextForCap = paidForCap + amount;
+  const nextForCap = roundMoneyAmount(paidForCap + amount);
   if (nextForCap > cap + 0.01) {
     const left = Math.round(Math.max(0, cap - paidForCap) * 100) / 100;
     return res.status(400).json({
@@ -1311,9 +1303,9 @@ router.post('/salaries/:workforceId/pay', async (req, res) => {
   }
 
   const remaining = siteKey
-    ? Math.max(0, netDue - amountPaid)
-    : Math.max(0, netDue - amountPaid - paidElsewhere);
-  const status = remaining <= 0 ? 'paid' : 'partial';
+    ? Math.max(0, roundMoneyAmount(netDue - amountPaid))
+    : Math.max(0, roundMoneyAmount(netDue - amountPaid - paidElsewhere));
+  const status = salaryPayStatus(netDue, amountPaid, remaining);
   const reference = existing?.reference || (await nextReference('MO'));
 
   const record = await prisma.workforcePayrollRecord.upsert({
@@ -1388,6 +1380,137 @@ router.post('/salaries/:workforceId/pay', async (req, res) => {
   );
 
   res.json(record);
+});
+
+router.get('/salaries/:workforceId/payments', async (req, res) => {
+  const workforceId = String(req.params.workforceId);
+  const periodYear = Number(req.query.periodYear) || new Date().getFullYear();
+  const periodMonth = Number(req.query.periodMonth) || new Date().getMonth() + 1;
+  const chantierId = String(req.query.chantierId || '').trim();
+  const worker = await prisma.workforce.findUnique({ where: { id: workforceId }, select: { id: true } });
+  if (!worker) return res.status(404).json({ message: 'Ouvrier introuvable' });
+
+  const records = await prisma.workforcePayrollRecord.findMany({
+    where: {
+      workforceId,
+      periodYear,
+      periodMonth,
+      ...(chantierId ? { OR: [{ chantierId }, { chantierId: '' }] } : {}),
+    },
+    include: { payments: { orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }] } },
+    orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }],
+  });
+
+  const items = records.flatMap((record) => {
+    if (record.payments.length) {
+      return record.payments.map((payment) => ({
+        id: payment.id as string | null,
+        recordId: record.id,
+        amount: roundMoneyAmount(payment.amount),
+        paidAt: payment.paidAt as Date | null,
+        paymentMode: payment.paymentMode,
+        remark: payment.remark,
+        chantierId: record.chantierId || '',
+        tranche: record.tranche || '',
+        legacy: false,
+      }));
+    }
+    if (payrollRecordPaid(record) <= 0) return [];
+    return [{
+      id: null as string | null,
+      recordId: record.id,
+      amount: payrollRecordPaid(record),
+      paidAt: record.paidAt,
+      paymentMode: record.paymentMode,
+      remark: record.remark,
+      chantierId: record.chantierId || '',
+      tranche: record.tranche || '',
+      legacy: true,
+    }];
+  });
+
+  res.json({ items });
+});
+
+router.put('/salaries/payments/:payId', async (req, res) => {
+  const payId = String(req.params.payId);
+  const amount = roundMoneyAmount(Number(req.body.amount));
+  const paidAt = requiredPaymentDate(req.body.paidAt);
+  if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ message: 'Montant invalide' });
+  if (!paidAt) return res.status(400).json({ message: 'La date du paiement est obligatoire' });
+  const payment = await prisma.workforcePayrollPayment.findUnique({ where: { id: payId } });
+  if (!payment) return res.status(404).json({ message: 'Paiement introuvable' });
+  await prisma.workforcePayrollPayment.update({
+    where: { id: payId },
+    data: {
+      amount,
+      paidAt,
+      paymentMode: req.body.paymentMode != null ? String(req.body.paymentMode) : payment.paymentMode,
+      remark: req.body.remark !== undefined ? (req.body.remark ? String(req.body.remark) : null) : payment.remark,
+    },
+  });
+  const updated = await recomputePayrollPaid(payment.recordId, req);
+  await audit(req, 'modification', 'WorkforcePayrollPayment', payId, `${amount.toLocaleString('fr-MA')} MAD`);
+  res.json(updated);
+});
+
+router.delete('/salaries/payments/:payId', async (req, res) => {
+  const payId = String(req.params.payId);
+  const payment = await prisma.workforcePayrollPayment.findUnique({ where: { id: payId } });
+  if (!payment) return res.status(404).json({ message: 'Paiement introuvable' });
+  await prisma.workforcePayrollPayment.delete({ where: { id: payId } });
+  const updated = await recomputePayrollPaid(payment.recordId, req);
+  await audit(req, 'suppression', 'WorkforcePayrollPayment', payId, `${payment.amount.toLocaleString('fr-MA')} MAD`);
+  res.json(updated || { ok: true });
+});
+
+router.put('/salaries/records/:recordId', async (req, res) => {
+  const recordId = String(req.params.recordId);
+  const amount = roundMoneyAmount(Number(req.body.amount));
+  const paidAt = requiredPaymentDate(req.body.paidAt);
+  if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ message: 'Montant invalide' });
+  if (!paidAt) return res.status(400).json({ message: 'La date du paiement est obligatoire' });
+  const record = await prisma.workforcePayrollRecord.findUnique({ where: { id: recordId } });
+  if (!record) return res.status(404).json({ message: 'Paiement introuvable' });
+  const childCount = await prisma.workforcePayrollPayment.count({ where: { recordId } });
+  if (childCount > 0) return res.status(400).json({ message: 'Modifiez chaque paiement de l\'historique' });
+  const remaining = Math.max(0, roundMoneyAmount(record.netDue - amount));
+  const updated = await prisma.workforcePayrollRecord.update({
+    where: { id: recordId },
+    data: {
+      amountPaid: amount,
+      remaining,
+      status: salaryPayStatus(record.netDue, amount, remaining),
+      paymentMode: req.body.paymentMode != null ? String(req.body.paymentMode) : record.paymentMode,
+      paidAt,
+      remark: req.body.remark !== undefined ? (req.body.remark ? String(req.body.remark) : null) : record.remark,
+    },
+    include: { workforce: { select: { firstName: true, lastName: true, reference: true } } },
+  });
+  await syncWorkforcePayrollMovement(updated, req);
+  await audit(req, 'modification', 'WorkforcePayrollRecord', recordId, `${amount.toLocaleString('fr-MA')} MAD`);
+  res.json(updated);
+});
+
+router.delete('/salaries/records/:recordId', async (req, res) => {
+  const recordId = String(req.params.recordId);
+  const record = await prisma.workforcePayrollRecord.findUnique({ where: { id: recordId } });
+  if (!record) return res.status(404).json({ message: 'Paiement introuvable' });
+  const childCount = await prisma.workforcePayrollPayment.count({ where: { recordId } });
+  if (childCount > 0) return res.status(400).json({ message: 'Supprimez chaque paiement de l\'historique' });
+  const updated = await prisma.workforcePayrollRecord.update({
+    where: { id: recordId },
+    data: {
+      amountPaid: 0,
+      remaining: Math.max(0, record.netDue),
+      status: record.netDue > 0 ? 'pending' : 'pending',
+      paidAt: null,
+    },
+    include: { workforce: { select: { firstName: true, lastName: true, reference: true } } },
+  });
+  await syncWorkforcePayrollMovement(updated, req);
+  await audit(req, 'suppression', 'WorkforcePayrollRecord', recordId, `${record.amountPaid.toLocaleString('fr-MA')} MAD`);
+  res.json(updated);
 });
 
 router.put('/:id/payroll-payments/:payId', async (req, res) => {
@@ -1634,7 +1757,6 @@ router.get('/:id/payroll-lines', async (req, res) => {
     prisma.pointage.findMany({
       where: {
         chantierId,
-        validated: true,
         ...(from || to
           ? { date: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } }
           : {}),
@@ -1823,26 +1945,69 @@ router.get('/:id/payroll-lines', async (req, res) => {
     else if (row.kind === 'advance') bucket.advances += row.amount;
   }
 
+  const presentIds = new Set([...buckets.values()].map((b) => b.workforceId));
+  const paidMissingIds = [...new Set(
+    records
+      .filter((r) => payrollRecordPaid(r) > 0 && (r.chantierId === chantierId || !String(r.chantierId || '')))
+      .map((r) => r.workforceId)
+      .filter((id) => !presentIds.has(id)),
+  )];
+  if (paidMissingIds.length) {
+    const paidWorkers = await prisma.workforce.findMany({
+      where: { id: { in: paidMissingIds }, ...categoryWhere },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        category: true,
+        monthlySalary: true,
+        salaryPeriod: true,
+        contractType: true,
+      },
+    });
+    for (const w of paidWorkers) {
+      const monthly = isMonthlyWorkforce(w);
+      buckets.set(`${w.id}::`, {
+        workforceId: w.id,
+        firstName: w.firstName,
+        lastName: w.lastName,
+        category: w.category,
+        monthly,
+        tranche: '',
+        task: taskFor(w.id, '', w.category),
+        totalDays: 0,
+        advances: 0,
+        bonuses: 0,
+        brut: monthly ? roundSalaryAmount(Number(w.monthlySalary) || 0) : 0,
+        days: [],
+      });
+    }
+  }
+
   const lines = [...buckets.values()]
     .map((b) => {
-      const netDue = Math.round((b.brut + b.bonuses - b.advances) * 100) / 100;
+      const brutRound = b.monthly ? roundSalaryAmount(b.brut) : roundSalaryAmount(b.brut);
+      const bonusRound = roundMoneyAmount(b.bonuses);
+      const advanceRound = roundMoneyAmount(b.advances);
+      const dueRound = Math.max(0, roundMoneyAmount(brutRound + bonusRound - advanceRound));
       const own = records.filter((r) => r.workforceId === b.workforceId && r.chantierId === (b.monthly ? '' : chantierId));
       const record = own.find((r) => String(r.tranche || '') === (b.monthly ? '' : b.tranche));
-      const globalPaid = records
-        .filter((r) => r.workforceId === b.workforceId && !String(r.chantierId || ''))
-        .reduce((s, r) => s + r.amountPaid, 0);
-      const unallocated = own
-        .filter((r) => !String(r.tranche || ''))
-        .reduce((s, r) => s + r.amountPaid, 0) + (b.monthly ? 0 : globalPaid);
+      const workerPaid = roundMoneyAmount(records
+        .filter((r) => r.workforceId === b.workforceId && (b.monthly
+          ? !String(r.chantierId || '')
+          : r.chantierId === chantierId || !String(r.chantierId || '')))
+        .reduce((s, r) => s + payrollRecordPaid(r), 0));
       const workerDue = [...buckets.values()]
         .filter((row) => row.workforceId === b.workforceId)
-        .reduce((s, row) => s + Math.max(0, Math.round((row.brut + row.bonuses - row.advances) * 100) / 100), 0);
-      const lineDue = Math.max(0, netDue);
-      const share = workerDue > 0 ? unallocated * (lineDue / workerDue) : 0;
-      const paid = roundMoneyAmount((record && String(record.tranche || '') ? record.amountPaid : 0) + share);
-      const dueRound = roundMoneyAmount(netDue);
-      const remaining = Math.max(0, dueRound - paid);
-      const status = dueRound <= 0 ? 'none' : remaining <= 0 ? 'paid' : paid > 0 ? 'partial' : 'pending';
+        .reduce((s, row) => {
+          const brut = roundSalaryAmount(row.brut);
+          return s + Math.max(0, roundMoneyAmount(brut + roundMoneyAmount(row.bonuses) - roundMoneyAmount(row.advances)));
+        }, 0);
+      const paid = workerDue > 0
+        ? roundMoneyAmount(workerPaid * (dueRound / workerDue))
+        : (workerPaid > 0 ? workerPaid : 0);
+      const remaining = Math.max(0, roundMoneyAmount(dueRound - paid));
+      const status = salaryPayStatus(dueRound, paid, remaining);
       const ledger = (record?.payments || []).map((p) => ({
         id: p.id,
         recordId: record?.id,
@@ -1855,10 +2020,10 @@ router.get('/:id/payroll-lines', async (req, res) => {
       const payments = ledger.length
         ? ledger
         : own
-          .filter((r) => r.amountPaid > 0 && (!String(r.tranche || '') || String(r.tranche || '') === (b.monthly ? '' : b.tranche)))
+          .filter((r) => payrollRecordPaid(r) > 0 && (!String(r.tranche || '') || String(r.tranche || '') === (b.monthly ? '' : b.tranche)))
           .map((r) => ({
             recordId: r.id,
-            amount: roundMoneyAmount(r.amountPaid),
+            amount: payrollRecordPaid(r),
             paidAt: r.paidAt,
             paymentMode: r.paymentMode,
             tranche: r.tranche,
@@ -1875,9 +2040,9 @@ router.get('/:id/payroll-lines', async (req, res) => {
         tranche: b.tranche,
         task: b.task,
         totalDays: b.totalDays,
-        advances: roundMoneyAmount(b.advances),
-        bonuses: roundMoneyAmount(b.bonuses),
-        brut: roundSalaryAmount(b.brut),
+        advances: advanceRound,
+        bonuses: bonusRound,
+        brut: brutRound,
         netDue: dueRound,
         amountPaid: paid,
         remaining,
@@ -1929,7 +2094,6 @@ router.get('/salaries/:workforceId', async (req, res) => {
   const pointages = await prisma.pointage.findMany({
     where: {
       workforceId,
-      validated: true,
       ...(from || to
         ? {
             date: {
@@ -2235,9 +2399,10 @@ async function enterTodayPointage(chantierId: string, workforceId: string, tranc
     select: { id: true, isActive: true, dailySalary: true, salaryPeriod: true, contractType: true },
   });
   if (!worker?.isActive || isMonthlyWorkforce(worker)) return;
-  const assignment = await prisma.workforceAssignment.findFirst({ where: { chantierId, workforceId } });
   const today = todayPointageDate();
-  if (!assignment || !coversPointageDay(assignment, today)) return;
+  const assignments = await prisma.workforceAssignment.findMany({ where: { chantierId, workforceId } });
+  const assignment = assignments.find((row) => coversPointageDay(row, today));
+  if (!assignment) return;
 
   const dayEnd = new Date(today);
   dayEnd.setHours(23, 59, 59, 999);
@@ -2496,10 +2661,12 @@ router.post('/pointage/sessions/ensure', async (req, res) => {
   }
   const previousStart = previous ? new Date(previous.date) : null;
   if (previousStart) previousStart.setHours(0, 0, 0, 0);
+  const previousIds = new Set((previous?.lines || []).map((line) => line.workforceId));
   for (const row of active) {
-    // Une catégorie demandée (chauffeurs) doit entrer même si l'affectation
-    // a commencé avant le dernier pointage : elle n'était pas sur cette feuille.
-    if (!category && previousStart && row.startDate < previousStart) continue;
+    // Un ouvrier déjà présent au pointage précédent, puis retiré, ne revient pas tout seul.
+    // Un ouvrier transféré garde souvent une ancienne date d'affectation : il n'était pas
+    // sur la feuille précédente de ce chantier, donc il doit apparaître.
+    if (!category && previousStart && row.startDate < previousStart && previousIds.has(row.workforceId)) continue;
     pushLine(
       row.workforceId,
       storedDayRate(row.workforce.dailySalary),
@@ -2802,9 +2969,12 @@ router.get('/pointage/by-worker', async (req, res) => {
     ? await prisma.workforcePayrollRecord.findMany({
         where: {
           workforceId: { in: paidIds },
-          ...(chantierFilter ? { chantierId: chantierFilter } : {}),
-          ...(trancheFilter ? { tranche: trancheFilter } : {}),
+          AND: [
+            chantierFilter ? { OR: [{ chantierId: chantierFilter }, { chantierId: '' }] } : {},
+            trancheFilter ? { OR: [{ tranche: trancheFilter }, { tranche: '' }] } : {},
+          ],
         },
+        include: { payments: { orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }] } },
       })
     : [];
   const inPaidWindow = (year: number, month: number) => {
@@ -2818,15 +2988,36 @@ router.get('/pointage/by-worker', async (req, res) => {
   const items = [...map.values()]
     .map((e) => {
       const payments = paidRecords
-        .filter((r) => r.workforceId === e.workforce.id && r.amountPaid > 0 && inPaidWindow(r.periodYear, r.periodMonth))
-        .map((r) => ({
-          amount: r.amountPaid,
-          paidAt: r.paidAt,
-          paymentMode: r.paymentMode,
-          tranche: r.tranche || '',
-        }));
-      const amountPaid = payments.reduce((s, r) => s + r.amount, 0);
-      const due = Math.max(0, Math.round((e.brut + e.bonuses - e.advances) * 100) / 100);
+        .filter((r) => r.workforceId === e.workforce.id && payrollRecordPaid(r) > 0 && inPaidWindow(r.periodYear, r.periodMonth))
+        .flatMap((r) => {
+          if (r.payments.length) {
+            return r.payments.map((payment) => ({
+              id: payment.id,
+              recordId: r.id,
+              amount: roundMoneyAmount(payment.amount),
+              paidAt: payment.paidAt,
+              paymentMode: payment.paymentMode,
+              remark: payment.remark,
+              tranche: r.tranche || '',
+              legacy: false,
+            }));
+          }
+          return [{
+            id: null as string | null,
+            recordId: r.id,
+            amount: payrollRecordPaid(r),
+            paidAt: r.paidAt,
+            paymentMode: r.paymentMode,
+            remark: r.remark,
+            tranche: r.tranche || '',
+            legacy: true,
+          }];
+        });
+      const amountPaid = roundMoneyAmount(payments.reduce((s, r) => s + r.amount, 0));
+      const brut = roundSalaryAmount(e.brut);
+      const bonuses = roundMoneyAmount(e.bonuses);
+      const advances = roundMoneyAmount(e.advances);
+      const due = Math.max(0, roundMoneyAmount(brut + bonuses - advances));
       return {
         workforceId: e.workforce.id,
         workforce: {
@@ -2843,12 +3034,12 @@ router.get('/pointage/by-worker', async (req, res) => {
         lines: e.lines,
         validatedLines: e.validatedLines,
         totalDays: e.totalDays,
-        brut: e.brut,
-        bonuses: e.bonuses,
-        advances: e.advances,
+        brut,
+        bonuses,
+        advances,
         amountPaid,
         payments,
-        remaining: Math.max(0, due - amountPaid),
+        remaining: Math.max(0, roundMoneyAmount(due - amountPaid)),
         firstDate: e.firstDate,
         lastDate: e.lastDate,
       };
@@ -4292,18 +4483,22 @@ router.post('/:id/assign/:assignmentId/transfer', async (req, res) => {
       where: { workforceId: assignment.workforceId, chantierId: destId, NOT: { id: assignmentId } },
     });
 
+  if (destId !== chantierId) await leaveTodayPointage(chantierId, assignment.workforceId);
+  const arrival = destId !== chantierId
+    ? { startDate: todayPointageDate(), endDate: null, suspendedFrom: null, suspendedUntil: null }
+    : {};
   let updated;
   if (duplicate) {
     await releaseWorkerFromOtherSites(assignment.workforceId, destId);
     updated = await prisma.workforceAssignment.update({
       where: { id: duplicate.id },
-      data: { tranche: tranche ?? duplicate.tranche },
+      data: { tranche: tranche ?? duplicate.tranche, ...arrival },
       include: { workforce: true, chantier: { select: { id: true, name: true } } },
     });
   } else {
     updated = await prisma.workforceAssignment.update({
       where: { id: assignmentId },
-      data: { chantierId: destId, tranche },
+      data: { chantierId: destId, tranche, ...arrival },
       include: { workforce: true, chantier: { select: { id: true, name: true } } },
     });
     if (destId !== chantierId) {

@@ -6,7 +6,6 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Pencil, Trash2, History, Key, Printer, ShoppingCart, Truck, Plus, Mail, Phone, FileText, Hash, Calendar, MapPin, Building2, CreditCard, Info as InfoIcon, MessageCircle, Wallet, Scale } from 'lucide-react';
 import { BankAccountField } from '../components/BankAccountField';
 import { api, fetchChantierList, formatDate, formatDateTime, formatMad, openPrintUrl } from '../lib/api';
-import { recordPrint } from '../lib/printLog';
 import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { PURCHASE_PAYMENT_MODES } from '../lib/purchases';
 import { Btn, Card, Input, KpiCard, MacActionBtn, Modal, Select, TableWrap, Td, Th, PageBackLink } from '../components/ui';
@@ -429,7 +428,7 @@ export default function FournisseurDetailPage() {
               <p className="text-[11px] font-semibold uppercase tracking-wide text-gic-muted mb-2">{t('actions.generateDocument')}</p>
               <div className="flex flex-wrap gap-2">
                 {Object.entries(DOC_TYPE_LABEL_KEYS).map(([type, key]) => (
-                  <Btn key={type} variant="secondary" size="sm" icon={Printer} onClick={() => { openPrintUrl(`/achats/suppliers/${id}/print/${type}`); if (id) recordPrint(type, [{ entity: 'Supplier', id }]); }}>
+                  <Btn key={type} variant="secondary" size="sm" icon={Printer} onClick={() => { if (id) openPrintUrl(`/achats/suppliers/${id}/print/${type}`, { title: type, targets: [{ entity: 'Supplier', id }] }); }}>
                     {t(key)}
                   </Btn>
                 ))}
@@ -463,7 +462,7 @@ export default function FournisseurDetailPage() {
                       name={DOC_TYPE_LABEL_KEYS[d.docType] ? t(DOC_TYPE_LABEL_KEYS[d.docType]) : d.docType}
                       meta={d.reference || '—'}
                       date={d.createdAt}
-                      onOpen={() => { openPrintUrl(`/achats/suppliers/${id}/print/${d.docType}${d.purchaseId ? `?purchaseId=${d.purchaseId}` : ''}`); if (id) recordPrint(d.docType, [{ entity: 'Supplier', id }, ...(d.purchaseId ? [{ entity: 'Purchase', id: d.purchaseId }] : [])]); }}
+                      onOpen={() => { if (id) openPrintUrl(`/achats/suppliers/${id}/print/${d.docType}${d.purchaseId ? `?purchaseId=${d.purchaseId}` : ''}`, { title: d.docType, targets: [{ entity: 'Supplier', id }, ...(d.purchaseId ? [{ entity: 'Purchase', id: d.purchaseId }] : [])] }); }}
                     />
                   ))}
                 </div>
@@ -632,11 +631,12 @@ export default function FournisseurDetailPage() {
         label: t('supplierAccount.balance'),
         hint: lines(account?.balance?.length || 0),
         html: printTable(
-          [t('columns.date'), t('supplierAccount.operation'), t('columns.ref'), t('fields.quantity'), t('fields.unitPrice'), t('supplierAccount.debit'), t('supplierAccount.credit'), t('supplierAccount.solde')],
+          [t('columns.date'), t('supplierAccount.operation'), t('columns.ref'), t('columns.designation'), t('fields.quantity'), t('fields.unitPrice'), t('supplierAccount.debit'), t('supplierAccount.credit'), t('supplierAccount.solde')],
           balanceRows(account).map((row) => [
             when(row.date),
             row.kind === 'achat' ? t('supplierAccount.purchaseLine') : (paymentDesignation(row, t) || t('supplierAccount.paymentLine')),
             row.purchaseReference,
+            row.kind === 'paiement' ? (paymentDesignation(row, t) || '') : row.designation,
             row.kind === 'achat' ? figureText(row.lines, 'quantity') : '',
             row.kind === 'achat' ? figureText(row.lines, 'price') : '',
             row.debit ? formatMad(row.debit) : '',

@@ -10,6 +10,26 @@ import { roundSalaryAmount } from '../lib/salaryAmount.js';
 import { baseSalaryForPeriod, normalizeSalaryPeriod } from '../lib/staffSalaryPeriod.js';
 import { computeStaffNet } from '../lib/staffPrint.js';
 import { globalSearch } from '../lib/globalSearch.js';
+import { getWorkspaceId } from '../lib/workspace.js';
+import { randomUUID } from 'crypto';
+
+const PRINT_HTML_LIMIT = 8_000_000;
+
+async function ensurePrintSnapshotTables() {
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "PrintSnapshot" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "workspaceId" TEXT NOT NULL DEFAULT 'demo',
+    "title" TEXT NOT NULL,
+    "html" TEXT,
+    "sourcePath" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "PrintSnapshotLink" (
+    "auditLogId" TEXT NOT NULL PRIMARY KEY,
+    "snapshotId" TEXT NOT NULL,
+    "workspaceId" TEXT NOT NULL DEFAULT 'demo'
+  )`);
+}
 
 const router = Router();
 router.use(requireAuth);
@@ -44,14 +64,62 @@ router.get('/prints', async (req, res) => {
     }),
     prisma.auditLog.count({ where }),
   ]);
-  res.json({ items, total, page, limit, pages: Math.ceil(total / limit) || 1 });
+  await ensurePrintSnapshotTables();
+  const ids = items.map((item) => item.id);
+  const stored = ids.length
+    ? await prisma.$queryRawUnsafe<{ auditLogId: string }[]>(
+        `SELECT auditLogId FROM "PrintSnapshotLink" WHERE workspaceId = ? AND auditLogId IN (${ids.map(() => '?').join(',')})`,
+        getWorkspaceId(),
+        ...ids,
+      )
+    : [];
+  const storedIds = new Set(stored.map((row) => row.auditLogId));
+  res.json({
+    items: items.map((item) => ({ ...item, hasDocument: storedIds.has(item.id) })),
+    total,
+    page,
+    limit,
+    pages: Math.ceil(total / limit) || 1,
+  });
+});
+
+router.get('/prints/:id/document', async (req, res) => {
+  const log = await prisma.auditLog.findFirst({
+    where: { id: String(req.params.id), action: 'impression' },
+  });
+  if (!log) return res.status(404).json({ message: 'Impression introuvable' });
+  await ensurePrintSnapshotTables();
+  const rows = await prisma.$queryRawUnsafe<{ title: string; html: string | null; sourcePath: string | null }[]>(
+    `SELECT s.title, s.html, s.sourcePath
+     FROM "PrintSnapshotLink" l
+     JOIN "PrintSnapshot" s ON s.id = l.snapshotId
+     WHERE l.auditLogId = ? AND l.workspaceId = ?
+     LIMIT 1`,
+    log.id,
+    getWorkspaceId(),
+  );
+  const snapshot = rows[0];
+  if (!snapshot || (!snapshot.html && !snapshot.sourcePath)) {
+    return res.status(404).json({ message: 'Copie imprimée introuvable' });
+  }
+  res.json({
+    title: snapshot.title || log.details || 'Impression',
+    html: snapshot.html || '',
+    sourcePath: snapshot.sourcePath || '',
+    entity: log.entity,
+    entityId: log.entityId,
+  });
 });
 
 router.post('/prints', async (req, res) => {
   const title = String(req.body?.title || '').trim().slice(0, 180) || 'Impression';
   const targets = Array.isArray(req.body?.targets) ? req.body.targets : [];
+  const htmlRaw = typeof req.body?.html === 'string' ? req.body.html : '';
+  const html = htmlRaw.length > 0 && htmlRaw.length <= PRINT_HTML_LIMIT ? htmlRaw : '';
+  const sourcePath = String(req.body?.sourcePath || '').trim().slice(0, 400);
   const seen = new Set<string>();
-  let count = 0;
+  const logIds: string[] = [];
+  const userId = req.user?.id;
   for (const raw of targets.slice(0, 8)) {
     const entity = String(raw?.entity || '').trim();
     const id = String(raw?.id || '').trim();
@@ -59,10 +127,41 @@ router.post('/prints', async (req, res) => {
     const key = `${entity}:${id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    await audit(req, 'impression', entity, id, title);
-    count += 1;
+    const created = await prisma.auditLog.create({
+      data: {
+        userId,
+        action: 'impression',
+        entity,
+        entityId: id,
+        details: title,
+        ipAddress: req.ip,
+      },
+    });
+    logIds.push(created.id);
   }
-  if (!count) return res.status(400).json({ message: 'Impression sans cible' });
+  if (!logIds.length) return res.status(400).json({ message: 'Impression sans cible' });
+  if (html || sourcePath) {
+    await ensurePrintSnapshotTables();
+    const snapshotId = randomUUID();
+    const workspaceId = getWorkspaceId();
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO "PrintSnapshot" (id, workspaceId, title, html, sourcePath, createdAt) VALUES (?, ?, ?, ?, ?, ?)`,
+      snapshotId,
+      workspaceId,
+      title,
+      html || null,
+      sourcePath || null,
+      new Date().toISOString(),
+    );
+    for (const auditLogId of logIds) {
+      await prisma.$executeRawUnsafe(
+        `INSERT OR REPLACE INTO "PrintSnapshotLink" (auditLogId, snapshotId, workspaceId) VALUES (?, ?, ?)`,
+        auditLogId,
+        snapshotId,
+        workspaceId,
+      );
+    }
+  }
   res.json({ ok: true });
 });
 

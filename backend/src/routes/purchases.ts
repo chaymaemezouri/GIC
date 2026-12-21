@@ -395,31 +395,37 @@ router.get('/analytics', async (req, res) => {
 async function exportRows(req: Request) {
   const purchases = await prisma.purchase.findMany({
     where: buildPurchaseWhere(readFilters(req)),
-    include: { supplier: true, chantier: true },
+    include: { supplier: true, chantier: true, lines: { orderBy: { sortOrder: 'asc' } } },
     orderBy: { date: 'desc' },
   });
-  return purchases.map((p) => ({
-    Référence: p.reference,
-    Date: p.date.toISOString().slice(0, 10),
-    Type: p.purchaseType === 'outil' ? 'Outils' : p.purchaseType === 'materiel' ? 'Matériel' : p.purchaseType === 'engin' ? 'Engin' : 'Marchandises',
-    Désignation: p.designation,
-    Famille: p.family || '',
-    Fournisseur: p.supplier?.companyName || '',
-    Chantier: p.chantier?.name || '',
-    Tranche: p.tranche || '',
-    Demandeur: p.requester || '',
-    Responsable: p.responsible || '',
-    'Total HT': p.amountHT ?? 0,
-    'Total TVA': p.tvaAmount ?? 0,
-    'Total TTC': p.totalPrice,
-    Avances: p.advanceAmount,
-    Payé: p.paidAmount,
-    'Reste à payer': round2(Math.max(0, p.totalPrice - p.paidAmount)),
-    Statut: PURCHASE_STATUS_LABELS[p.status] || p.status,
-    Livraison: p.deliveryStatus,
-    Paiement: p.paymentStatus,
-    Facturé: p.invoiced ? 'Oui' : 'Non',
-  }));
+  return purchases.flatMap((p) => {
+    const lines = p.lines.length ? p.lines : [{ product: p.designation, family: p.family, quantity: p.quantity, unitPrice: p.unitPrice, unit: p.unit, amountHT: p.amountHT, tvaAmount: p.tvaAmount, amountTTC: p.totalPrice }];
+    return lines.map((line, index) => ({
+      Référence: p.reference,
+      Date: p.date.toISOString().slice(0, 10),
+      Type: p.purchaseType === 'outil' ? 'Outils' : p.purchaseType === 'materiel' ? 'Matériel' : p.purchaseType === 'engin' ? 'Engin' : 'Marchandises',
+      Désignation: line.product || p.designation,
+      Famille: line.family || p.family || '',
+      Quantité: line.quantity ?? '',
+      Unité: line.unit || '',
+      'Prix unitaire': line.unitPrice ?? '',
+      Fournisseur: p.supplier?.companyName || '',
+      Chantier: p.chantier?.name || '',
+      Tranche: p.tranche || '',
+      Demandeur: p.requester || '',
+      Responsable: p.responsible || '',
+      'Total HT': line.amountHT ?? 0,
+      'Total TVA': line.tvaAmount ?? 0,
+      'Total TTC': line.amountTTC ?? 0,
+      Avances: index === 0 ? p.advanceAmount : 0,
+      Payé: index === 0 ? p.paidAmount : 0,
+      'Reste à payer': index === 0 ? round2(Math.max(0, p.totalPrice - p.paidAmount)) : 0,
+      Statut: PURCHASE_STATUS_LABELS[p.status] || p.status,
+      Livraison: p.deliveryStatus,
+      Paiement: p.paymentStatus,
+      Facturé: p.invoiced ? 'Oui' : 'Non',
+    }));
+  });
 }
 
 router.get('/export/csv', async (req, res) => {
@@ -453,7 +459,7 @@ router.get('/', async (req, res) => {
       include: {
         supplier: true,
         chantier: true,
-        lines: { select: { quantity: true, unitPrice: true, unit: true }, orderBy: { sortOrder: 'asc' } },
+        lines: { select: { id: true, product: true, quantity: true, unitPrice: true, unit: true, amountTTC: true, amountHT: true }, orderBy: { sortOrder: 'asc' } },
         _count: { select: { lines: true, deliveries: true, payments: true } },
       },
       orderBy,

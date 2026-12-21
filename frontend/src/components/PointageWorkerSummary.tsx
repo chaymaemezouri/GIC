@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Banknote, CheckCircle, Clock, Lock, Printer, Save, Trash2, Users, Wallet } from 'lucide-react';
+import { Banknote, CheckCircle, Clock, Lock, Pencil, Printer, Save, Trash2, Users, Wallet } from 'lucide-react';
 import { BankAccountField } from './BankAccountField';
 import { api, formatDate, formatMad, type PaginatedResponse } from '../lib/api';
 import { escHtml } from '../lib/companyPrint';
@@ -34,7 +34,16 @@ type SummaryItem = {
   bonuses: number;
   advances: number;
   amountPaid?: number;
-  payments?: { amount: number; paidAt?: string | null; paymentMode?: string | null; tranche?: string }[];
+  payments?: {
+    id?: string | null;
+    recordId?: string;
+    amount: number;
+    paidAt?: string | null;
+    paymentMode?: string | null;
+    tranche?: string;
+    remark?: string | null;
+    legacy?: boolean;
+  }[];
   remaining: number;
   firstDate: string;
   lastDate: string;
@@ -130,6 +139,12 @@ export default function PointageWorkerSummary({
   const [payDate, setPayDate] = useState('');
   const [payRemark, setPayRemark] = useState('');
   const [paying, setPaying] = useState(false);
+  const [editPay, setEditPay] = useState<NonNullable<SummaryItem['payments']>[number] | null>(null);
+  const [editAmount, setEditAmount] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editMode, setEditMode] = useState('especes');
+  const [editRemark, setEditRemark] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
   const selection = useRowSelection<SummaryRow>();
   const lineSelection = useRowSelection<Line>();
 
@@ -158,15 +173,21 @@ export default function PointageWorkerSummary({
     setLoading(true);
     const qs = scopeQuery();
     if (validated) qs.set('validated', validated);
-    api<{ items: SummaryItem[]; totals: SummaryTotals }>(`/chantiers/pointage/by-worker?${qs}`)
+    return api<{ items: SummaryItem[]; totals: SummaryTotals }>(`/chantiers/pointage/by-worker?${qs}`)
       .then((r) => {
         setItems(r.items);
         setTotals(r.totals);
+        setSelected((current) => {
+          if (!current) return current;
+          return r.items.find((item) => item.workforceId === current.workforceId) || current;
+        });
+        return r.items;
       })
       .catch(async (err) => {
         setItems([]);
         setTotals(null);
         await appAlert(err instanceof Error ? err.message : t('common.error'));
+        return [] as SummaryItem[];
       })
       .finally(() => setLoading(false));
   }
@@ -247,9 +268,10 @@ export default function PointageWorkerSummary({
     return Math.max(0, Math.round((sum + bonus - advance) * 100) / 100);
   }
 
-  function payState(due: number, advance: number, paid = 0): 'paid' | 'partial' | 'pending' {
-    if (due <= 0) return 'paid';
-    if (advance > 0 || paid > 0) return 'partial';
+  function payState(due: number, advance: number, paid = 0): 'paid' | 'partial' | 'pending' | 'none' {
+    if (paid > 0 && due <= 0) return 'paid';
+    if (paid > 0 || advance > 0) return 'partial';
+    if (due <= 0) return 'none';
     return 'pending';
   }
 
@@ -276,14 +298,16 @@ export default function PointageWorkerSummary({
     const amount = Number(payAmount);
     if (!Number.isFinite(amount) || amount <= 0 || amount > due + 0.01) return;
     if (!payAccount) return;
-    const d = payDate ? new Date(`${payDate}T12:00:00`) : new Date();
+    const period = dateFrom ? new Date(`${dateFrom}T12:00:00`) : new Date();
     setPaying(true);
     try {
       await api(`/chantiers/salaries/${payTarget.workforceId}/pay`, {
         method: 'POST',
         body: JSON.stringify({
-          periodYear: d.getFullYear(),
-          periodMonth: d.getMonth() + 1,
+          periodYear: period.getFullYear(),
+          periodMonth: period.getMonth() + 1,
+          dateFrom,
+          dateTo,
           amount,
           paymentMode: payMode,
           cashAccountId: payAccount,
@@ -302,9 +326,72 @@ export default function PointageWorkerSummary({
     }
   }
 
-  function payStateLabel(state: 'paid' | 'partial' | 'pending') {
+  function localDateValue(value: string) {
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return String(value).slice(0, 10);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function openEditPayment(payment: NonNullable<SummaryItem['payments']>[number]) {
+    setEditPay(payment);
+    setEditAmount(String(payment.amount));
+    setEditDate(payment.paidAt ? localDateValue(payment.paidAt) : '');
+    setEditMode(payment.paymentMode || 'especes');
+    setEditRemark(payment.remark || '');
+  }
+
+  async function saveEditedPayment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editPay) return;
+    const amount = Number(editAmount);
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    if (!editDate) {
+      await appAlert('La date du paiement est obligatoire');
+      return;
+    }
+    setEditBusy(true);
+    try {
+      const body = JSON.stringify({
+        amount,
+        paidAt: editDate,
+        paymentMode: editMode,
+        remark: editRemark.trim() || null,
+      });
+      if (editPay.id) {
+        await api(`/chantiers/salaries/payments/${editPay.id}`, { method: 'PUT', body });
+      } else if (editPay.recordId) {
+        await api(`/chantiers/salaries/records/${editPay.recordId}`, { method: 'PUT', body });
+      }
+      setEditPay(null);
+      await load();
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('msg.paymentError'));
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  async function deletePayment(payment: NonNullable<SummaryItem['payments']>[number]) {
+    if (!(await appConfirm(t('siteOps.payDeleteEvent'), { danger: true, title: t('actions.deletePayment') }))) return;
+    setEditBusy(true);
+    try {
+      if (payment.id) {
+        await api(`/chantiers/salaries/payments/${payment.id}`, { method: 'DELETE' });
+      } else if (payment.recordId) {
+        await api(`/chantiers/salaries/records/${payment.recordId}`, { method: 'DELETE' });
+      }
+      await load();
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  function payStateLabel(state: 'paid' | 'partial' | 'pending' | 'none') {
     if (state === 'paid') return t('rental.paid');
     if (state === 'partial') return t('status.partial');
+    if (state === 'none') return t('status.nothingDue');
     return t('rental.toPay');
   }
 
@@ -607,7 +694,7 @@ export default function PointageWorkerSummary({
                   <Td mac>
                     {(() => {
                       const state = payState(Math.max(0, i.remaining), i.advances, i.amountPaid || 0);
-                      const chip = state === 'paid' ? 'mac-chip-green' : state === 'partial' ? 'mac-chip-orange' : 'mac-chip-blue';
+                      const chip = state === 'paid' ? 'mac-chip-green' : state === 'partial' ? 'mac-chip-orange' : state === 'none' ? 'mac-chip' : 'mac-chip-blue';
                       return <span className={`mac-chip ${chip}`}>{payStateLabel(state)}</span>;
                     })()}
                   </Td>
@@ -702,13 +789,21 @@ export default function PointageWorkerSummary({
                 <p className="mb-1 text-[12px] font-semibold">{t('columns.paid')}</p>
                 <ul className="space-y-1 text-[12px]">
                   {(selected?.payments || []).map((payment, index) => (
-                    <li key={`${payment.paidAt || ''}-${index}`} className="flex justify-between gap-3">
+                    <li key={payment.id || payment.recordId || `${payment.paidAt || ''}-${index}`} className="flex items-center justify-between gap-3">
                       <span>
                         {payment.tranche || t('msg.wholeSite')}
                         {payment.paidAt ? ` · ${formatDate(payment.paidAt)}` : ''}
                         {payment.paymentMode === 'virement' ? ` · ${t('fields.modeTransfer')}` : payment.paymentMode === 'cheque' ? ` · ${t('fields.modeCheck')}` : payment.paymentMode === 'versement' ? ` · ${t('fields.modeVersement')}` : payment.paymentMode ? ` · ${t('fields.modeCash')}` : ''}
                       </span>
-                      <span className="font-medium">{formatMad(payment.amount)}</span>
+                      <span className="flex items-center gap-2">
+                        <span className="font-medium">{formatMad(payment.amount)}</span>
+                        {(payment.id || payment.recordId) && (
+                          <span className="mac-actions">
+                            <MacActionBtn icon={Pencil} tone="blue" title={t('actions.editPayment')} onClick={() => openEditPayment(payment)} />
+                            <MacActionBtn icon={Trash2} tone="red" title={t('actions.deletePayment')} onClick={() => void deletePayment(payment)} />
+                          </span>
+                        )}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -786,7 +881,7 @@ export default function PointageWorkerSummary({
                           {(() => {
                             const due = amountDue(lineWage(l, e).sum, num(e.advance), overtimePay(num(e.bonus), lineWage(l, e).rate));
                             const state = payState(due, num(e.advance));
-                            const chip = state === 'paid' ? 'mac-chip-green' : state === 'partial' ? 'mac-chip-orange' : 'mac-chip-blue';
+                            const chip = state === 'paid' ? 'mac-chip-green' : state === 'partial' ? 'mac-chip-orange' : state === 'none' ? 'mac-chip' : 'mac-chip-blue';
                             return (
                               <>
                                 <span className={`mac-chip ${chip}`}>{payStateLabel(state)}</span>
@@ -891,6 +986,35 @@ export default function PointageWorkerSummary({
             </Select>
             <Textarea label={t('fields.remark')} value={payRemark} onChange={(e) => setPayRemark(e.target.value)} rows={2} />
             <p className="text-[11px] text-gic-muted">{t('msg.debitBalanceHint')}</p>
+          </form>
+        )}
+      </Modal>
+
+      <Modal
+        open={!!editPay}
+        title={t('actions.editPayment')}
+        onClose={() => setEditPay(null)}
+        footer={
+          <>
+            <Btn variant="secondary" onClick={() => setEditPay(null)}>{t('common.cancel')}</Btn>
+            <Btn form="edit-pointage-payment" type="submit" disabled={editBusy}>{editBusy ? t('common.inProgress') : t('common.save')}</Btn>
+          </>
+        }
+      >
+        {editPay && (
+          <form id="edit-pointage-payment" onSubmit={saveEditedPayment} className="space-y-3">
+            <Input label={t('fields.amountMad')} type="number" min="0" step="0.01" value={editAmount} onChange={(e) => setEditAmount(e.target.value)} required />
+            <div>
+              <p className="mb-1 text-[11px] font-medium text-gic-muted">{t('fields.paymentDate')}</p>
+              <MacDateInput value={editDate} onChange={setEditDate} placeholder={t('fields.paymentDate')} />
+            </div>
+            <Select label={t('fields.mode')} value={editMode} onChange={(e) => setEditMode(e.target.value)}>
+              <option value="especes">{t('fields.modeCash')}</option>
+              <option value="virement">{t('fields.modeTransfer')}</option>
+              <option value="cheque">{t('fields.modeCheck')}</option>
+              <option value="versement">{t('fields.modeVersement')}</option>
+            </Select>
+            <Textarea label={t('fields.remark')} value={editRemark} onChange={(e) => setEditRemark(e.target.value)} rows={2} />
           </form>
         )}
       </Modal>

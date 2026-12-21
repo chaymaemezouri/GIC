@@ -182,7 +182,7 @@ export function ChantierPaymentPanel({
     const rows = (data?.lines || []).filter((row) => {
       if (tranche && row.tranche !== tranche) return false;
       if (payFilter === 'a_payer') return restOf(row) > 0;
-      if (payFilter === 'paye') return restOf(row) <= 0.01 && dueOf(row) > 0;
+      if (payFilter === 'paye') return row.amountPaid > 0 && restOf(row) <= 0.01;
       if (payFilter === 'partiel') return restOf(row) > 0.01 && row.amountPaid > 0;
       return true;
     });
@@ -209,8 +209,9 @@ export function ChantierPaymentPanel({
   const single = payTargets.length === 1 ? payTargets[0] : null;
 
   function wageSum(row: PayLine) {
+    if (row.brut != null) return money(row.brut);
     if (!row.monthly && row.days?.length) return money(row.days.reduce((sum, day) => sum + day.days * day.rate, 0));
-    return money(row.brut ?? row.netDue);
+    return money(row.netDue);
   }
 
   function bonusSum(row: PayLine) {
@@ -219,11 +220,11 @@ export function ChantierPaymentPanel({
   }
 
   function dueOf(row: PayLine) {
-    return money(Math.max(0, wageSum(row) + bonusSum(row) - row.advances));
+    return money(row.netDue);
   }
 
   function restOf(row: PayLine) {
-    return money(Math.max(0, dueOf(row) - row.amountPaid));
+    return money(row.remaining);
   }
 
   function payMax(row: PayLine) {
@@ -240,10 +241,10 @@ export function ChantierPaymentPanel({
   }
 
   function lineStatus(row: PayLine) {
-    if (row.status === 'paid') return t('rental.paid');
-    if (row.status === 'partial') return t('status.partial');
-    if (row.status === 'pending') return t('rental.toPay');
-    return '—';
+    if (row.amountPaid > 0 && restOf(row) <= 0.01) return t('rental.paid');
+    if (row.status === 'partial' || row.amountPaid > 0) return t('status.partial');
+    if (row.status === 'pending' || dueOf(row) > 0) return t('rental.toPay');
+    return t('status.nothingDue');
   }
 
   function payHistory(row: PayLine): HistRow[] {
@@ -545,6 +546,8 @@ export function ChantierPaymentPanel({
             paymentMode: payMode,
             cashAccountId: payAccount,
             paidAt: payDate,
+            dateFrom,
+            dateTo,
             remark: payRemark.trim() || undefined,
             ...(row.monthly ? {} : { chantierId, tranche: row.tranche }),
           }),
@@ -635,7 +638,7 @@ export function ChantierPaymentPanel({
                 <Td mac>{formatMad(row.amountPaid)}</Td>
                 <Td mac className="font-medium">{restOf(row) > 0 ? formatMad(restOf(row)) : '—'}</Td>
                 <Td mac>
-                  <span className={`mac-chip ${row.status === 'paid' ? 'mac-chip-green' : row.status === 'partial' ? 'mac-chip-orange' : 'mac-chip-blue'}`}>
+                  <span className={`mac-chip ${row.amountPaid > 0 && restOf(row) <= 0.01 ? 'mac-chip-green' : row.amountPaid > 0 ? 'mac-chip-orange' : 'mac-chip-blue'}`}>
                     {lineStatus(row)}
                   </span>
                   {row.paidAt && (
@@ -703,8 +706,8 @@ export function ChantierPaymentPanel({
                 <p className="text-[12px]"><span className="text-gic-muted">{t('siteOps.payPlace')} : </span>{placeOf(detail)}</p>
                 <p className="text-[12px]"><span className="text-gic-muted">{t('siteOps.payTask')} : </span>{detail.task || detail.category || '—'}</p>
               </div>
-              <span className={`mac-chip ${restOf(detail) <= 0.01 && dueOf(detail) > 0 ? 'mac-chip-green' : detail.amountPaid > 0 || detail.advances > 0 ? 'mac-chip-orange' : 'mac-chip-blue'}`}>
-                {restOf(detail) <= 0.01 && dueOf(detail) > 0 ? t('rental.paid') : detail.amountPaid > 0 || detail.advances > 0 ? t('status.partial') : t('rental.toPay')}
+              <span className={`mac-chip ${detail.amountPaid > 0 && restOf(detail) <= 0.01 ? 'mac-chip-green' : detail.amountPaid > 0 || detail.advances > 0 ? 'mac-chip-orange' : 'mac-chip-blue'}`}>
+                {detail.amountPaid > 0 && restOf(detail) <= 0.01 ? t('rental.paid') : detail.amountPaid > 0 || detail.advances > 0 ? t('status.partial') : dueOf(detail) > 0 ? t('rental.toPay') : t('status.nothingDue')}
               </span>
             </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">

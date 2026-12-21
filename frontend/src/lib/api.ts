@@ -288,17 +288,19 @@ export function downloadPdf(path: string, filename: string) {
   downloadCsv(path, filename);
 }
 
-export function openPrintUrl(path: string) {
+export function openPrintUrl(path: string, record?: { title: string; targets: { entity: string; id: string }[] }) {
   const token = getToken();
   fetch(`/api${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
     .then((r) => r.text())
     .then((html) => {
-      const w = window.open('', '_blank');
-      if (!w) return;
-      w.document.write(html);
-      w.document.close();
-      w.focus();
-      w.print();
+      void import('./companyPrint').then(({ openStoredPrint }) => {
+        openStoredPrint(html, true);
+      });
+      if (record?.targets.length) {
+        void import('./printLog').then(({ recordPrint }) => {
+          recordPrint(record.title, record.targets, { html, sourcePath: path });
+        });
+      }
     });
 }
 

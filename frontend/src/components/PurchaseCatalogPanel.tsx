@@ -153,6 +153,7 @@ export default function PurchaseCatalogPanel({
           <div className="mac-filters-toolbar flex-wrap">
             <MacSearch value={q} onChange={setQ} placeholder={t('purchase.list.catalogSearch')} />
             <MacSelect
+              searchable
               value={familyFilter}
               onChange={setFamilyFilter}
               options={[{ value: '', label: t('purchase.list.allFamilies') }, ...families.map((family) => ({ value: family.id, label: family.name }))]}
@@ -164,69 +165,69 @@ export default function PurchaseCatalogPanel({
         </div>
       </div>
 
-      <div className="grid lg:grid-cols-2 gap-4">
-        <Card padding={false}>
-          {loading ? <p className="p-6 text-[12px] text-gic-muted">{t('common.loading')}</p> : shownFamilies.length === 0 ? (
-            <EmptyState title={t('msg.emptyFamiliesHint')} />
-          ) : (
-            <TableWrap mac>
-              <thead>
-                <tr>
-                  <Th mac>{t('fields.family')}</Th>
-                  <Th mac>{t('create.product')}</Th>
-                  <Th mac className="w-24">{t('common.actions')}</Th>
+      <Card padding={false} className="mb-4">
+        {loading ? <p className="p-6 text-[12px] text-gic-muted text-center">{t('common.loading')}</p> : shownFamilies.length === 0 ? (
+          <EmptyState title={t('msg.emptyFamiliesHint')} />
+        ) : (
+          <TableWrap mac>
+            <thead>
+              <tr>
+                <Th mac className="mac-th-lead">{t('fields.family')}</Th>
+                <Th mac className="mac-th-num">{t('purchase.list.productCount')}</Th>
+                <Th mac className="mac-th-actions" aria-label={t('common.actions')} />
+              </tr>
+            </thead>
+            <tbody>
+              {shownFamilies.map((family) => (
+                <tr key={family.id} className={`cursor-pointer${familyFilter === family.id ? ' bg-[#f3f7fd]' : ''}`} onClick={() => setFamilyFilter(family.id)}>
+                  <Td mac className="mac-td-lead">
+                    <span className="mac-table-ref font-medium">{family.name}</span>
+                  </Td>
+                  <Td mac className="mac-td-num">{family.designations?.length || 0}</Td>
+                  <Td mac className="mac-td-actions" onClick={(e) => e.stopPropagation()}>
+                    <div className="mac-actions">
+                      <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => openFamily(family)} />
+                      <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => removeFamily(family)} />
+                    </div>
+                  </Td>
                 </tr>
-              </thead>
-              <tbody>
-                {shownFamilies.map((family) => (
-                  <tr key={family.id} className={familyFilter === family.id ? 'bg-[#f3f7fd]' : ''}>
-                    <Td mac>
-                      <button type="button" className="font-medium text-left" onClick={() => setFamilyFilter(family.id)}>{family.name}</button>
-                    </Td>
-                    <Td mac>{family.designations?.length || 0}</Td>
-                    <Td mac>
-                      <div className="flex gap-1">
-                        <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => openFamily(family)} />
-                        <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => removeFamily(family)} />
-                      </div>
-                    </Td>
-                  </tr>
-                ))}
-              </tbody>
-            </TableWrap>
-          )}
-        </Card>
+              ))}
+            </tbody>
+          </TableWrap>
+        )}
+      </Card>
 
-        <Card padding={false}>
-          {shownProducts.length === 0 ? (
-            <EmptyState title={t('purchase.list.emptyProducts')} />
-          ) : (
-            <TableWrap mac>
-              <thead>
-                <tr>
-                  <Th mac>{t('create.product')}</Th>
-                  <Th mac>{t('fields.family')}</Th>
-                  <Th mac className="w-24">{t('common.actions')}</Th>
+      <Card padding={false}>
+        {shownProducts.length === 0 ? (
+          <EmptyState title={t('purchase.list.emptyProducts')} />
+        ) : (
+          <TableWrap mac>
+            <thead>
+              <tr>
+                <Th mac className="mac-th-lead">{t('create.product')}</Th>
+                <Th mac>{t('fields.family')}</Th>
+                <Th mac className="mac-th-actions" aria-label={t('common.actions')} />
+              </tr>
+            </thead>
+            <tbody>
+              {shownProducts.map((product) => (
+                <tr key={product.id}>
+                  <Td mac className="mac-td-lead">
+                    <span className="mac-table-ref font-medium">{product.label}</span>
+                  </Td>
+                  <Td mac className="mac-table-muted">{product.familyName}</Td>
+                  <Td mac className="mac-td-actions">
+                    <div className="mac-actions">
+                      <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => openProduct(product)} />
+                      <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => removeProduct(product.id, product.label)} />
+                    </div>
+                  </Td>
                 </tr>
-              </thead>
-              <tbody>
-                {shownProducts.map((product) => (
-                  <tr key={product.id}>
-                    <Td mac>{product.label}</Td>
-                    <Td mac>{product.familyName}</Td>
-                    <Td mac>
-                      <div className="flex gap-1">
-                        <MacActionBtn icon={Pencil} tone="orange" title={t('common.edit')} onClick={() => openProduct(product)} />
-                        <MacActionBtn icon={Trash2} tone="red" title={t('common.delete')} onClick={() => removeProduct(product.id, product.label)} />
-                      </div>
-                    </Td>
-                  </tr>
-                ))}
-              </tbody>
-            </TableWrap>
-          )}
-        </Card>
-      </div>
+              ))}
+            </tbody>
+          </TableWrap>
+        )}
+      </Card>
 
       <Modal
         open={!!draft}

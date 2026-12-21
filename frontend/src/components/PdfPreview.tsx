@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import { getDocument, GlobalWorkerOptions, type PDFDocumentLoadingTask } from 'pdfjs-dist';
 import { Download, Printer, X } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
-import { printAccountLabel } from '../lib/printAccount';
+import { openStoredPrint } from '../lib/companyPrint';
+import { printStampParts } from '../lib/printAccount';
 import { recordPrint, type PrintTarget } from '../lib/printLog';
 
 GlobalWorkerOptions.workerSrc = `${import.meta.env.BASE_URL}pdfjs/pdf.worker.min.js`;
@@ -75,23 +76,21 @@ function escStamp(value: unknown) {
 }
 
 function stampMarkup() {
-  const now = new Date();
-  const date = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(now);
-  const time = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(now);
-  return `<span>Compte : ${escStamp(printAccountLabel())}</span><span>Date : ${escStamp(date)}</span><span>Heure : ${escStamp(time)}</span>`;
+  const stamp = printStampParts();
+  return `<span>${escStamp(stamp.name)}</span><span>${escStamp(stamp.date)}</span><span>${escStamp(stamp.time)}</span>`;
 }
 
 const STAMP_STYLE = `
-  @page{size:A4;margin:12mm 12mm 18mm}
-  body{margin:0;color:#1d1d1f;font:12px/1.45 "Segoe UI",Arial,sans-serif}
+  @page{size:A4;margin:10mm 10mm 12mm}
+  body{margin:0;padding-bottom:8mm;color:#1d1d1f;font:12px/1.45 "Segoe UI",Arial,sans-serif}
   .toolbar{display:flex;gap:8px;margin:0 0 12px}
   .toolbar button{border:1px solid #d9d9de;background:#fff;border-radius:7px;padding:7px 12px;cursor:pointer}
   .sheet{display:flex;align-items:center;justify-content:center;break-after:page;page-break-after:always}
   .sheet:last-of-type{break-after:auto;page-break-after:auto}
-  img.page,img.file{display:block;width:auto;height:auto;max-width:100%;max-height:255mm;margin:0 auto;background:#fff;object-fit:contain}
+  img.page,img.file{display:block;width:auto;height:auto;max-width:100%;max-height:248mm;margin:0 auto;background:#fff;object-fit:contain}
   table{width:100%;border-collapse:collapse;font-size:11px}
   td{border:1px solid #e8e8ec;padding:4px 6px;vertical-align:top}
-  .stamp{position:fixed;right:0;bottom:0;left:0;display:flex;justify-content:space-between;gap:12px;margin:0;padding:4px 0 0;border-top:1px solid #d9d9de;background:#fff;color:#666;font-size:9px;line-height:1.4}
+  .stamp{position:fixed;right:0;bottom:0;left:0;height:6mm;display:flex;justify-content:flex-end;gap:8px;margin:0;padding:1.2mm 0 0;border-top:0.4pt solid #d9d9de;background:#fff;color:#666;font-size:8px;line-height:1.15;white-space:nowrap}
   @media print{.toolbar{display:none}}`;
 
 function stampedShell(title: string, body: string) {
@@ -121,13 +120,7 @@ function openStamped(title: string, body: string, downloadName?: string) {
     saveHtml(downloadName, html);
     return;
   }
-  const win = window.open('', '_blank');
-  if (!win) return;
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
-  win.focus();
-  win.print();
+  openStoredPrint(html, true);
 }
 
 async function pdfPageImages(src: string) {
@@ -230,10 +223,11 @@ export function printOriginalFile(src: string, target?: PrintTarget, title?: str
   const path = (previewFilePath(src) || uploadPathname(src) || src).split('?')[0];
   const label = title || shownName(path);
   const logged = target?.entity && target.id ? [target] : [filePrintTarget(path)];
-  const remember = () => recordPrint(label, logged);
+  const remember = (html?: string) => recordPrint(label, logged, { html, sourcePath: path });
   void stampedBody(path).then((body) => {
+    const html = stampedShell(label, body);
     openStamped(label, body);
-    remember();
+    remember(html);
   }).catch(() => {
     remember();
     window.dispatchEvent(new CustomEvent(EVENT, { detail: { src: path, print: true, title: label, target } }));

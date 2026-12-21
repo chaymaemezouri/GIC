@@ -1,17 +1,17 @@
 import { escHtml } from '../lib/companyPrint';
-import { appAlert } from '../lib/dialog';
+import { appAlert, appConfirm } from '../lib/dialog';
 import { fetchAllRows, printRows, type PrintColumn } from '../lib/listPrint';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Download, Printer, Eye, Wallet, Users, Clock, Banknote,
-  SlidersHorizontal, Check, ArrowUp, ArrowDown,
+  SlidersHorizontal, Check, ArrowUp, ArrowDown, Pencil, Trash2,
 } from 'lucide-react';
 import { BankAccountField } from '../components/BankAccountField';
 import { api, downloadCsv, fetchChantierList, formatDate, formatMad, type PaginatedResponse } from '../lib/api';
 import {
   Btn, Card, EmptyState, Input, KpiCard, MacActionBtn, MacDateInput, MacSearch, MacSelect,
-  Modal, PageHeader, Pagination, Select, StatusPill, TableWrap, Tabs, Td, Th,
+  Modal, PageHeader, Pagination, Select, StatusPill, TableWrap, Tabs, Td, Textarea, Th,
 } from '../components/ui';
 import { SelectAllTh, SelectTd, SelectionBar } from '../components/RowSelection';
 import { useRowSelection } from '../hooks/useRowSelection';
@@ -71,9 +71,25 @@ const PAGE_SIZE = 20;
 
 type PayFilter = '' | 'a_payer' | 'paye' | 'partiel';
 
+type SalaryPayment = {
+  id: string | null;
+  recordId: string;
+  amount: number;
+  paidAt?: string | null;
+  paymentMode?: string | null;
+  remark?: string | null;
+  legacy?: boolean;
+};
+
 function monthStartISO() {
   const d = new Date();
   return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
+}
+
+function localDateValue(value: string) {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value).slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 function formatMadCompact(n: number | null | undefined) {
@@ -139,6 +155,15 @@ export default function SalairesPage({
   const [payError, setPayError] = useState('');
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkLines, setBulkLines] = useState<{ id: string; name: string; max: number; amount: string }[]>([]);
+  const [historyRow, setHistoryRow] = useState<SalaryRow | null>(null);
+  const [historyItems, setHistoryItems] = useState<SalaryPayment[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [editPay, setEditPay] = useState<SalaryPayment | null>(null);
+  const [editAmount, setEditAmount] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editMode, setEditMode] = useState('especes');
+  const [editRemark, setEditRemark] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
   const selection = useRowSelection<SalaryRow>();
 
   function buildQuery(pageNum = page, overrides?: {
@@ -303,6 +328,8 @@ export default function SalairesPage({
             amount: Number(line.amount),
             paymentMode: payMode,
             cashAccountId: payAccount,
+            dateFrom,
+            dateTo,
             ...((lockChantierId || chantierFilter) ? { chantierId: lockChantierId || chantierFilter } : {}),
           }),
         });
@@ -340,6 +367,8 @@ export default function SalairesPage({
           amount,
           paymentMode: payMode,
           cashAccountId: payAccount,
+          dateFrom,
+          dateTo,
           ...((lockChantierId || chantierFilter) ? { chantierId: lockChantierId || chantierFilter } : {}),
         }),
       });
@@ -350,6 +379,91 @@ export default function SalairesPage({
       setPayError(err instanceof Error ? err.message : t('msg.paymentError'));
     } finally {
       setPayLoading(false);
+    }
+  }
+
+  function paymentPeriod() {
+    const d = new Date(dateFrom);
+    return { periodYear: d.getFullYear(), periodMonth: d.getMonth() + 1 };
+  }
+
+  async function openHistory(row: SalaryRow) {
+    setHistoryRow(row);
+    setHistoryLoading(true);
+    try {
+      const { periodYear, periodMonth } = paymentPeriod();
+      const qs = new URLSearchParams({
+        periodYear: String(periodYear),
+        periodMonth: String(periodMonth),
+      });
+      const site = lockChantierId || chantierFilter;
+      if (site) qs.set('chantierId', site);
+      const res = await api<{ items: SalaryPayment[] }>(`/chantiers/salaries/${row.id}/payments?${qs}`);
+      setHistoryItems(res.items || []);
+    } catch (err) {
+      setHistoryItems([]);
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  function openEditPayment(payment: SalaryPayment) {
+    setEditPay(payment);
+    setEditAmount(String(payment.amount));
+    setEditDate(payment.paidAt ? localDateValue(payment.paidAt) : '');
+    setEditMode(payment.paymentMode || 'especes');
+    setEditRemark(payment.remark || '');
+  }
+
+  async function saveEditedPayment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editPay || !historyRow) return;
+    const amount = Number(editAmount);
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    if (!editDate) {
+      await appAlert('La date du paiement est obligatoire');
+      return;
+    }
+    setEditBusy(true);
+    try {
+      const body = JSON.stringify({
+        amount,
+        paidAt: editDate,
+        paymentMode: editMode,
+        remark: editRemark.trim() || null,
+      });
+      if (editPay.id) {
+        await api(`/chantiers/salaries/payments/${editPay.id}`, { method: 'PUT', body });
+      } else {
+        await api(`/chantiers/salaries/records/${editPay.recordId}`, { method: 'PUT', body });
+      }
+      setEditPay(null);
+      await openHistory(historyRow);
+      load(page);
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('msg.paymentError'));
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  async function deletePayment(payment: SalaryPayment) {
+    if (!historyRow) return;
+    if (!(await appConfirm(t('siteOps.payDeleteEvent'), { danger: true, title: t('actions.deletePayment') }))) return;
+    setEditBusy(true);
+    try {
+      if (payment.id) {
+        await api(`/chantiers/salaries/payments/${payment.id}`, { method: 'DELETE' });
+      } else {
+        await api(`/chantiers/salaries/records/${payment.recordId}`, { method: 'DELETE' });
+      }
+      await openHistory(historyRow);
+      load(page);
+    } catch (err) {
+      await appAlert(err instanceof Error ? err.message : t('common.error'));
+    } finally {
+      setEditBusy(false);
     }
   }
 
@@ -743,6 +857,14 @@ export default function SalairesPage({
                           {t('actions.pay')}
                         </Btn>
                       )}
+                      {r.salary.amountPaid > 0 && (
+                        <MacActionBtn
+                          icon={Pencil}
+                          tone="blue"
+                          title={t('actions.editPayment')}
+                          onClick={(e) => { e.stopPropagation(); void openHistory(r); }}
+                        />
+                      )}
                       <MacActionBtn
                         icon={Eye}
                         tone="blue"
@@ -851,6 +973,71 @@ export default function SalairesPage({
           <p className="text-[11px] text-gic-muted">{t('msg.debitBalanceHint')}</p>
           {payError && <p className="text-[12px] text-gic-coral">{payError}</p>}
         </form>
+      </Modal>
+
+      <Modal
+        open={!!historyRow}
+        title={t('detail.paymentHistory')}
+        onClose={() => { if (!editBusy) { setHistoryRow(null); setEditPay(null); } }}
+        footer={<Btn variant="secondary" onClick={() => { setHistoryRow(null); setEditPay(null); }}>{t('common.close')}</Btn>}
+      >
+        {historyRow && (
+          <div className="space-y-3">
+            <p className="text-[12px] font-medium">{historyRow.firstName} {historyRow.lastName}</p>
+            {historyLoading ? (
+              <p className="text-[12px] text-gic-muted">{t('common.loading')}</p>
+            ) : historyItems.length === 0 ? (
+              <p className="text-[12px] text-gic-muted">{t('msg.noAdvanceYet')}</p>
+            ) : (
+              <ul className="space-y-2">
+                {historyItems.map((payment) => (
+                  <li key={payment.id || payment.recordId} className="flex items-center justify-between gap-2 rounded-lg border border-gic-border px-3 py-2">
+                    <div>
+                      <p className="text-[12px] font-medium">{formatMad(payment.amount)}</p>
+                      <p className="text-[11px] text-gic-muted">
+                        {payment.paidAt ? formatDate(payment.paidAt) : '—'}
+                        {payment.paymentMode ? ` · ${payment.paymentMode}` : ''}
+                      </p>
+                    </div>
+                    <div className="mac-actions">
+                      <MacActionBtn icon={Pencil} tone="blue" title={t('actions.editPayment')} onClick={() => openEditPayment(payment)} />
+                      <MacActionBtn icon={Trash2} tone="red" title={t('actions.deletePayment')} onClick={() => void deletePayment(payment)} />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={!!editPay}
+        title={t('actions.editPayment')}
+        onClose={() => setEditPay(null)}
+        footer={
+          <>
+            <Btn variant="secondary" onClick={() => setEditPay(null)}>{t('common.cancel')}</Btn>
+            <Btn form="edit-mo-payment" type="submit" disabled={editBusy}>{editBusy ? t('common.inProgress') : t('common.save')}</Btn>
+          </>
+        }
+      >
+        {editPay && (
+          <form id="edit-mo-payment" onSubmit={saveEditedPayment} className="space-y-3">
+            <Input label={t('fields.amountMad')} type="number" min="0" step="0.01" value={editAmount} onChange={(e) => setEditAmount(e.target.value)} required />
+            <div>
+              <p className="mb-1 text-[11px] font-medium text-gic-muted">{t('fields.paymentDate')}</p>
+              <MacDateInput value={editDate} onChange={setEditDate} placeholder={t('fields.paymentDate')} />
+            </div>
+            <Select label={t('fields.mode')} value={editMode} onChange={(e) => setEditMode(e.target.value)}>
+              <option value="especes">{t('fields.modeCash')}</option>
+              <option value="virement">{t('fields.modeTransfer')}</option>
+              <option value="cheque">{t('fields.modeCheck')}</option>
+              <option value="versement">{t('fields.modeVersement')}</option>
+            </Select>
+            <Textarea label={t('fields.remark')} value={editRemark} onChange={(e) => setEditRemark(e.target.value)} rows={2} />
+          </form>
+        )}
       </Modal>
     </div>
   );

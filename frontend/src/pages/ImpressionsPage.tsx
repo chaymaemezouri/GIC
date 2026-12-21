@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { Eye, Printer } from 'lucide-react';
 import { api, formatDateTime, type PaginatedResponse } from '../lib/api';
-import { auditEntityLabel, auditEntityLink } from '../lib/auditDisplay';
+import { auditEntityLabel } from '../lib/auditDisplay';
 import { appAlert } from '../lib/dialog';
-import { canReprintPrint, reprintRecorded } from '../lib/reprintPrint';
+import { openRecordedPrint } from '../lib/reprintPrint';
 import { useI18n } from '../i18n/I18nContext';
 import {
   EmptyState, MacActionBtn, MacSearch, PageHeader, Pagination, TableWrap, Td, Th,
@@ -28,7 +27,6 @@ function accountName(user?: PrintLog['user']) {
 
 export default function ImpressionsPage() {
   const { t } = useI18n();
-  const navigate = useNavigate();
   const [draft, setDraft] = useState('');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
@@ -60,12 +58,14 @@ export default function ImpressionsPage() {
     return () => window.removeEventListener('gic-print-recorded', onPrinted);
   }, [load, page, q]);
 
-  async function reprint(row: PrintLog) {
-    if (!row.entityId) return;
+  async function openPrint(row: PrintLog, mode: 'view' | 'print') {
+    const preview = window.open('', '_blank');
+    preview?.document.write('<p style="font:13px Segoe UI,sans-serif;padding:24px">Préparation du document…</p>');
     setBusyId(row.id);
     try {
-      await reprintRecorded(row.entity, row.entityId, row.details);
+      await openRecordedPrint(row.id, row.entity, row.entityId, row.details, mode, preview);
     } catch (err) {
+      preview?.close();
       await appAlert(err instanceof Error ? err.message : t('common.error'));
     } finally {
       setBusyId('');
@@ -105,10 +105,7 @@ export default function ImpressionsPage() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => {
-              const link = auditEntityLink(row.entity, row.entityId);
-              const reprintable = canReprintPrint(row.entity, row.entityId, row.details);
-              return (
+            {rows.map((row) => (
                 <tr key={row.id}>
                   <Td mac className="text-[11px] whitespace-nowrap">{formatDateTime(row.createdAt)}</Td>
                   <Td mac className="text-[11px]">
@@ -121,28 +118,24 @@ export default function ImpressionsPage() {
                   <Td mac className="text-[11px] text-gic-muted">{auditEntityLabel(row.entity)}</Td>
                   <Td mac className="text-right">
                     <span className="inline-flex justify-end gap-1">
-                      {link && (
-                        <MacActionBtn
-                          icon={Eye}
-                          tone="blue"
-                          title={t('msg.printView')}
-                          onClick={() => navigate(link)}
-                        />
-                      )}
-                      {reprintable && (
-                        <MacActionBtn
-                          icon={Printer}
-                          tone="gray"
-                          title={t('msg.printReprint')}
-                          disabled={busyId === row.id}
-                          onClick={() => { void reprint(row); }}
-                        />
-                      )}
+                      <MacActionBtn
+                        icon={Eye}
+                        tone="blue"
+                        title={t('msg.printView')}
+                        disabled={busyId === row.id}
+                        onClick={() => { void openPrint(row, 'view'); }}
+                      />
+                      <MacActionBtn
+                        icon={Printer}
+                        tone="gray"
+                        title={t('msg.printReprint')}
+                        disabled={busyId === row.id}
+                        onClick={() => { void openPrint(row, 'print'); }}
+                      />
                     </span>
                   </Td>
                 </tr>
-              );
-            })}
+            ))}
           </tbody>
         </TableWrap>
       )}

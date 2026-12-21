@@ -13,10 +13,15 @@ type UserDetail = {
   firstName: string;
   lastName: string;
   email: string;
+  username?: string | null;
   role: string;
   isActive: boolean;
   accessGrants?: AccessGrants | null;
 };
+
+function accountEmail(email: string) {
+  return email.endsWith('@staff.gic.local') ? '' : email;
+}
 
 export default function UserFormPage() {
   const { t } = useI18n();
@@ -32,7 +37,9 @@ export default function UserFormPage() {
     firstName: '',
     lastName: '',
     email: '',
+    username: '',
     password: '',
+    passwordConfirm: '',
     isActive: 'true',
     accessMode: 'custom' as 'full' | 'custom',
     accessGrants: {} as AccessGrants,
@@ -47,8 +54,10 @@ export default function UserFormPage() {
         setForm({
           firstName: item.firstName,
           lastName: item.lastName,
-          email: item.email,
+          email: accountEmail(item.email),
+          username: item.username || '',
           password: '',
+          passwordConfirm: '',
           isActive: item.isActive ? 'true' : 'false',
           accessMode: full ? 'full' : 'custom',
           accessGrants: item.accessGrants || grantsForModules(ROLE_MODULES[item.role] || []),
@@ -64,6 +73,10 @@ export default function UserFormPage() {
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    if (form.password && form.password !== form.passwordConfirm) {
+      setError(t('auth.passwordMismatch'));
+      return;
+    }
     setSaving(true);
     try {
       if (isNew) {
@@ -73,6 +86,7 @@ export default function UserFormPage() {
             firstName: form.firstName,
             lastName: form.lastName,
             email: form.email,
+            username: form.username,
             password: form.password,
             isActive: form.isActive === 'true',
             accessMode: form.accessMode,
@@ -85,6 +99,8 @@ export default function UserFormPage() {
       const body: Record<string, unknown> = {
         firstName: form.firstName,
         lastName: form.lastName,
+        email: form.email,
+        username: form.username,
         isActive: form.isActive === 'true',
         accessMode: form.accessMode,
         accessGrants: form.accessGrants,
@@ -124,24 +140,28 @@ export default function UserFormPage() {
         <div className="grid gap-3 sm:grid-cols-2">
           <Input label={t('fields.firstNameRequired')} required value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} />
           <Input label={t('fields.lastNameRequired')} required value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} />
-          {isNew ? (
-            <div className="sm:col-span-2">
-              <Input label={`${t('access.login')} *`} required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-              <p className="mt-1 text-[11px] text-gic-muted">{t('access.loginHint')}</p>
-            </div>
-          ) : (
-            <div>
-              <p className="text-[10px] uppercase tracking-wide text-gic-muted">{t('access.login')}</p>
-              <p className="mt-1 text-[13px]">{form.email}</p>
-            </div>
-          )}
+          <div className="sm:col-span-2">
+            <Input label={t('access.emailRequired')} type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+            <p className="mt-1 text-[11px] text-gic-muted">{t('access.emailHint')}</p>
+          </div>
+          <Input label={t('access.usernameOptional')} data-keep-case value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
           <Input
-            label={isNew ? t('fields.passwordRequiredStar') : t('fields.newPassword')}
+            label={isNew ? t('fields.passwordRequiredStar') : t('access.resetPassword')}
             type="password"
             required={isNew}
+            autoComplete="new-password"
             value={form.password}
             onChange={(e) => setForm({ ...form, password: e.target.value })}
           />
+          <Input
+            label={t('access.confirmResetPassword')}
+            type="password"
+            required={isNew || Boolean(form.password)}
+            autoComplete="new-password"
+            value={form.passwordConfirm}
+            onChange={(e) => setForm({ ...form, passwordConfirm: e.target.value })}
+          />
+          {!isNew && <p className="sm:col-span-2 text-[11px] text-gic-muted">{t('access.resetPasswordHint')}</p>}
           <Select label={t('fields.status')} value={form.isActive} disabled={!isNew && me?.id === id} onChange={(e) => setForm({ ...form, isActive: e.target.value })}>
             <option value="true">{t('status.active')}</option>
             <option value="false">{t('status.inactive')}</option>
