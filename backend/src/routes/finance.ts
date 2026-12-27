@@ -582,11 +582,25 @@ router.get('/movements/:id', async (req, res) => {
     });
     if (payment) sourceHref = `/achats/${payment.purchaseId}`;
   } else if (movement.sourceType === 'main_oeuvre' && movement.sourceId) {
-    const payroll = await prisma.workforcePayrollRecord.findUnique({
-      where: { id: movement.sourceId },
-      select: { workforceId: true },
-    });
-    if (payroll) sourceHref = `/salaires/${payroll.workforceId}`;
+    if (movement.sourceId.startsWith('avance:')) {
+      const pointage = await prisma.pointage.findUnique({
+        where: { id: movement.sourceId.slice('avance:'.length) },
+        select: { workforceId: true },
+      });
+      if (pointage) sourceHref = `/salaires/${pointage.workforceId}`;
+    } else if (movement.sourceId.startsWith('avance-adj:')) {
+      const rows = await prisma.$queryRawUnsafe<Array<{ workforceId: string }>>(
+        'SELECT workforceId FROM WorkforcePayrollAdjustment WHERE id = ? LIMIT 1',
+        movement.sourceId.slice('avance-adj:'.length),
+      );
+      if (rows[0]?.workforceId) sourceHref = `/salaires/${rows[0].workforceId}`;
+    } else {
+      const payroll = await prisma.workforcePayrollRecord.findUnique({
+        where: { id: movement.sourceId },
+        select: { workforceId: true },
+      });
+      if (payroll) sourceHref = `/salaires/${payroll.workforceId}`;
+    }
   } else if (movement.sourceType === 'equipe_interne' && movement.sourceId) {
     const record = await prisma.internalStaffSalaryRecord.findUnique({
       where: { id: movement.sourceId },

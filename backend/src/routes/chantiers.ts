@@ -33,7 +33,7 @@ import { workforceDocHtml } from '../lib/workforcePrint.js';
 import { entityTypeVariants } from '../lib/documentEntity.js';
 import { getOrCreateCompanySettings } from '../lib/companySettings.js';
 import { assertBankAccount, syncWorkforcePayrollMovement } from '../lib/cashSync.js';
-import { removeAutomaticMovement, syncSubcontractPaymentMovement } from '../lib/cashSync.js';
+import { removeAutomaticMovement, removeWorkforceAdvanceMovement, syncSubcontractPaymentMovement, syncWorkforceAdvanceMovement } from '../lib/cashSync.js';
 import { workforceScopeFilters } from '../lib/workforceScope.js';
 import { assertUniqueCin, replyIfCinDuplicate } from '../lib/uniqueness.js';
 import { requiredCinPhoneError } from '../lib/requiredContact.js';
@@ -986,6 +986,52 @@ async function syncPointageRatesFromWorkforce(workforceId: string, dailySalary: 
   });
 }
 
+async function syncSavedPointageAdvance(pointageId: string, req?: { user?: { email?: string } }) {
+  const row = await prisma.pointage.findUnique({
+    where: { id: pointageId },
+    include: {
+      workforce: { select: { firstName: true, lastName: true } },
+      chantier: { select: { name: true } },
+    },
+  });
+  if (!row) {
+    await removeWorkforceAdvanceMovement('pointage', pointageId);
+    return;
+  }
+  await syncWorkforceAdvanceMovement({
+    kind: 'pointage',
+    id: row.id,
+    amount: row.advance,
+    date: row.date,
+    workerName: `${row.workforce.firstName} ${row.workforce.lastName}`,
+    chantierName: row.chantier?.name,
+  }, req as never);
+}
+
+async function syncSavedPayrollAdvance(adjustmentId: string, req?: { user?: { email?: string } }) {
+  const extra = await getPayrollExtra(adjustmentId);
+  if (!extra || extra.kind !== 'advance') {
+    await removeWorkforceAdvanceMovement('adjustment', adjustmentId);
+    return;
+  }
+  const worker = await prisma.workforce.findUnique({
+    where: { id: extra.workforceId },
+    select: { firstName: true, lastName: true },
+  });
+  const chantier = extra.chantierId
+    ? await prisma.chantier.findUnique({ where: { id: extra.chantierId }, select: { name: true } })
+    : null;
+  await syncWorkforceAdvanceMovement({
+    kind: 'adjustment',
+    id: extra.id,
+    amount: extra.amount,
+    date: new Date(extra.occurredAt),
+    workerName: worker ? `${worker.firstName} ${worker.lastName}` : 'Ouvrier',
+    chantierName: chantier?.name,
+    remark: extra.remark,
+  }, req as never);
+}
+
 async function getSalaryRows(
   dateFrom: string,
   dateTo: string,
@@ -1599,6 +1645,7 @@ router.post('/:id/payroll-adjustments', async (req, res) => {
        )`,
     );
     const row = await getPayrollExtra(id);
+    if (kind === 'advance') await syncSavedPayrollAdvance(id, req);
     await audit(req, 'creation', 'WorkforcePayrollAdjustment', id, `${kind} ${amount.toLocaleString('fr-MA')} MAD`);
     res.status(201).json(row);
   } catch (err) {
@@ -1634,6 +1681,7 @@ router.put('/:id/payroll-adjustments/:adjId', async (req, res) => {
        WHERE id = ${sqlQuote(adjId)}`,
     );
     const row = await getPayrollExtra(adjId);
+    if (existing.kind === 'advance') await syncSavedPayrollAdvance(adjId, req);
     await audit(req, 'modification', 'WorkforcePayrollAdjustment', adjId, `${existing.kind} ${amount.toLocaleString('fr-MA')} MAD`);
     res.json(row);
   } catch (err) {
@@ -1651,6 +1699,7 @@ router.delete('/:id/payroll-adjustments/:adjId', async (req, res) => {
       return res.status(404).json({ message: 'Ligne introuvable' });
     }
     await prisma.$executeRawUnsafe(`DELETE FROM WorkforcePayrollAdjustment WHERE id = ${sqlQuote(adjId)}`);
+    if (existing.kind === 'advance') await removeWorkforceAdvanceMovement('adjustment', adjId);
     await audit(req, 'suppression', 'WorkforcePayrollAdjustment', adjId, `${existing.kind} ${existing.amount.toLocaleString('fr-MA')} MAD`);
     res.json({ ok: true });
   } catch (err) {
@@ -2534,7 +2583,10 @@ async function leaveTodayPointage(chantierId: string, workforceId: string) {
       data: { excludedWorkforceIds: excluded },
     });
   }
-  if (lines.length) await prisma.pointage.deleteMany({ where: { id: { in: lines.map((line) => line.id) } } });
+  if (lines.length) {
+    for (const line of lines) await removeWorkforceAdvanceMovement('pointage', line.id);
+    await prisma.pointage.deleteMany({ where: { id: { in: lines.map((line) => line.id) } } });
+  }
 }
 
 /** Crée le pointage du jour, s'il manque, et y place les personnes affectées à cette date. */
@@ -2833,6 +2885,7 @@ router.post('/pointage/sessions/:id/lines', async (req, res) => {
         data: { ...data, date: session.date, workforceId, chantierId: session.chantierId },
       });
     await saveOvertimeMarker(savedLine.id, raw);
+    await syncSavedPointageAdvance(savedLine.id, req);
     saved++;
   }
   const remainingExcluded = parseExcludedWorkforceIds(session.excludedWorkforceIds)
@@ -2869,6 +2922,8 @@ router.delete('/pointage/sessions/:id', async (req, res) => {
   if (!session) return res.status(404).json({ message: 'Pointage introuvable' });
   const motif = String(req.body?.motif || '').trim();
   if (!motif) return res.status(400).json({ message: 'Motif de suppression obligatoire' });
+  const sessionLines = await prisma.pointage.findMany({ where: { sessionId: id }, select: { id: true } });
+  for (const line of sessionLines) await removeWorkforceAdvanceMovement('pointage', line.id);
   await prisma.$transaction([
     prisma.pointage.deleteMany({ where: { sessionId: id } }),
     prisma.pointageSession.delete({ where: { id } }),
@@ -3212,6 +3267,7 @@ router.post('/pointage', async (req, res) => {
     include: { workforce: true, chantier: true },
   });
   await saveOvertimeMarker(pointage.id, req.body);
+  await syncSavedPointageAdvance(pointage.id, req);
   const refreshed = await prisma.pointage.findUnique({
     where: { id: pointage.id },
     include: { workforce: true, chantier: true },
@@ -3281,6 +3337,7 @@ router.put('/pointage/:id', async (req, res) => {
     include: { workforce: true, chantier: true },
   });
   await saveOvertimeMarker(id, req.body);
+  await syncSavedPointageAdvance(id, req);
   const refreshed = await prisma.pointage.findUnique({
     where: { id },
     include: { workforce: true, chantier: true },
@@ -3313,6 +3370,7 @@ router.delete('/pointage/:id', async (req, res) => {
       });
     }
   }
+  await removeWorkforceAdvanceMovement('pointage', id);
   await prisma.pointage.delete({ where: { id } });
   await audit(req, 'suppression', 'Pointage', id, motif);
   res.json({ ok: true });

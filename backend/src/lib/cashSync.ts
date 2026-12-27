@@ -3,6 +3,7 @@ import type { Payment, Purchase, PurchasePayment, InternalStaffSalaryRecord, Wor
 import type { Request } from 'express';
 import { audit } from './audit.js';
 import { clearOfficeCashParent, ensureOfficeCashColumns, removeOfficeCash, syncOfficeCash } from './officeCashSync.js';
+import { getWorkspaceId } from './workspace.js';
 
 export const MOVEMENT_TAGS = {
   ENCAISSEMENT: 'GIC_ENCAISSEMENT:',
@@ -404,6 +405,49 @@ export async function syncWorkforcePayrollMovement(
   return movement;
 }
 
+function advanceSourceId(kind: 'pointage' | 'adjustment', id: string) {
+  return kind === 'pointage' ? `avance:${id}` : `avance-adj:${id}`;
+}
+
+/** L'avance versée à l'ouvrier sort de la balance, même si le salaire n'est pas encore soldé. */
+export async function syncWorkforceAdvanceMovement(
+  input: {
+    kind: 'pointage' | 'adjustment';
+    id: string;
+    amount: number;
+    date: Date;
+    workerName: string;
+    chantierName?: string | null;
+    remark?: string | null;
+  },
+  req?: Request,
+) {
+  const sourceId = advanceSourceId(input.kind, input.id);
+  const amount = Math.round((Number(input.amount) || 0) * 100) / 100;
+  if (amount <= 0) {
+    await removeAutomaticMovement('main_oeuvre', sourceId);
+    return null;
+  }
+  const name = input.workerName.trim() || 'Ouvrier';
+  const day = input.date.toLocaleDateString('fr-MA');
+  const site = String(input.chantierName || '').trim();
+  return upsertAutomaticMovement({
+    sourceType: 'main_oeuvre',
+    sourceId,
+    date: input.date,
+    designation: site ? `Avance main-d'œuvre ${name} — ${site}` : `Avance main-d'œuvre ${name}`,
+    mode: 'especes',
+    debit: amount,
+    credit: 0,
+    remarkExtra: [day, input.remark].filter(Boolean).join(' · ') || undefined,
+    req,
+  });
+}
+
+export async function removeWorkforceAdvanceMovement(kind: 'pointage' | 'adjustment', id: string) {
+  await removeAutomaticMovement('main_oeuvre', advanceSourceId(kind, id));
+}
+
 async function syncWorkforceOfficeCash(
   record: WorkforcePayrollRecord & {
     workforce?: { firstName: string; lastName: string; reference?: string | null };
@@ -649,6 +693,63 @@ export async function syncEnginExpenseMovement(
     createdBy: req?.user?.email || expense.createdBy || null,
   });
   return movement;
+}
+
+/** Reprend les avances ouvriers déjà saisies pour qu'elles figurent en balance. */
+export async function backfillWorkforceAdvanceMovements() {
+  let count = 0;
+  const pointageAdvances = await prisma.pointage.findMany({
+    where: { advance: { gt: 0 } },
+    include: {
+      workforce: { select: { firstName: true, lastName: true } },
+      chantier: { select: { name: true } },
+    },
+  });
+  for (const row of pointageAdvances) {
+    await syncWorkforceAdvanceMovement({
+      kind: 'pointage',
+      id: row.id,
+      amount: row.advance,
+      date: row.date,
+      workerName: `${row.workforce.firstName} ${row.workforce.lastName}`,
+      chantierName: row.chantier?.name,
+    });
+    count += 1;
+  }
+
+  try {
+    const extras = await prisma.$queryRawUnsafe<Array<{
+      id: string;
+      amount: number;
+      occurredAt: string;
+      remark: string | null;
+      firstName: string;
+      lastName: string;
+      chantierName: string | null;
+    }>>(
+      `SELECT a.id, a.amount, a.occurredAt, a.remark, w.firstName, w.lastName, c.name AS chantierName
+       FROM WorkforcePayrollAdjustment a
+       JOIN Workforce w ON w.id = a.workforceId
+       LEFT JOIN Chantier c ON c.id = a.chantierId
+       WHERE a.kind = 'advance' AND a.amount > 0 AND a.workspaceId = ?`,
+      getWorkspaceId(),
+    );
+    for (const row of extras) {
+      await syncWorkforceAdvanceMovement({
+        kind: 'adjustment',
+        id: row.id,
+        amount: Number(row.amount) || 0,
+        date: new Date(row.occurredAt),
+        workerName: `${row.firstName} ${row.lastName}`,
+        chantierName: row.chantierName,
+        remark: row.remark,
+      });
+      count += 1;
+    }
+  } catch {
+    /* table absente sur une base pas encore migrée */
+  }
+  return count;
 }
 
 /** Reprend les paiements espèces déjà enregistrés pour qu'ils figurent en caisse. */

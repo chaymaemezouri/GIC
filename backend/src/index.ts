@@ -36,8 +36,8 @@ import { cinDuplicateResponse } from './lib/uniqueness.js';
 import { phoneFieldsError } from './lib/phone.js';
 import { PhoneDuplicateError } from './lib/phoneUnique.js';
 import { IceError } from './lib/iceUnique.js';
-import { ensureWorkspaceColumns } from './lib/workspace.js';
-import { backfillOfficeCashFromPayments } from './lib/cashSync.js';
+import { ensureWorkspaceColumns, OMAR_WORKSPACE, runWithWorkspace } from './lib/workspace.js';
+import { backfillOfficeCashFromPayments, backfillWorkforceAdvanceMovements } from './lib/cashSync.js';
 
 const app = express();
 app.use(
@@ -312,4 +312,16 @@ app.listen(port, () => {
       if (n) console.log(`Caisse : ${n} paiement(s) espèces repris`);
     })
     .catch((err) => console.error('Caisse espèces', err));
+  const backfillAdvances = (workspaceId: string) => new Promise<number>((resolve, reject) => {
+    runWithWorkspace(workspaceId, 'ADMIN', () => {
+      backfillWorkforceAdvanceMovements().then(resolve, reject);
+    });
+  });
+  backfillAdvances('demo')
+    .then(async (n) => {
+      const omar = await backfillAdvances(OMAR_WORKSPACE);
+      const total = n + omar;
+      if (total) console.log(`Balance : ${total} avance(s) ouvrier reprises`);
+    })
+    .catch((err) => console.error('Avances ouvriers', err));
 });

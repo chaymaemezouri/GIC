@@ -18,6 +18,7 @@ export type ChantierOverview = {
     achatsOuverts: number;
     alertes: number;
     costMO?: number;
+    depenseAchats?: number;
     depenseEngins?: number;
     subcontractPaid?: number;
     subcontractDue?: number;
@@ -189,6 +190,9 @@ export default function ChantierOverviewPanel({
         <MetricChip icon={ShoppingCart} label={t('siteOps.moneyLeft')} value={budgetLabel} tone="accent" />
         {((synthèse.subcontractPaid ?? 0) > 0 || (synthèse.subcontractDue ?? 0) > 0) && (
           <MetricChip icon={Wallet} label={t('detail.stAmountDue')} value={formatMad(synthèse.subcontractDue || 0)} tone="warn" />
+        )}
+        {(synthèse.depenseAchats ?? 0) > 0 && (
+          <MetricChip icon={ShoppingCart} label={t('nav.purchases')} value={formatMad(synthèse.depenseAchats!)} />
         )}
         {(synthèse.depenseEngins ?? 0) > 0 && (
           <MetricChip icon={Truck} label={t('fleet.hints.overviewEnginCost')} value={formatMad(synthèse.depenseEngins!)} />

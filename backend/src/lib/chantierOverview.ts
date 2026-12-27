@@ -1,6 +1,6 @@
 import { ENGAGED_STATUSES, OPEN_STATUSES } from './purchaseWorkflow.js';
 
-type PurchaseRow = { id: string; reference: string; designation: string; totalPrice: number; status: string; date: Date; updatedAt: Date };
+type PurchaseRow = { id: string; reference: string; designation: string; totalPrice: number; paidAmount?: number | null; status: string; date: Date; updatedAt: Date };
 type ProgressRow = { id: string; tranche: string | null; groupe: string | null; etage: string | null; taskName: string; percent: number; updatedAt: Date };
 type AssignmentRow = { id: string; workforce: { firstName: string; lastName: string } };
 type DocumentRow = {
@@ -40,9 +40,12 @@ export function buildChantierOverview(chantier: {
   const assignments = chantier.assignments || [];
   const documents = chantier.documents || [];
 
-  const depenseAchats = purchases
-    .filter((p) => (ENGAGED_STATUSES as string[]).includes(p.status))
-    .reduce((s, p) => s + Number(p.totalPrice || 0), 0);
+  const depenseAchats = purchases.reduce((s, p) => {
+    const engaged = (ENGAGED_STATUSES as string[]).includes(p.status);
+    // Un achat encore « élaboré » peut déjà être payé : le paiement sort du budget même si l’étape n’a pas avancé.
+    const amount = engaged ? Number(p.totalPrice || 0) : Number(p.paidAmount || 0);
+    return s + amount;
+  }, 0);
   const docsFees = documents.reduce((s, d) => s + Number(d.feeAmount || 0), 0);
   const depenseEngins = Math.round(Number(chantier.costEngins || 0) * 100) / 100;
   const subcontractors = chantier.subcontractors || [];

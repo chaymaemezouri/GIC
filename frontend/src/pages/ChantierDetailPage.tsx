@@ -649,6 +649,10 @@ export default function ChantierDetailPage() {
   const purchaseSettledTotal = purchases
     .filter((p: any) => isPurchaseSettled(p.status))
     .reduce((s: number, p: any) => s + Number(p.totalPrice || 0), 0);
+  const purchaseBudgetTotal = purchases.reduce((s: number, p: any) => {
+    if (isPurchaseSettled(p.status)) return s + Number(p.totalPrice || 0);
+    return s + Number(p.paidAmount || 0);
+  }, 0);
   const recentPurchases = purchases.slice(0, 5).map((p: any) => ({
     id: p.id,
     reference: p.reference,
@@ -669,7 +673,7 @@ export default function ChantierDetailPage() {
   const budgetGlobal = overview?.synthèse ? Number(overview.synthèse.budgetAchats || 0) : Number(chantier.budgetAchats || 0);
   const budgetSpent = Number.isFinite(overviewSpent)
     ? overviewSpent
-    : purchaseSettledTotal + docsFeesTotal + subcontractPaid;
+    : purchaseBudgetTotal + docsFeesTotal + subcontractPaid;
   const budgetRemaining = budgetGlobal - budgetSpent;
   const budgetOverrun = budgetSpent > budgetGlobal && budgetGlobal > 0;
 

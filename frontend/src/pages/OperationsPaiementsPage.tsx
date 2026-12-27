@@ -32,7 +32,6 @@ type PayLine = {
   remaining: number;
   amount: string;
   invoiceNo: string;
-  operationNo: string;
   file: File | null;
   invoiced: boolean;
 };
@@ -92,7 +91,6 @@ export default function OperationsPaiementsPage() {
       remaining: row.remaining,
       amount: String(row.remaining),
       invoiceNo: '',
-      operationNo: '',
       file: null,
       invoiced: false,
     })));
@@ -145,7 +143,7 @@ export default function OperationsPaiementsPage() {
             date: payDate,
             mode: payMode,
             cashAccountId: payAccount,
-            reference: row.operationNo.trim() || payOperationNo.trim() || null,
+            reference: payOperationNo.trim() || null,
             kind: Math.abs(amount - row.remaining) <= 0.01 ? 'solde' : 'complement',
           }),
         });
@@ -286,11 +284,6 @@ export default function OperationsPaiementsPage() {
                   value={row.amount}
                   onChange={(e) => patchPay(row.id, { amount: e.target.value })}
                   required
-                />
-                <Input
-                  label={t('fields.operationNo')}
-                  value={row.operationNo}
-                  onChange={(e) => patchPay(row.id, { operationNo: e.target.value })}
                 />
                 <Input
                   label={t('pages.opsInvoiceNo')}

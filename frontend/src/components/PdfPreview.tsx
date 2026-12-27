@@ -81,17 +81,18 @@ function stampMarkup() {
 }
 
 const STAMP_STYLE = `
-  @page{size:A4;margin:10mm 10mm 12mm}
-  body{margin:0;padding-bottom:8mm;color:#1d1d1f;font:12px/1.45 "Segoe UI",Arial,sans-serif}
+  @page{size:A4;margin:3mm 4mm 5mm}
+  body{margin:0;padding:0;color:#1d1d1f;font:12px/1.45 "Segoe UI",Arial,sans-serif}
+  body:not(:has(.sheet)){padding-bottom:6mm}
   .toolbar{display:flex;gap:8px;margin:0 0 12px}
   .toolbar button{border:1px solid #d9d9de;background:#fff;border-radius:7px;padding:7px 12px;cursor:pointer}
-  .sheet{display:flex;align-items:center;justify-content:center;break-after:page;page-break-after:always}
+  .sheet{display:flex;align-items:flex-start;justify-content:center;width:100%;height:288mm;break-after:page;page-break-after:always}
   .sheet:last-of-type{break-after:auto;page-break-after:auto}
-  img.page,img.file{display:block;width:auto;height:auto;max-width:100%;max-height:248mm;margin:0 auto;background:#fff;object-fit:contain}
+  img.page,img.file{display:block;width:100%;height:288mm;max-width:100%;max-height:288mm;margin:0 auto;background:#fff;object-fit:contain;object-position:top center}
   table{width:100%;border-collapse:collapse;font-size:11px}
   td{border:1px solid #e8e8ec;padding:4px 6px;vertical-align:top}
-  .stamp{position:fixed;right:0;bottom:0;left:0;height:6mm;display:flex;justify-content:flex-end;gap:8px;margin:0;padding:1.2mm 0 0;border-top:0.4pt solid #d9d9de;background:#fff;color:#666;font-size:8px;line-height:1.15;white-space:nowrap}
-  @media print{.toolbar{display:none}}`;
+  .stamp{position:fixed;right:0;bottom:0;left:0;height:4mm;display:flex;align-items:flex-end;justify-content:flex-end;gap:8px;margin:0;padding:0 0 0.3mm;border-top:0.3pt solid #d9d9de;background:#fff;color:#666;font-size:8px;line-height:1.1;white-space:nowrap}
+  @media print{.toolbar{display:none} body:not(:has(.sheet)){padding-bottom:6mm}}`;
 
 function stampedShell(title: string, body: string) {
   const safeTitle = escStamp(title);
