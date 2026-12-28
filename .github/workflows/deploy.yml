@@ -37,9 +37,9 @@ jobs:
             step PRISMA_OK
             npm run db:additive --prefix backend || fail db-additive
             step DB_ADDITIVE_OK
-            npm run build --prefix backend || fail build-backend
+            npm run build --prefix backend > /tmp/gic-backend-build.log 2>&1 || { tail -n 40 /tmp/gic-backend-build.log > "$STATUS"; echo "FAIL build-backend" >> "$STATUS"; exit 1; }
             step BUILD_BACKEND_OK
-            npm run build --prefix frontend || fail build-frontend
+            npm run build --prefix frontend > /tmp/gic-frontend-build.log 2>&1 || { tail -n 40 /tmp/gic-frontend-build.log > "$STATUS"; echo "FAIL build-frontend" >> "$STATUS"; exit 1; }
             step BUILD_FRONTEND_OK
             if command -v pm2 >/dev/null 2>&1; then pm2 restart all --update-env || echo "pm2 restart ignoré"; fi
             mkdir -p tmp backend/tmp
