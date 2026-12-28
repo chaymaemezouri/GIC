@@ -16,6 +16,19 @@ type SalaryPayment = {
   legacy?: boolean;
 };
 
+type SalaryAdvance = {
+  id: string;
+  source: 'pointage' | 'adjustment';
+  amount: number;
+  date?: string | null;
+  chantierName?: string | null;
+  remark?: string | null;
+};
+
+type HistoryRow =
+  | { key: string; kind: 'payment'; date: string; payment: SalaryPayment }
+  | { key: string; kind: 'advance'; date: string; advance: SalaryAdvance };
+
 type SalaryDue = {
   netDue: number;
   amountPaid: number;
@@ -53,6 +66,7 @@ export default function WorkforcePaymentsPanel({
   const [dateTo, setDateTo] = useState(todayISO);
   const [due, setDue] = useState<SalaryDue | null>(null);
   const [payments, setPayments] = useState<SalaryPayment[]>([]);
+  const [advances, setAdvances] = useState<SalaryAdvance[]>([]);
   const [loading, setLoading] = useState(true);
   const [payOpen, setPayOpen] = useState(false);
   const [payAmount, setPayAmount] = useState('');
@@ -91,10 +105,12 @@ export default function WorkforcePaymentsPanel({
   }
 
   async function loadPayments() {
-    const res = await api<{ items: SalaryPayment[] }>(`/chantiers/salaries/${workforceId}/payments?all=1`);
+    const res = await api<{ items: SalaryPayment[]; advances?: SalaryAdvance[] }>(`/chantiers/salaries/${workforceId}/payments?all=1`);
     const items = [...(res.items || [])].sort((a, b) => String(b.paidAt || '').localeCompare(String(a.paidAt || '')));
+    const advanceRows = res.advances || [];
     setPayments(items);
-    onCount?.(items.length);
+    setAdvances(advanceRows);
+    onCount?.(items.length + advanceRows.length);
   }
 
   async function load() {
@@ -104,6 +120,7 @@ export default function WorkforcePaymentsPanel({
     } catch (err) {
       setDue(null);
       setPayments([]);
+      setAdvances([]);
       onCount?.(0);
       await appAlert(err instanceof Error ? err.message : t('common.error'));
     } finally {
@@ -223,6 +240,20 @@ export default function WorkforcePaymentsPanel({
   }
 
   const remaining = due?.remaining || 0;
+  const history: HistoryRow[] = [
+    ...payments.map((payment) => ({
+      key: `p-${payment.id || payment.recordId}`,
+      kind: 'payment' as const,
+      date: String(payment.paidAt || ''),
+      payment,
+    })),
+    ...advances.map((advance) => ({
+      key: `a-${advance.source}-${advance.id}`,
+      kind: 'advance' as const,
+      date: String(advance.date || ''),
+      advance,
+    })),
+  ].sort((a, b) => b.date.localeCompare(a.date));
 
   return (
     <div className="mt-1 space-y-4">
@@ -252,24 +283,39 @@ export default function WorkforcePaymentsPanel({
 
           <div>
             <h2 className="text-sm font-semibold mb-3">{t('detail.paymentHistory')}</h2>
-            {payments.length === 0 ? (
+            {history.length === 0 ? (
               <p className="text-[12px] text-gic-muted py-4">{t('msg.emptyWorkforcePayments')}</p>
             ) : (
               <ul className="space-y-2">
-                {payments.map((payment) => (
-                  <li key={payment.id || payment.recordId} className="flex items-center justify-between gap-2 rounded-lg border border-gic-border px-3 py-2">
-                    <div>
-                      <p className="text-[12px] font-medium">{formatMad(payment.amount)}</p>
-                      <p className="text-[11px] text-gic-muted">
-                        {payment.paidAt ? formatDate(payment.paidAt) : '—'}
-                        {` · ${modeLabel(payment.paymentMode)}`}
-                        {payment.remark ? ` · ${payment.remark}` : ''}
-                      </p>
-                    </div>
-                    <div className="mac-actions">
-                      <MacActionBtn icon={Pencil} tone="blue" title={t('actions.editPayment')} onClick={() => openEditPayment(payment)} />
-                      <MacActionBtn icon={Trash2} tone="red" title={t('actions.deletePayment')} onClick={() => void deletePayment(payment)} />
-                    </div>
+                {history.map((row) => (
+                  <li key={row.key} className="flex items-center justify-between gap-2 rounded-lg border border-gic-border px-3 py-2">
+                    {row.kind === 'advance' ? (
+                      <div>
+                        <p className="text-[12px] font-medium text-gic-coral">{formatMad(row.advance.amount)}</p>
+                        <p className="text-[11px] text-gic-muted">
+                          {row.advance.date ? formatDate(row.advance.date) : '—'}
+                          {` · ${t('siteOps.payEventAdvance')}`}
+                          {row.advance.chantierName ? ` · ${row.advance.chantierName}` : ''}
+                          {row.advance.remark ? ` · ${row.advance.remark}` : ''}
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <div>
+                          <p className="text-[12px] font-medium">{formatMad(row.payment.amount)}</p>
+                          <p className="text-[11px] text-gic-muted">
+                            {row.payment.paidAt ? formatDate(row.payment.paidAt) : '—'}
+                            {` · ${t('siteOps.payEventPayment')}`}
+                            {` · ${modeLabel(row.payment.paymentMode)}`}
+                            {row.payment.remark ? ` · ${row.payment.remark}` : ''}
+                          </p>
+                        </div>
+                        <div className="mac-actions">
+                          <MacActionBtn icon={Pencil} tone="blue" title={t('actions.editPayment')} onClick={() => openEditPayment(row.payment)} />
+                          <MacActionBtn icon={Trash2} tone="red" title={t('actions.deletePayment')} onClick={() => void deletePayment(row.payment)} />
+                        </div>
+                      </>
+                    )}
                   </li>
                 ))}
               </ul>

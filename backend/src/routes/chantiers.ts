@@ -1834,7 +1834,39 @@ router.get('/salaries/:workforceId/payments', async (req, res) => {
     }];
   });
 
-  res.json({ items });
+  const pointageAdvances = await prisma.pointage.findMany({
+    where: { workforceId, advance: { gt: 0 } },
+    include: { chantier: { select: { id: true, name: true } } },
+    orderBy: { date: 'desc' },
+  });
+  const extras = (await listPayrollExtras({ workforceId })).filter((row) => row.kind === 'advance' && Number(row.amount) > 0);
+  const extraSiteIds = [...new Set(extras.map((row) => row.chantierId).filter(Boolean))];
+  const extraSites = extraSiteIds.length
+    ? await prisma.chantier.findMany({ where: { id: { in: extraSiteIds } }, select: { id: true, name: true } })
+    : [];
+  const extraSiteName = new Map(extraSites.map((site) => [site.id, site.name]));
+  const advances = [
+    ...pointageAdvances.map((row) => ({
+      id: row.id,
+      source: 'pointage' as const,
+      amount: roundMoneyAmount(row.advance),
+      date: row.date,
+      chantierId: row.chantierId || '',
+      chantierName: row.chantier?.name || '',
+      remark: null as string | null,
+    })),
+    ...extras.map((row) => ({
+      id: row.id,
+      source: 'adjustment' as const,
+      amount: roundMoneyAmount(Number(row.amount) || 0),
+      date: row.occurredAt,
+      chantierId: row.chantierId || '',
+      chantierName: extraSiteName.get(row.chantierId) || '',
+      remark: row.remark,
+    })),
+  ];
+
+  res.json({ items, advances });
 });
 
 router.put('/salaries/payments/:payId', async (req, res) => {

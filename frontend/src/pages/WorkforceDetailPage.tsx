@@ -63,7 +63,7 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
   const [pointageTo, setPointageTo] = useState(new Date().toISOString().slice(0, 10));
   const [pointageLoading, setPointageLoading] = useState(false);
   const [paymentCount, setPaymentCount] = useState(0);
-  const [paymentsPrint, setPaymentsPrint] = useState<Array<{ amount: number; paidAt?: string | null; paymentMode?: string | null; remark?: string | null }>>([]);
+  const [paymentsPrint, setPaymentsPrint] = useState<Array<{ kind: string; amount: number; date?: string | null; mode?: string | null; remark?: string | null }>>([]);
   const [docPeriodFrom, setDocPeriodFrom] = useState(defaultPeriodFrom);
   const [docPeriodTo, setDocPeriodTo] = useState(new Date().toISOString().slice(0, 10));
   const [tab, setTab] = useState<Tab>('infos');
@@ -115,9 +115,27 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
 
   function loadPayments() {
     if (!id) return;
-    api<{ items: Array<{ amount: number; paidAt?: string | null; paymentMode?: string | null; remark?: string | null }> }>(`/chantiers/salaries/${id}/payments?all=1`)
+    api<{
+      items: Array<{ amount: number; paidAt?: string | null; paymentMode?: string | null; remark?: string | null }>;
+      advances?: Array<{ amount: number; date?: string | null; chantierName?: string | null; remark?: string | null }>;
+    }>(`/chantiers/salaries/${id}/payments?all=1`)
       .then((res) => {
-        const items = res.items || [];
+        const items = [
+          ...(res.items || []).map((payment) => ({
+            kind: t('siteOps.payEventPayment'),
+            amount: payment.amount,
+            date: payment.paidAt,
+            mode: payment.paymentMode,
+            remark: payment.remark,
+          })),
+          ...(res.advances || []).map((advance) => ({
+            kind: t('siteOps.payEventAdvance'),
+            amount: advance.amount,
+            date: advance.date,
+            mode: advance.chantierName,
+            remark: advance.remark,
+          })),
+        ].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
         setPaymentsPrint(items);
         setPaymentCount(items.length);
       })
@@ -777,11 +795,12 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
         label: t('tabs.payments'),
         hint: lines(paymentsPrint.length),
         html: printTable(
-          [t('columns.date'), t('columns.amount'), t('fields.mode'), t('fields.remark')],
+          [t('columns.date'), t('columns.type'), t('columns.amount'), t('fields.mode'), t('fields.remark')],
           paymentsPrint.map((payment) => [
-            payment.paidAt ? formatDate(payment.paidAt) : '—',
+            payment.date ? formatDate(payment.date) : '—',
+            payment.kind,
             formatMad(payment.amount),
-            payment.paymentMode || '—',
+            payment.mode || '—',
             payment.remark || '—',
           ]),
           empty,
