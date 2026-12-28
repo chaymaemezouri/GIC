@@ -17,17 +17,34 @@ jobs:
           command_timeout: 30m
           script: |
             bash -ic 'cd /var/www/projects/gic || exit 1
-            git fetch origin main || exit 1
-            git reset --hard origin/main || exit 1
+            STATUS=frontend/dist/gic-deploy-status.txt
+            step() { mkdir -p frontend/dist; echo "$1" > "$STATUS"; echo "$1"; }
+            fail() { mkdir -p frontend/dist; echo "FAIL $1" > "$STATUS"; echo "FAIL $1"; exit 1; }
+            export PATH="/usr/local/bin:/usr/bin:$HOME/.local/bin:$PATH"
+            if [ -s "$HOME/.nvm/nvm.sh" ]; then . "$HOME/.nvm/nvm.sh"; fi
+            if [ -s "/root/.nvm/nvm.sh" ]; then . "/root/.nvm/nvm.sh"; fi
+            step "START $(date -u +%H:%M:%S)"
+            git fetch origin main || fail git-fetch
+            git reset --hard origin/main || fail git-reset
             echo "NPM=$(command -v npm || echo MISSING)"
-            npm install --prefix backend || exit 1
-            npm install --prefix frontend || exit 1
-            npm run db:additive --prefix backend || exit 1
-            npm run build --prefix backend || exit 1
-            npm run build --prefix frontend || exit 1
+            echo "NODE=$(command -v node || echo MISSING)"
+            command -v npm >/dev/null 2>&1 || fail npm-missing
+            step "NPM_OK $(git rev-parse --short HEAD)"
+            npm install --prefix backend || fail npm-backend
+            npm install --prefix frontend || fail npm-frontend
+            step NPM_INSTALL_OK
+            (cd backend && npx prisma generate) || fail prisma-generate
+            step PRISMA_OK
+            npm run db:additive --prefix backend || fail db-additive
+            step DB_ADDITIVE_OK
+            npm run build --prefix backend || fail build-backend
+            step BUILD_BACKEND_OK
+            npm run build --prefix frontend || fail build-frontend
+            step BUILD_FRONTEND_OK
             if command -v pm2 >/dev/null 2>&1; then pm2 restart all --update-env || echo "pm2 restart ignoré"; fi
             mkdir -p tmp backend/tmp
             touch tmp/restart.txt backend/tmp/restart.txt
-            test -f frontend/dist/index.html || exit 1
+            test -f frontend/dist/index.html || fail missing-index
             echo "DEPLOY_OK $(git rev-parse --short HEAD)"
-            echo "Seed non relancé : les données déjà en production sont conservées"'
+            echo "Seed non relancé : les données déjà en production sont conservées"
+            rm -f "$STATUS"'

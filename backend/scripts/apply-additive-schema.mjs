@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -13,7 +14,17 @@ function resolveSqliteUrl(raw) {
   if (!value.startsWith('file:')) return value;
   let filePath = value.slice('file:'.length);
   if (filePath.startsWith('///')) filePath = filePath.slice(2);
-  if (!path.isAbsolute(filePath)) filePath = path.resolve(root, 'prisma', filePath);
+  if (!path.isAbsolute(filePath)) {
+    const candidates = [
+      path.resolve(root, 'prisma', filePath),
+      path.resolve(root, filePath),
+      path.resolve(process.cwd(), filePath),
+    ];
+    filePath = candidates.find((candidate) => fs.existsSync(candidate)) || candidates[0];
+  }
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Base SQLite introuvable: ${filePath}`);
+  }
   return `file:${filePath.replace(/\\/g, '/')}`;
 }
 
