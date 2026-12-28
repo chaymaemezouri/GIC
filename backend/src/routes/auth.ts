@@ -55,7 +55,7 @@ function serializeSessionUser(user: {
   createdAt?: Date;
   sidebarPrefs?: unknown;
   accessModules?: unknown;
-  accessGrants?: AccessGrants | null;
+  accessGrants?: AccessGrants | string | null;
 }) {
   return {
     id: user.id,
@@ -70,7 +70,11 @@ function serializeSessionUser(user: {
     createdAt: user.createdAt,
     sidebarPrefs: parseSidebarPrefs(user.role, user.sidebarPrefs, parseAccessModules(user.accessModules)),
     accessModules: parseAccessModules(user.accessModules),
-    accessGrants: user.accessGrants === undefined ? null : user.accessGrants,
+    accessGrants: user.accessGrants === undefined
+      ? null
+      : typeof user.accessGrants === 'string'
+        ? parseAccessGrants(user.accessGrants)
+        : user.accessGrants,
   };
 }
 
