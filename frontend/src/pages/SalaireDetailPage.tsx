@@ -13,7 +13,12 @@ import { useI18n } from '../i18n/I18nContext';
 import { workforceDetailPathForCategory } from '../lib/workforceScope';
 function monthStartISO() {
   const d = new Date();
-  return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+}
+
+function todayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 type SalaryPayment = {
@@ -48,7 +53,7 @@ export default function SalaireDetailPage() {
   const { id } = useParams();
   const [searchParams] = useSearchParams();
   const dateFrom = searchParams.get('dateFrom') || monthStartISO();
-  const dateTo = searchParams.get('dateTo') || new Date().toISOString().slice(0, 10);
+  const dateTo = searchParams.get('dateTo') || todayISO();
 
   const [detail, setDetail] = useState<any>(null);
   const [error, setError] = useState('');
@@ -73,6 +78,8 @@ export default function SalaireDetailPage() {
       periodYear: String(periodYear),
       periodMonth: String(periodMonth),
     });
+    if (dateFrom) qs.set('dateFrom', dateFrom);
+    if (dateTo) qs.set('dateTo', dateTo);
     const res = await api<{ items: SalaryPayment[] }>(`/chantiers/salaries/${id}/payments?${qs}`);
     setPayments(res.items || []);
   }
@@ -237,6 +244,9 @@ export default function SalaireDetailPage() {
             <p className="text-[10px] text-gic-muted mt-2">
               {t('msg.periodRange', { from: dateFrom, to: dateTo })}
             </p>
+            {s.coverageReview === 'manual' && (
+              <p className="text-[12px] text-gic-coral mt-2">{t('msg.legacyCoverageWarning')}</p>
+            )}
           </div>
         </div>
         <div className="mac-page-actions">

@@ -37,7 +37,7 @@ import { phoneFieldsError } from './lib/phone.js';
 import { PhoneDuplicateError } from './lib/phoneUnique.js';
 import { IceError } from './lib/iceUnique.js';
 import { ensureWorkspaceColumns, OMAR_WORKSPACE, runWithWorkspace } from './lib/workspace.js';
-import { backfillOfficeCashFromPayments, backfillWorkforceAdvanceMovements } from './lib/cashSync.js';
+import { backfillOfficeCashFromPayments, backfillWorkforceAdvanceMovements, reportPayrollCashGaps } from './lib/cashSync.js';
 
 const app = express();
 app.use(
@@ -262,6 +262,16 @@ const DELIVERY_COLUMNS = [
     "snapshotId" TEXT NOT NULL,
     "workspaceId" TEXT NOT NULL DEFAULT 'demo'
   )`,
+  'ALTER TABLE "WorkforcePayrollPayment" ADD COLUMN dateFrom DATETIME',
+  'ALTER TABLE "WorkforcePayrollPayment" ADD COLUMN dateTo DATETIME',
+  'ALTER TABLE "WorkforcePayrollPayment" ADD COLUMN clientRequestId TEXT',
+  'CREATE UNIQUE INDEX IF NOT EXISTS "WorkforcePayrollPayment_workspaceId_clientRequestId_key" ON "WorkforcePayrollPayment"("workspaceId", "clientRequestId")',
+  'CREATE UNIQUE INDEX IF NOT EXISTS "CashMovement_workspace_source_key" ON "CashMovement"("workspaceId", "sourceType", "sourceId") WHERE "sourceType" IS NOT NULL AND "sourceId" IS NOT NULL',
+  `CREATE TABLE IF NOT EXISTS "WorkforcePayrollPayLock" (
+    "workforceId" TEXT NOT NULL PRIMARY KEY,
+    "workspaceId" TEXT NOT NULL DEFAULT 'demo',
+    "touchedAt" DATETIME NOT NULL
+  )`,
 ];
 
 async function ensureDeliveryColumns(client: typeof prisma) {
@@ -279,7 +289,7 @@ app.listen(port, () => {
   console.log(`GIC API prête sur http://localhost:${port}`);
   prisma.$queryRawUnsafe('PRAGMA journal_mode=WAL')
     .then(() => prisma.$queryRawUnsafe('PRAGMA synchronous=NORMAL'))
-    .then(() => prisma.$queryRawUnsafe('PRAGMA busy_timeout=8000'))
+    .then(() => prisma.$queryRawUnsafe('PRAGMA busy_timeout=15000'))
     .catch((err) => console.error('SQLite', err));
   ensureDeliveryColumns(prisma)
     .then(() => runAppointmentReminders())
@@ -324,4 +334,5 @@ app.listen(port, () => {
       if (total) console.log(`Balance : ${total} avance(s) ouvrier reprises`);
     })
     .catch((err) => console.error('Avances ouvriers', err));
+  reportPayrollCashGaps().catch((err) => console.error('Caisse paie', err));
 });

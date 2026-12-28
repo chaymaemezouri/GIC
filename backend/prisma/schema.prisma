@@ -688,9 +688,22 @@ model WorkforcePayrollPayment {
   paymentMode String?
   paidAt      DateTime
   remark      String?
+  /// Intervalle de journées couvert par ce paiement. Vide = ancien paiement, rattaché au mois de la fiche.
+  dateFrom    DateTime?
+  dateTo      DateTime?
+  /// Identifiant de soumission. Une même valeur ne peut enregistrer qu'un seul paiement.
+  clientRequestId String?
   createdAt   DateTime                @default(now())
 
   @@index([recordId])
+  @@unique([workspaceId, clientRequestId])
+}
+
+/// Verrou d'écriture SQLite pour sérialiser les paiements d'un même ouvrier.
+model WorkforcePayrollPayLock {
+  workforceId String   @id
+  workspaceId String   @default("demo")
+  touchedAt   DateTime
 }
 
 /// Prime ou avance hors pointage (plusieurs lignes possibles).

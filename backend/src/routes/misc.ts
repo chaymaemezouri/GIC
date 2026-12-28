@@ -6,7 +6,9 @@ import { audit } from '../lib/audit.js';
 import { sendExcel } from '../lib/exportExcel.js';
 import { actionFilterClause, entityFilterClause } from '../lib/auditFilters.js';
 import { syncLateDocumentNotifications } from '../lib/documentFees.js';
-import { roundSalaryAmount } from '../lib/salaryAmount.js';
+import { roundMoneyAmount, roundSalaryAmount } from '../lib/salaryAmount.js';
+import { overtimePay } from '../lib/overtime.js';
+import { settleDailyPayroll, type PayrollCoverPayment } from '../lib/workforcePayroll.js';
 import { baseSalaryForPeriod, normalizeSalaryPeriod } from '../lib/staffSalaryPeriod.js';
 import { computeStaffNet } from '../lib/staffPrint.js';
 import { globalSearch } from '../lib/globalSearch.js';
@@ -827,44 +829,161 @@ router.get('/salaires/virement-candidates', async (req, res) => {
       },
     });
     const workerIds = workers.map((w) => w.id);
-    const [pointages, payrolls] = workerIds.length
-      ? await Promise.all([
-          prisma.pointage.findMany({
-            where: { workforceId: { in: workerIds }, validated: true, date: { gte: from, lte: to } },
-            select: { workforceId: true, totalDay: true, advance: true, bonus: true, dayRate: true },
-          }),
-          prisma.workforcePayrollRecord.findMany({
-            where: { workforceId: { in: workerIds }, periodYear, periodMonth },
-            select: { workforceId: true, amountPaid: true },
-          }),
-        ])
-      : [[], []];
+    const payrolls = workerIds.length
+      ? await prisma.workforcePayrollRecord.findMany({
+          where: { workforceId: { in: workerIds } },
+          include: { payments: { orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }] } },
+        })
+      : [];
+    const paymentIds = payrolls.flatMap((record) => record.payments.map((payment) => payment.id));
+    const covers = new Map<string, { dateFrom: Date | null; dateTo: Date | null }>();
+    if (paymentIds.length) {
+      try {
+        const coverRows = await prisma.$queryRawUnsafe<Array<{ id: string; dateFrom: string | null; dateTo: string | null }>>(
+          `SELECT id, dateFrom, dateTo FROM WorkforcePayrollPayment WHERE id IN (${paymentIds.map(() => '?').join(',')})`,
+          ...paymentIds,
+        );
+        for (const row of coverRows) {
+          covers.set(row.id, {
+            dateFrom: row.dateFrom ? new Date(row.dateFrom) : null,
+            dateTo: row.dateTo ? new Date(row.dateTo) : null,
+          });
+        }
+      } catch {
+        /* anciens paiements sans intervalle */
+      }
+    }
+    let spanFrom = from;
+    let spanTo = to;
+    for (const record of payrolls) {
+      const windows = record.payments.length
+        ? record.payments.map((payment) => {
+            const cover = covers.get(payment.id);
+            if (cover?.dateFrom && cover.dateTo) return { from: cover.dateFrom, to: cover.dateTo };
+            return {
+              from: new Date(record.periodYear, record.periodMonth - 1, 1),
+              to: new Date(record.periodYear, record.periodMonth, 0, 23, 59, 59, 999),
+            };
+          })
+        : record.amountPaid > 0
+          ? [{
+              from: new Date(record.periodYear, record.periodMonth - 1, 1),
+              to: new Date(record.periodYear, record.periodMonth, 0, 23, 59, 59, 999),
+            }]
+          : [];
+      for (const window of windows) {
+        if (window.to < from || window.from > to) continue;
+        if (window.from < spanFrom) spanFrom = window.from;
+        if (window.to > spanTo) spanTo = window.to;
+      }
+    }
+    const pointages = workerIds.length
+      ? await prisma.pointage.findMany({
+          where: { workforceId: { in: workerIds }, date: { gte: spanFrom, lte: spanTo } },
+          select: { id: true, workforceId: true, chantierId: true, date: true, totalDay: true, advance: true, bonus: true, dayRate: true },
+        })
+      : [];
+    const overtimeById = new Map<string, number | null>();
+    if (pointages.length) {
+      try {
+        const overtimeRows = await prisma.$queryRawUnsafe<Array<{ id: string; overtimeHours: number | null }>>(
+          `SELECT id, overtimeHours FROM Pointage WHERE id IN (${pointages.map(() => '?').join(',')})`,
+          ...pointages.map((row) => row.id),
+        );
+        for (const row of overtimeRows) overtimeById.set(row.id, row.overtimeHours);
+      } catch {
+        /* colonne heures sup absente */
+      }
+    }
+    const extrasByWorker = new Map<string, Array<{ date: Date; kind: string; amount: number; chantierId?: string | null }>>();
+    if (workerIds.length) {
+      try {
+        const extraRows = await prisma.$queryRawUnsafe<Array<{ workforceId: string; chantierId: string; kind: string; amount: number; occurredAt: string }>>(
+          `SELECT workforceId, chantierId, kind, amount, occurredAt FROM WorkforcePayrollAdjustment
+           WHERE workforceId IN (${workerIds.map(() => '?').join(',')})
+             AND occurredAt >= ? AND occurredAt <= ?`,
+          ...workerIds,
+          spanFrom.toISOString(),
+          spanTo.toISOString(),
+        );
+        for (const row of extraRows) {
+          const list = extrasByWorker.get(row.workforceId) || [];
+          list.push({ date: new Date(row.occurredAt), kind: row.kind, amount: row.amount, chantierId: row.chantierId });
+          extrasByWorker.set(row.workforceId, list);
+        }
+      } catch {
+        /* ajustements absents */
+      }
+    }
+    const paymentsByWorker = new Map<string, PayrollCoverPayment[]>();
+    const monthPaidByWorker = new Map<string, number>();
+    for (const record of payrolls) {
+      if (record.periodYear === periodYear && record.periodMonth === periodMonth) {
+        const paid = record.payments.length
+          ? record.payments.reduce((sum, payment) => sum + payment.amount, 0)
+          : record.amountPaid;
+        monthPaidByWorker.set(record.workforceId, (monthPaidByWorker.get(record.workforceId) || 0) + paid);
+      }
+      const list = paymentsByWorker.get(record.workforceId) || [];
+      if (record.payments.length) {
+        for (const payment of record.payments) {
+          const cover = covers.get(payment.id);
+          list.push({
+            amount: payment.amount,
+            paidAt: payment.paidAt,
+            dateFrom: cover?.dateFrom || null,
+            dateTo: cover?.dateTo || null,
+            periodYear: record.periodYear,
+            periodMonth: record.periodMonth,
+            chantierId: record.chantierId,
+          });
+        }
+      } else if (record.amountPaid > 0) {
+        list.push({
+          amount: record.amountPaid,
+          paidAt: record.paidAt || record.createdAt,
+          periodYear: record.periodYear,
+          periodMonth: record.periodMonth,
+          chantierId: record.chantierId,
+        });
+      }
+      paymentsByWorker.set(record.workforceId, list);
+    }
     const daysByWorker = new Map<string, typeof pointages>();
     for (const line of pointages) {
       const list = daysByWorker.get(line.workforceId) || [];
       list.push(line);
       daysByWorker.set(line.workforceId, list);
     }
-    const paidByWorker = new Map<string, number>();
-    for (const record of payrolls) {
-      paidByWorker.set(record.workforceId, (paidByWorker.get(record.workforceId) || 0) + record.amountPaid);
-    }
     for (const w of workers) {
       const monthly = String(w.salaryPeriod || '').toLowerCase() === 'mois';
-      const lines = daysByWorker.get(w.id) || [];
-      let brut = 0;
-      let advances = 0;
-      let bonuses = 0;
-      for (const line of lines) {
-        const rate = w.dailySalary > 0 ? w.dailySalary : (line.dayRate || 0);
-        brut += line.totalDay * rate;
-        advances += line.advance;
-        bonuses += line.bonus;
+      let remaining = 0;
+      if (monthly) {
+        const net = roundSalaryAmount(Number(w.monthlySalary) || 0);
+        remaining = Math.max(0, net - roundMoneyAmount(monthPaidByWorker.get(w.id) || 0));
+      } else {
+        const rate = roundSalaryAmount(w.dailySalary);
+        const settled = settleDailyPayroll({
+          days: (daysByWorker.get(w.id) || []).map((line) => {
+            const dayRate = rate > 0 ? rate : Number(line.dayRate) || 0;
+            const hours = overtimeById.get(line.id);
+            const bonus = hours == null || hours < 0 ? roundMoneyAmount(line.bonus) : overtimePay(hours, dayRate);
+            return {
+              date: line.date,
+              totalDay: line.totalDay,
+              rate: dayRate,
+              bonus,
+              advance: line.advance,
+              chantierId: line.chantierId,
+            };
+          }),
+          payments: paymentsByWorker.get(w.id) || [],
+          extras: extrasByWorker.get(w.id) || [],
+          viewFrom: from,
+          viewTo: to,
+        });
+        remaining = settled.remaining;
       }
-      const net = monthly
-        ? roundSalaryAmount(Number(w.monthlySalary) || 0)
-        : Math.max(0, roundSalaryAmount(brut) + roundSalaryAmount(bonuses) - roundSalaryAmount(advances));
-      const remaining = Math.max(0, net - roundSalaryAmount(paidByWorker.get(w.id) || 0));
       rows.push({
         id: `w:${w.id}`,
         source: 'ouvrier',

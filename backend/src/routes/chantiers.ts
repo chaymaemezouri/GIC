@@ -20,7 +20,16 @@ import { attachSubcontractPaymentRefs, saveSubcontractPaymentReference } from '.
 import { parseRib } from '../lib/rib.js';
 import { parseCnss } from '../lib/cnss.js';
 import { roundMoneyAmount, roundSalaryAmount } from '../lib/salaryAmount.js';
+import {
+  computeDailyPayroll,
+  parseCalendarDate,
+  settleDailyPayroll,
+  legacyPartialNeedsReview,
+  type PayrollCoverPayment,
+  type PayrollDay,
+} from '../lib/workforcePayroll.js';
 import { overtimePay } from '../lib/overtime.js';
+import { getWorkspaceId } from '../lib/workspace.js';
 import { matchesLabel } from '../lib/searchText.js';
 import { attachPlaceCoords, readCoordPair, savePlaceCoords } from '../lib/placeCoords.js';
 import { sendExcel } from '../lib/exportExcel.js';
@@ -32,7 +41,7 @@ import {
 import { workforceDocHtml } from '../lib/workforcePrint.js';
 import { entityTypeVariants } from '../lib/documentEntity.js';
 import { getOrCreateCompanySettings } from '../lib/companySettings.js';
-import { assertBankAccount, syncWorkforcePayrollMovement } from '../lib/cashSync.js';
+import { assertBankAccount, inspectPayrollCashMovement, syncWorkforcePayrollMovement, writePayrollCashMovementTx } from '../lib/cashSync.js';
 import { removeAutomaticMovement, removeWorkforceAdvanceMovement, syncSubcontractPaymentMovement, syncWorkforceAdvanceMovement } from '../lib/cashSync.js';
 import { workforceScopeFilters } from '../lib/workforceScope.js';
 import { assertUniqueCin, replyIfCinDuplicate } from '../lib/uniqueness.js';
@@ -664,10 +673,7 @@ function parseDateRange(dateFrom?: string, dateTo?: string) {
 }
 
 function parsePointageDate(dateStr: string) {
-  const d = new Date(String(dateStr));
-  if (Number.isNaN(d.getTime())) throw new Error('Date invalide');
-  d.setHours(0, 0, 0, 0);
-  return d;
+  return parseCalendarDate(dateStr);
 }
 
 function parseExcludedWorkforceIds(raw: unknown): string[] {
@@ -763,10 +769,10 @@ function pointageBonus(body: { bonus?: unknown; overtimeHours?: unknown }, rate:
 }
 
 let overtimeColumnReady = false;
-async function ensureOvertimeColumn() {
+async function ensureOvertimeColumn(db: Pick<typeof prisma, '$executeRawUnsafe'> = prisma) {
   if (overtimeColumnReady) return;
   try {
-    await prisma.$executeRawUnsafe('ALTER TABLE Pointage ADD COLUMN overtimeHours REAL');
+    await db.$executeRawUnsafe('ALTER TABLE Pointage ADD COLUMN overtimeHours REAL');
   } catch {
     /* already exists */
   }
@@ -785,12 +791,12 @@ async function saveOvertimeMarker(id: string, body: { overtimeHours?: unknown; b
   await prisma.$executeRawUnsafe('UPDATE Pointage SET overtimeHours = ? WHERE id = ?', value, id);
 }
 
-async function attachOvertimeHours<T extends { id: string }>(rows: T[]): Promise<(T & { overtimeHours: number | null })[]> {
+async function attachOvertimeHours<T extends { id: string }>(rows: T[], db: Pick<typeof prisma, '$executeRawUnsafe' | '$queryRawUnsafe'> = prisma): Promise<(T & { overtimeHours: number | null })[]> {
   if (!rows.length) return rows.map((row) => ({ ...row, overtimeHours: null }));
-  await ensureOvertimeColumn();
+  await ensureOvertimeColumn(db);
   const ids = rows.map((row) => row.id);
   const placeholders = ids.map(() => '?').join(',');
-  const extra = await prisma.$queryRawUnsafe<{ id: string; overtimeHours: number | null }[]>(
+  const extra = await db.$queryRawUnsafe<{ id: string; overtimeHours: number | null }[]>(
     `SELECT id, overtimeHours FROM Pointage WHERE id IN (${placeholders})`,
     ...ids,
   );
@@ -837,7 +843,7 @@ async function listPayrollExtras(where: {
   tranche?: string;
   from?: Date | null;
   to?: Date | null;
-}): Promise<PayrollExtra[]> {
+}, db: Pick<typeof prisma, '$queryRawUnsafe'> = prisma): Promise<PayrollExtra[]> {
   const ids = where.workforceIds || (where.workforceId ? [where.workforceId] : []);
   if (!ids.length) return [];
   const clauses = [`workforceId IN (${ids.map(sqlQuote).join(',')})`];
@@ -846,7 +852,7 @@ async function listPayrollExtras(where: {
   if (where.from) clauses.push(`occurredAt >= ${sqlQuote(where.from.toISOString())}`);
   if (where.to) clauses.push(`occurredAt <= ${sqlQuote(where.to.toISOString())}`);
   try {
-    return await prisma.$queryRawUnsafe<PayrollExtra[]>(
+    return await db.$queryRawUnsafe<PayrollExtra[]>(
       `SELECT id, workforceId, chantierId, tranche, kind, amount, occurredAt, remark
        FROM WorkforcePayrollAdjustment
        WHERE ${clauses.join(' AND ')}
@@ -873,12 +879,8 @@ function computeSalary(
   dailySalary: number,
   pointages: Array<{ totalDay: number; advance: number; bonus: number; dayRate?: number | null }>
 ) {
-  const totalDays = pointages.reduce((s, p) => s + p.totalDay, 0);
-  const advances = roundMoneyAmount(pointages.reduce((s, p) => s + p.advance, 0));
-  const bonuses = roundMoneyAmount(pointages.reduce((s, p) => s + p.bonus, 0));
-  const brut = roundSalaryAmount(pointages.reduce((s, p) => s + pointageBrut(p, dailySalary), 0));
-  const net = Math.max(0, roundMoneyAmount(brut + bonuses - advances));
-  return { totalDays, advances, bonuses, brut, net, pointageCount: pointages.length };
+  const computed = computeDailyPayroll(dailySalary, pointages);
+  return { ...computed, net: computed.netDue };
 }
 
 function payrollRecordPaid(record: { amountPaid?: number | null; payments?: Array<{ amount: number }> | null }) {
@@ -954,6 +956,132 @@ function computeWorkerPeriodSalary(
     return { totalDays: 0, advances: 0, bonuses: 0, brut, net: brut, pointageCount: 0, salaryPeriod: 'mois' as const };
   }
   return { ...computeSalary(roundSalaryAmount(w.dailySalary), pointages), salaryPeriod: 'jour' as const };
+}
+
+type PayrollDb = Pick<typeof prisma, 'workforcePayrollRecord' | 'workforcePayrollPayment' | 'pointage' | '$queryRawUnsafe' | '$executeRawUnsafe'>;
+
+class PayrollPayError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function isSqliteBusy(err: unknown) {
+  const text = err instanceof Error ? `${err.message} ${err.name}` : String(err);
+  return /SQLITE_BUSY|database is locked|P1008|P2034/i.test(text);
+}
+
+async function loadPaymentCovers(paymentIds: string[], db: PayrollDb = prisma) {
+  const covers = new Map<string, { dateFrom: Date | null; dateTo: Date | null }>();
+  if (!paymentIds.length) return covers;
+  try {
+    const rows = await db.$queryRawUnsafe<Array<{ id: string; dateFrom: string | null; dateTo: string | null }>>(
+      `SELECT id, dateFrom, dateTo FROM WorkforcePayrollPayment WHERE id IN (${paymentIds.map(() => '?').join(',')})`,
+      ...paymentIds,
+    );
+    for (const row of rows) {
+      covers.set(row.id, {
+        dateFrom: row.dateFrom ? new Date(row.dateFrom) : null,
+        dateTo: row.dateTo ? new Date(row.dateTo) : null,
+      });
+    }
+  } catch {
+    /* colonnes ajoutées au démarrage */
+  }
+  return covers;
+}
+
+async function savePaymentCover(paymentId: string, from: Date, to: Date, db: PayrollDb = prisma, clientRequestId: string | null = null) {
+  await db.$executeRawUnsafe(
+    'UPDATE WorkforcePayrollPayment SET dateFrom = ?, dateTo = ?, clientRequestId = ? WHERE id = ?',
+    from.toISOString(),
+    to.toISOString(),
+    clientRequestId,
+    paymentId,
+  );
+}
+
+function coversOverlap(payment: PayrollCoverPayment, from: Date | null, to: Date | null) {
+  const window = payment.dateFrom && payment.dateTo
+    ? { from: payment.dateFrom, to: payment.dateTo }
+    : {
+        from: new Date(payment.periodYear, payment.periodMonth - 1, 1),
+        to: new Date(payment.periodYear, payment.periodMonth, 0, 23, 59, 59, 999),
+      };
+  if (from && window.to < from) return false;
+  if (to && window.from > to) return false;
+  return true;
+}
+
+async function loadWorkerPayrollContext(workerIds: string[], chantierId: string, from: Date | null, to: Date | null, db: PayrollDb = prisma) {
+  const records = workerIds.length
+    ? await db.workforcePayrollRecord.findMany({
+        where: { workforceId: { in: workerIds } },
+        include: { payments: { orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }] } },
+      })
+    : [];
+  const paymentIds = records.flatMap((record) => record.payments.map((payment) => payment.id));
+  const covers = await loadPaymentCovers(paymentIds, db);
+  const paymentsByWorker = new Map<string, PayrollCoverPayment[]>();
+  for (const record of records) {
+    const list = paymentsByWorker.get(record.workforceId) || [];
+    if (record.payments.length) {
+      for (const payment of record.payments) {
+        const cover = covers.get(payment.id);
+        list.push({
+          amount: payment.amount,
+          paidAt: payment.paidAt,
+          dateFrom: cover?.dateFrom || null,
+          dateTo: cover?.dateTo || null,
+          periodYear: record.periodYear,
+          periodMonth: record.periodMonth,
+          chantierId: record.chantierId,
+        });
+      }
+    } else if (payrollRecordPaid(record) > 0) {
+      list.push({
+        amount: payrollRecordPaid(record),
+        paidAt: record.paidAt || record.createdAt,
+        dateFrom: null,
+        dateTo: null,
+        periodYear: record.periodYear,
+        periodMonth: record.periodMonth,
+        chantierId: record.chantierId,
+      });
+    }
+    paymentsByWorker.set(record.workforceId, list);
+  }
+
+  let spanFrom = from;
+  let spanTo = to;
+  for (const payments of paymentsByWorker.values()) {
+    for (const payment of payments) {
+      if (!coversOverlap(payment, from, to)) continue;
+      const window = payment.dateFrom && payment.dateTo
+        ? { from: payment.dateFrom, to: payment.dateTo }
+        : {
+            from: new Date(payment.periodYear, payment.periodMonth - 1, 1),
+            to: new Date(payment.periodYear, payment.periodMonth, 0, 23, 59, 59, 999),
+          };
+      if (!spanFrom || window.from < spanFrom) spanFrom = window.from;
+      if (!spanTo || window.to > spanTo) spanTo = window.to;
+    }
+  }
+
+  const rawPointages = workerIds.length
+    ? await db.pointage.findMany({
+        where: {
+          workforceId: { in: workerIds },
+          ...(chantierId ? { chantierId } : {}),
+          ...(spanFrom || spanTo
+            ? { date: { ...(spanFrom ? { gte: spanFrom } : {}), ...(spanTo ? { lte: spanTo } : {}) } }
+            : {}),
+        },
+      })
+    : [];
+  return { records, paymentsByWorker, rawPointages, spanFrom, spanTo };
 }
 
 function normalizeWorkforcePayFields(data: Record<string, unknown>) {
@@ -1058,40 +1186,18 @@ async function getSalaryRows(
   if (!workers.length) return [];
 
   const workerIds = workers.map((w) => w.id);
-  const [rawPointages, payrollRecords] = await Promise.all([
-    prisma.pointage.findMany({
-      where: {
-        workforceId: { in: workerIds },
-        ...(chantierId ? { chantierId } : {}),
-        ...(from || to
-          ? {
-              date: {
-                ...(from ? { gte: from } : {}),
-                ...(to ? { lte: to } : {}),
-              },
-            }
-          : {}),
-      },
-    }),
-    prisma.workforcePayrollRecord.findMany({
-      where: {
-        workforceId: { in: workerIds },
-        periodYear: py,
-        periodMonth: pm,
-      },
-      include: { payments: { select: { amount: true } } },
-    }),
-  ]);
+  const context = await loadWorkerPayrollContext(workerIds, chantierId, from, to);
+  const payrollRecords = context.records.filter((record) => record.periodYear === py && record.periodMonth === pm);
 
-  const pointages = (await attachOvertimeHours(rawPointages)).map((p) => {
+  const pointages = (await attachOvertimeHours(context.rawPointages)).map((p) => {
     const worker = workers.find((row) => row.id === p.workforceId);
     return { ...p, bonus: resolvedOvertimeAmount(p, worker?.dailySalary || 0) };
   });
   const payrollExtras = await listPayrollExtras({
     workforceIds: workerIds,
     ...(chantierId ? { chantierId } : {}),
-    from,
-    to,
+    from: context.spanFrom,
+    to: context.spanTo,
   });
   const byWorker = new Map<string, typeof pointages>();
   for (const p of pointages) {
@@ -1107,26 +1213,82 @@ async function getSalaryRows(
   }
 
   return workers.map((w) => {
-    const computed = computeWorkerPeriodSalary(w, byWorker.get(w.id) || []);
+    const workerPointages = byWorker.get(w.id) || [];
+    const viewPointages = workerPointages.filter((p) => {
+      if (from && p.date < from) return false;
+      if (to && p.date > to) return false;
+      return true;
+    });
+    const computed = computeWorkerPeriodSalary(w, viewPointages);
     const records = payrollByWorker.get(w.id) || [];
     const siteKey = chantierId && !isMonthlyWorkforce(w) ? chantierId : '';
     const matched = chantierId
       ? records.filter((r) => r.chantierId === siteKey)
       : records;
-    let amountPaid = roundMoneyAmount(matched.reduce((s, r) => s + payrollRecordPaid(r), 0));
-    if (siteKey) {
-      const globalPaid = roundMoneyAmount(
-        records.filter((r) => !String(r.chantierId || '')).reduce((s, r) => s + payrollRecordPaid(r), 0),
-      );
-      amountPaid = roundMoneyAmount(amountPaid + globalPaid);
-    }
     const payroll = matched.find((r) => r.chantierId === siteKey) || matched[0];
-    const extra = extraTotals(payrollExtras.filter((row) => row.workforceId === w.id));
-    const advances = roundMoneyAmount(computed.advances + extra.advances);
-    const bonuses = roundMoneyAmount(computed.bonuses + extra.bonuses);
-    const netDue = Math.max(0, roundMoneyAmount(computed.brut + bonuses - advances));
-    const remaining = Math.max(0, roundMoneyAmount(netDue - amountPaid));
-    const status = salaryPayStatus(netDue, amountPaid, remaining);
+    const workerExtras = payrollExtras.filter((row) => row.workforceId === w.id);
+    let amountPaid = 0;
+    let advances = computed.advances;
+    let bonuses = computed.bonuses;
+    let netDue = computed.net;
+    let remaining = 0;
+    let status: 'paid' | 'partial' | 'pending' | 'none' = 'none';
+    let totalDays = computed.totalDays;
+    let brut = computed.brut;
+    let pointageCount = computed.pointageCount;
+    if (isMonthlyWorkforce(w)) {
+      amountPaid = roundMoneyAmount(matched.reduce((s, r) => s + payrollRecordPaid(r), 0));
+      const extra = extraTotals(workerExtras.filter((row) => {
+        const at = new Date(row.occurredAt);
+        if (from && at < from) return false;
+        if (to && at > to) return false;
+        return true;
+      }));
+      advances = roundMoneyAmount(computed.advances + extra.advances);
+      bonuses = roundMoneyAmount(computed.bonuses + extra.bonuses);
+      netDue = Math.max(0, roundMoneyAmount(computed.brut + bonuses - advances));
+      remaining = Math.max(0, roundMoneyAmount(netDue - amountPaid));
+      status = salaryPayStatus(netDue, amountPaid, remaining);
+    } else {
+      const rate = roundSalaryAmount(w.dailySalary);
+      const days: PayrollDay[] = workerPointages.map((p) => ({
+        date: p.date,
+        totalDay: p.totalDay,
+        rate: rate > 0 ? rate : Number(p.dayRate) || 0,
+        bonus: p.bonus,
+        advance: p.advance,
+        chantierId: p.chantierId,
+      }));
+      const settled = settleDailyPayroll({
+        days,
+        payments: context.paymentsByWorker.get(w.id) || [],
+        extras: workerExtras.map((row) => ({
+          date: new Date(row.occurredAt),
+          kind: row.kind,
+          amount: row.amount,
+          chantierId: row.chantierId,
+        })),
+        viewFrom: from,
+        viewTo: to,
+        chantierId: chantierId || undefined,
+      });
+      totalDays = settled.totalDays;
+      brut = settled.brut;
+      advances = settled.advances;
+      bonuses = settled.bonuses;
+      netDue = settled.netDue;
+      amountPaid = settled.amountPaid;
+      remaining = settled.remaining;
+      status = settled.status;
+      pointageCount = settled.pointageCount;
+    }
+    const coverageReview = legacyPartialNeedsReview(
+      context.paymentsByWorker.get(w.id) || [],
+      netDue,
+      remaining,
+      from,
+      to,
+    ) ? 'manual' : null;
     return {
       id: w.id,
       firstName: w.firstName,
@@ -1148,6 +1310,9 @@ async function getSalaryRows(
       periodMonth: pm,
       salary: {
         ...computed,
+        totalDays,
+        brut,
+        pointageCount,
         advances,
         bonuses,
         net: netDue,
@@ -1156,6 +1321,7 @@ async function getSalaryRows(
         remaining,
         status,
         payrollId: payroll?.id ?? null,
+        coverageReview,
       },
     };
   }).filter((row) => {
@@ -1179,9 +1345,9 @@ router.get('/salaries/stats', async (req, res) => {
 
   let rows = await getSalaryRows(dateFrom, dateTo, q, category, active, chantierId, undefined, undefined, excludeCategory);
   if (payStatus === 'a_payer') {
-    rows = rows.filter((r) => r.salary.netDue > 0 && r.salary.remaining > 0);
+    rows = rows.filter((r) => r.salary.status === 'pending');
   } else if (payStatus === 'paye') {
-    rows = rows.filter((r) => r.salary.amountPaid > 0 && r.salary.remaining <= 0);
+    rows = rows.filter((r) => r.salary.status === 'paid');
   } else if (payStatus === 'partiel') {
     rows = rows.filter((r) => r.salary.status === 'partial');
   }
@@ -1237,9 +1403,9 @@ router.get('/salaries', async (req, res) => {
   let rows = await getSalaryRows(dateFrom, dateTo, q, category, active, chantierId, undefined, undefined, excludeCategory);
 
   if (payStatus === 'a_payer') {
-    rows = rows.filter((r) => r.salary.netDue > 0 && r.salary.remaining > 0);
+    rows = rows.filter((r) => r.salary.status === 'pending');
   } else if (payStatus === 'paye') {
-    rows = rows.filter((r) => r.salary.amountPaid > 0 && r.salary.remaining <= 0);
+    rows = rows.filter((r) => r.salary.status === 'paid');
   } else if (payStatus === 'partiel') {
     rows = rows.filter((r) => r.salary.status === 'partial');
   }
@@ -1262,10 +1428,29 @@ router.get('/salaries', async (req, res) => {
   res.json({ items, total, page, limit, pages: Math.ceil(total / limit) || 1 });
 });
 
+router.get('/salaries/coverage-review', async (req, res) => {
+  const dateFrom = String(req.query.dateFrom || '');
+  const dateTo = String(req.query.dateTo || '');
+  const rows = await getSalaryRows(dateFrom, dateTo, '', '', '', '');
+  const items = rows
+    .filter((row) => row.salary.coverageReview === 'manual')
+    .map((row) => ({
+      workforceId: row.id,
+      firstName: row.firstName,
+      lastName: row.lastName,
+      periodYear: row.periodYear,
+      periodMonth: row.periodMonth,
+      netDue: row.salary.netDue,
+      amountPaid: row.salary.amountPaid,
+      remaining: row.salary.remaining,
+      coverageReview: 'manual',
+      message: 'Paiement ancien partiel sans intervalle de journées — validation manuelle requise',
+    }));
+  res.json({ items, total: items.length });
+});
+
 router.post('/salaries/:workforceId/pay', async (req, res) => {
   const workforceId = String(req.params.workforceId);
-  const periodYear = Number(req.body.periodYear) || new Date().getFullYear();
-  const periodMonth = Number(req.body.periodMonth) || new Date().getMonth() + 1;
   const amount = roundMoneyAmount(Number(req.body.amount));
   const paymentMode = String(req.body.paymentMode || 'especes');
   const remark = req.body.remark ? String(req.body.remark) : null;
@@ -1283,139 +1468,295 @@ router.post('/salaries/:workforceId/pay', async (req, res) => {
   const siteKey = requestedSite && !isMonthlyWorkforce(worker) ? requestedSite : '';
   const trancheSpecified = Object.prototype.hasOwnProperty.call(req.body, 'tranche');
   const trancheKey = siteKey && trancheSpecified ? String(req.body.tranche || '').trim() : '';
-  const periodStart = new Date(periodYear, periodMonth - 1, 1);
-  const periodEnd = new Date(periodYear, periodMonth, 0, 23, 59, 59, 999);
   const dateFromBody = String(req.body.dateFrom || '');
   const dateToBody = String(req.body.dateTo || '');
+  const fallbackYear = Number(req.body.periodYear) || new Date().getFullYear();
+  const fallbackMonth = Number(req.body.periodMonth) || new Date().getMonth() + 1;
+  const periodStart = new Date(fallbackYear, fallbackMonth - 1, 1);
+  const periodEnd = new Date(fallbackYear, fallbackMonth, 0, 23, 59, 59, 999);
   const ranged = dateFromBody || dateToBody
     ? parseDateRange(dateFromBody || undefined, dateToBody || undefined)
     : { from: periodStart, to: periodEnd };
   const from = ranged.from || periodStart;
   const to = ranged.to || periodEnd;
+  const periodYear = from.getFullYear();
+  const periodMonth = from.getMonth() + 1;
 
-  const rawPointages = await prisma.pointage.findMany({
-    where: {
-      workforceId,
-      date: { gte: from, lte: to },
-      ...(siteKey ? { chantierId: siteKey } : {}),
-      ...(siteKey && trancheSpecified ? pointageTrancheMatch(trancheKey) : {}),
-    },
-  });
-  const pointages = (await attachOvertimeHours(rawPointages)).map((p) => ({
-    ...p,
-    bonus: resolvedOvertimeAmount(p, worker.dailySalary || 0),
-  }));
-  const computed = computeWorkerPeriodSalary(worker, pointages);
-  const extras = await listPayrollExtras({
-    workforceId,
-    chantierId: siteKey || undefined,
-    tranche: siteKey && trancheSpecified ? trancheKey : undefined,
-    from,
-    to,
-  });
-  const extra = extraTotals(extras);
-  const bonuses = roundMoneyAmount(computed.bonuses + extra.bonuses);
-  const advances = roundMoneyAmount(computed.advances + extra.advances);
-  const netDue = Math.max(0, roundMoneyAmount(computed.brut + bonuses - advances));
+  const clientRequestId = String(req.body.clientRequestId || '').trim().slice(0, 80) || null;
+  const paidAt = paymentInstant(req.body.paidAt);
+  const preparedReference = await nextReference('MO');
+  await ensureOvertimeColumn();
 
-  if (netDue <= 0) {
-    return res.status(400).json({ message: 'Aucun salaire dû pour cette période' });
-  }
-
-  const periodRecords = await prisma.workforcePayrollRecord.findMany({
-    where: { workforceId, periodYear, periodMonth },
-    include: { payments: { select: { amount: true } } },
-  });
-  const existing = periodRecords.find((r) => r.chantierId === siteKey && String(r.tranche || '') === trancheKey);
-  const paidElsewhere = roundMoneyAmount(periodRecords
-    .filter((r) => r.chantierId !== siteKey)
-    .reduce((s, r) => s + payrollRecordPaid(r), 0));
-  const prevPaid = payrollRecordPaid(existing || { amountPaid: 0, payments: [] });
-  const amountPaid = roundMoneyAmount(prevPaid + amount);
-  const globalPaid = roundMoneyAmount(
-    periodRecords.filter((r) => !String(r.chantierId || '')).reduce((s, r) => s + payrollRecordPaid(r), 0),
-  );
-  const cap = siteKey ? Math.max(0, roundMoneyAmount(netDue - globalPaid)) : Math.max(0, roundMoneyAmount(netDue - paidElsewhere));
-  const paidOnSite = siteKey && !trancheSpecified
-    ? roundMoneyAmount(periodRecords.filter((r) => r.chantierId === siteKey).reduce((s, r) => s + payrollRecordPaid(r), 0))
-    : prevPaid;
-  const paidForCap = siteKey && !trancheSpecified ? paidOnSite : prevPaid;
-  const nextForCap = roundMoneyAmount(paidForCap + amount);
-  if (nextForCap > cap + 0.01) {
-    const left = Math.round(Math.max(0, cap - paidForCap) * 100) / 100;
-    return res.status(400).json({
-      message: `Montant supérieur au reste dû (${left.toLocaleString('fr-MA')} MAD)`,
-    });
-  }
-
-  const remaining = siteKey
-    ? Math.max(0, roundMoneyAmount(netDue - amountPaid))
-    : Math.max(0, roundMoneyAmount(netDue - amountPaid - paidElsewhere));
-  const status = salaryPayStatus(netDue, amountPaid, remaining);
-  const reference = existing?.reference || (await nextReference('MO'));
-
-  const record = await prisma.workforcePayrollRecord.upsert({
-    where: {
-      workforceId_periodYear_periodMonth_chantierId_tranche: {
-        workforceId,
-        periodYear,
-        periodMonth,
-        chantierId: siteKey,
-        tranche: trancheKey,
-      },
-    },
-    create: {
-      reference,
-      workforceId,
-      ...(siteKey ? { chantierId: siteKey } : {}),
-      tranche: trancheKey,
-      periodYear,
-      periodMonth,
-      brut: computed.brut,
-      advances,
-      bonuses,
-      netDue,
-      amountPaid,
-      remaining,
-      paymentMode,
-      status,
-      paidAt: paymentInstant(req.body.paidAt),
-      remark,
-    },
-    update: {
-      brut: computed.brut,
-      advances,
-      bonuses,
-      netDue,
-      amountPaid,
-      remaining,
-      paymentMode,
-      status,
-      paidAt: paymentInstant(req.body.paidAt),
-      ...(remark != null ? { remark } : {}),
-    },
-    include: { workforce: { select: { firstName: true, lastName: true, reference: true } } },
-  });
-
-  await prisma.$executeRawUnsafe(
-    `UPDATE WorkforcePayrollRecord SET cashAccountId = ? WHERE id = ?`,
-    bankAccount.accountId,
-    record.id,
-  );
-  await syncWorkforcePayrollMovement(record, req);
+  let record;
   try {
-    await prisma.workforcePayrollPayment.create({
-      data: {
-        recordId: record.id,
-        amount,
-        paymentMode,
-        paidAt: paymentInstant(req.body.paidAt),
-        remark,
-      },
-    });
+    record = await prisma.$transaction(async (tx) => {
+      const db = tx as unknown as PayrollDb;
+      await db.$queryRawUnsafe('PRAGMA busy_timeout=15000');
+      await db.$executeRawUnsafe(
+        `INSERT INTO "WorkforcePayrollPayLock" ("workforceId", "workspaceId", "touchedAt")
+         VALUES (?, ?, ?)
+         ON CONFLICT("workforceId") DO UPDATE SET "touchedAt" = excluded."touchedAt"`,
+        workforceId,
+        getWorkspaceId(),
+        new Date().toISOString(),
+      );
+
+      if (clientRequestId) {
+        const repeated = await db.$queryRawUnsafe<Array<{ id: string }>>(
+          `SELECT id FROM "WorkforcePayrollPayment" WHERE "clientRequestId" = ? AND "workspaceId" = ? LIMIT 1`,
+          clientRequestId,
+          getWorkspaceId(),
+        );
+        if (repeated.length) {
+          throw new PayrollPayError(409, 'Cette demande de paiement a déjà été enregistrée');
+        }
+      }
+
+      const context = await loadWorkerPayrollContext([workforceId], siteKey, from, to, db);
+      const rawPointages = context.rawPointages.filter((p) => {
+        if (siteKey && trancheSpecified && String(p.tranche || '') !== trancheKey) return false;
+        return true;
+      });
+      const pointages = (await attachOvertimeHours(rawPointages, db)).map((p) => ({
+        ...p,
+        bonus: resolvedOvertimeAmount(p, worker.dailySalary || 0),
+      }));
+      const viewPointages = pointages.filter((p) => p.date >= from && p.date <= to);
+      const computed = computeWorkerPeriodSalary(worker, viewPointages);
+      const extras = await listPayrollExtras({
+        workforceId,
+        chantierId: siteKey || undefined,
+        tranche: siteKey && trancheSpecified ? trancheKey : undefined,
+        from: context.spanFrom,
+        to: context.spanTo,
+      }, db);
+      const extra = extraTotals(extras.filter((row) => {
+        const at = new Date(row.occurredAt);
+        return at >= from && at <= to;
+      }));
+      let bonuses = roundMoneyAmount(computed.bonuses + extra.bonuses);
+      let advances = roundMoneyAmount(computed.advances + extra.advances);
+      let netDue = Math.max(0, roundMoneyAmount(computed.brut + bonuses - advances));
+      let remainingBefore = netDue;
+
+      if (!isMonthlyWorkforce(worker)) {
+        const rate = roundSalaryAmount(worker.dailySalary);
+        const settled = settleDailyPayroll({
+          days: pointages.map((p) => ({
+            date: p.date,
+            totalDay: p.totalDay,
+            rate: rate > 0 ? rate : Number(p.dayRate) || 0,
+            bonus: p.bonus,
+            advance: p.advance,
+            chantierId: p.chantierId,
+          })),
+          payments: context.paymentsByWorker.get(workforceId) || [],
+          extras: extras.map((row) => ({
+            date: new Date(row.occurredAt),
+            kind: row.kind,
+            amount: row.amount,
+            chantierId: row.chantierId,
+          })),
+          viewFrom: from,
+          viewTo: to,
+          chantierId: siteKey || undefined,
+        });
+        bonuses = settled.bonuses;
+        advances = settled.advances;
+        netDue = settled.netDue;
+        remainingBefore = settled.remaining;
+      }
+
+      if (netDue <= 0) throw new PayrollPayError(400, 'Aucun salaire dû pour cette période');
+      if (remainingBefore <= 0) throw new PayrollPayError(400, 'Ces journées sont déjà réglées');
+
+      const periodRecords = await db.workforcePayrollRecord.findMany({
+        where: { workforceId, periodYear, periodMonth },
+        include: { payments: { select: { amount: true } } },
+      });
+      const existing = periodRecords.find((r) => r.chantierId === siteKey && String(r.tranche || '') === trancheKey);
+      const paidElsewhere = roundMoneyAmount(periodRecords
+        .filter((r) => r.chantierId !== siteKey)
+        .reduce((s, r) => s + payrollRecordPaid(r), 0));
+      const prevPaid = payrollRecordPaid(existing || { amountPaid: 0, payments: [] });
+      const amountPaid = roundMoneyAmount(prevPaid + amount);
+      const globalPaid = roundMoneyAmount(
+        periodRecords.filter((r) => !String(r.chantierId || '')).reduce((s, r) => s + payrollRecordPaid(r), 0),
+      );
+      const cap = isMonthlyWorkforce(worker)
+        ? (siteKey ? Math.max(0, roundMoneyAmount(netDue - globalPaid)) : Math.max(0, roundMoneyAmount(netDue - paidElsewhere)))
+        : remainingBefore;
+      const paidOnSite = siteKey && !trancheSpecified
+        ? roundMoneyAmount(periodRecords.filter((r) => r.chantierId === siteKey).reduce((s, r) => s + payrollRecordPaid(r), 0))
+        : prevPaid;
+      const paidForCap = isMonthlyWorkforce(worker) ? (siteKey && !trancheSpecified ? paidOnSite : prevPaid) : 0;
+      const nextForCap = roundMoneyAmount(paidForCap + amount);
+      if (nextForCap > cap + 0.01) {
+        const left = Math.round(Math.max(0, cap - paidForCap) * 100) / 100;
+        throw new PayrollPayError(400, `Montant supérieur au reste dû (${left.toLocaleString('fr-MA')} MAD)`);
+      }
+      if (!isMonthlyWorkforce(worker) && amount > remainingBefore + 0.01) {
+        throw new PayrollPayError(400, `Montant supérieur au reste dû (${remainingBefore.toLocaleString('fr-MA')} MAD)`);
+      }
+
+      const remaining = isMonthlyWorkforce(worker)
+        ? (siteKey
+          ? Math.max(0, roundMoneyAmount(netDue - amountPaid))
+          : Math.max(0, roundMoneyAmount(netDue - amountPaid - paidElsewhere)))
+        : Math.max(0, roundMoneyAmount(remainingBefore - amount));
+      const status = salaryPayStatus(netDue, roundMoneyAmount(netDue - remaining), remaining);
+      const reference = existing?.reference || preparedReference;
+
+      const saved = await db.workforcePayrollRecord.upsert({
+        where: {
+          workforceId_periodYear_periodMonth_chantierId_tranche: {
+            workforceId,
+            periodYear,
+            periodMonth,
+            chantierId: siteKey,
+            tranche: trancheKey,
+          },
+        },
+        create: {
+          reference,
+          workforceId,
+          ...(siteKey ? { chantierId: siteKey } : {}),
+          tranche: trancheKey,
+          periodYear,
+          periodMonth,
+          brut: computed.brut,
+          advances,
+          bonuses,
+          netDue,
+          amountPaid,
+          remaining,
+          paymentMode,
+          status,
+          paidAt,
+          remark,
+        },
+        update: {
+          brut: computed.brut,
+          advances,
+          bonuses,
+          netDue,
+          amountPaid,
+          remaining,
+          paymentMode,
+          status,
+          paidAt,
+          ...(remark != null ? { remark } : {}),
+        },
+        include: { workforce: { select: { firstName: true, lastName: true, reference: true } } },
+      });
+
+      await db.$executeRawUnsafe(
+        `UPDATE WorkforcePayrollRecord SET cashAccountId = ? WHERE id = ?`,
+        bankAccount.accountId,
+        saved.id,
+      );
+      const createdPayment = await db.workforcePayrollPayment.create({
+        data: {
+          recordId: saved.id,
+          amount,
+          paymentMode,
+          paidAt,
+          remark,
+        },
+      });
+      await savePaymentCover(createdPayment.id, from, to, db, clientRequestId);
+      await writePayrollCashMovementTx(db, saved, bankAccount.accountId);
+
+      if (!isMonthlyWorkforce(worker)) {
+        const after = await loadWorkerPayrollContext([workforceId], siteKey, from, to, db);
+        const afterRaw = after.rawPointages.filter((p) => {
+          if (siteKey && trancheSpecified && String(p.tranche || '') !== trancheKey) return false;
+          return true;
+        });
+        const afterPointages = (await attachOvertimeHours(afterRaw, db)).map((p) => ({
+          ...p,
+          bonus: resolvedOvertimeAmount(p, worker.dailySalary || 0),
+        }));
+        const afterExtras = await listPayrollExtras({
+          workforceId,
+          chantierId: siteKey || undefined,
+          tranche: siteKey && trancheSpecified ? trancheKey : undefined,
+          from: after.spanFrom,
+          to: after.spanTo,
+        }, db);
+        const rate = roundSalaryAmount(worker.dailySalary);
+        const verified = settleDailyPayroll({
+          days: afterPointages.map((p) => ({
+            date: p.date,
+            totalDay: p.totalDay,
+            rate: rate > 0 ? rate : Number(p.dayRate) || 0,
+            bonus: p.bonus,
+            advance: p.advance,
+            chantierId: p.chantierId,
+          })),
+          payments: after.paymentsByWorker.get(workforceId) || [],
+          extras: afterExtras.map((row) => ({
+            date: new Date(row.occurredAt),
+            kind: row.kind,
+            amount: row.amount,
+            chantierId: row.chantierId,
+          })),
+          viewFrom: from,
+          viewTo: to,
+          chantierId: siteKey || undefined,
+        });
+        const applied = roundMoneyAmount(remainingBefore - verified.remaining);
+        if (verified.remaining < -0.01 || applied > amount + 0.01 || amount > remainingBefore + 0.01) {
+          throw new PayrollPayError(409, 'Le reste dû a changé pendant l’enregistrement. Réessayez.');
+        }
+      }
+      return saved;
+    }, { maxWait: 20000, timeout: 20000 });
+  } catch (err) {
+    if (err instanceof PayrollPayError) return res.status(err.status).json({ message: err.message });
+    if (isSqliteBusy(err)) {
+      return res.status(409).json({ message: 'Un autre paiement est en cours pour cet ouvrier. Réessayez.' });
+    }
+    const text = err instanceof Error ? err.message : String(err);
+    if (/UNIQUE constraint failed|clientRequestId/i.test(text)) {
+      return res.status(409).json({ message: 'Cette demande de paiement a déjà été enregistrée' });
+    }
+    throw err;
+  }
+
+  try {
     await syncWorkforcePayrollMovement(record, req);
   } catch (err) {
-    console.error('WorkforcePayrollPayment', err);
+    console.error('Caisse paie : reprise après paiement', err);
+  }
+  let cash = await inspectPayrollCashMovement(record.id, record.amountPaid);
+  if (cash.missing || cash.mismatch) {
+    try {
+      await syncWorkforcePayrollMovement(record, req);
+    } catch (err) {
+      console.error('Caisse paie : seconde reprise', err);
+    }
+    cash = await inspectPayrollCashMovement(record.id, record.amountPaid);
+  }
+  if (cash.missing || cash.duplicate || cash.mismatch) {
+    await audit(
+      req,
+      'caisse_ecart',
+      'WorkforcePayrollRecord',
+      record.id,
+      cash.duplicate
+        ? 'Mouvement de caisse en double détecté'
+        : cash.missing
+          ? 'Mouvement de caisse manquant après paiement'
+          : 'Montant de caisse différent du salaire payé',
+    );
+    return res.status(500).json({
+      message: cash.duplicate
+        ? 'Paiement enregistré, mais plusieurs mouvements de caisse ont été détectés. Validation manuelle requise.'
+        : 'Paiement enregistré, mais le mouvement de caisse n’a pas pu être confirmé. Réessayez la synchronisation.',
+      payrollId: record.id,
+      cash,
+    });
   }
   await audit(
     req,
@@ -1436,20 +1777,36 @@ router.get('/salaries/:workforceId/payments', async (req, res) => {
   const worker = await prisma.workforce.findUnique({ where: { id: workforceId }, select: { id: true } });
   if (!worker) return res.status(404).json({ message: 'Ouvrier introuvable' });
 
+  const dateFrom = String(req.query.dateFrom || '');
+  const dateTo = String(req.query.dateTo || '');
+  const range = dateFrom || dateTo ? parseDateRange(dateFrom || undefined, dateTo || undefined) : null;
   const records = await prisma.workforcePayrollRecord.findMany({
     where: {
       workforceId,
-      periodYear,
-      periodMonth,
+      ...(range ? {} : { periodYear, periodMonth }),
       ...(chantierId ? { OR: [{ chantierId }, { chantierId: '' }] } : {}),
     },
     include: { payments: { orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }] } },
     orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }],
   });
+  const paymentIds = records.flatMap((record) => record.payments.map((payment) => payment.id));
+  const covers = range ? await loadPaymentCovers(paymentIds) : new Map();
+
+  const overlaps = (payment: { dateFrom?: Date | null; dateTo?: Date | null }, record: { periodYear: number; periodMonth: number }) => {
+    if (!range) return true;
+    return coversOverlap({
+      amount: 0,
+      paidAt: new Date(),
+      dateFrom: payment.dateFrom || null,
+      dateTo: payment.dateTo || null,
+      periodYear: record.periodYear,
+      periodMonth: record.periodMonth,
+    }, range.from, range.to);
+  };
 
   const items = records.flatMap((record) => {
     if (record.payments.length) {
-      return record.payments.map((payment) => ({
+      return record.payments.filter((payment) => overlaps(covers.get(payment.id) || {}, record)).map((payment) => ({
         id: payment.id as string | null,
         recordId: record.id,
         amount: roundMoneyAmount(payment.amount),
@@ -1462,6 +1819,7 @@ router.get('/salaries/:workforceId/payments', async (req, res) => {
       }));
     }
     if (payrollRecordPaid(record) <= 0) return [];
+    if (!overlaps({}, record)) return [];
     return [{
       id: null as string | null,
       recordId: record.id,
@@ -1959,6 +2317,8 @@ router.get('/:id/payroll-lines', async (req, res) => {
     workforceId: string;
     chantierId: string;
     tranche: string | null;
+    periodYear: number;
+    periodMonth: number;
     amountPaid: number;
     paymentMode: string | null;
     paidAt: Date | null;
@@ -1968,12 +2328,12 @@ router.get('/:id/payroll-lines', async (req, res) => {
   if (ids.length) {
     try {
       records = await prisma.workforcePayrollRecord.findMany({
-        where: { workforceId: { in: ids }, periodYear: py, periodMonth: pm },
+        where: { workforceId: { in: ids } },
         include: { payments: { orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }] } },
       });
     } catch {
       records = await prisma.workforcePayrollRecord.findMany({
-        where: { workforceId: { in: ids }, periodYear: py, periodMonth: pm },
+        where: { workforceId: { in: ids } },
       });
     }
   }
@@ -1995,9 +2355,16 @@ router.get('/:id/payroll-lines', async (req, res) => {
   }
 
   const presentIds = new Set([...buckets.values()].map((b) => b.workforceId));
+  const recordOverlapsView = (record: { periodYear: number; periodMonth: number }) => {
+    const start = new Date(record.periodYear, record.periodMonth - 1, 1);
+    const end = new Date(record.periodYear, record.periodMonth, 0, 23, 59, 59, 999);
+    if (from && end < from) return false;
+    if (to && start > to) return false;
+    return true;
+  };
   const paidMissingIds = [...new Set(
     records
-      .filter((r) => payrollRecordPaid(r) > 0 && (r.chantierId === chantierId || !String(r.chantierId || '')))
+      .filter((r) => payrollRecordPaid(r) > 0 && recordOverlapsView(r) && (r.chantierId === chantierId || !String(r.chantierId || '')))
       .map((r) => r.workforceId)
       .filter((id) => !presentIds.has(id)),
   )];
@@ -2033,25 +2400,70 @@ router.get('/:id/payroll-lines', async (req, res) => {
     }
   }
 
+  const payrollContext = ids.length ? await loadWorkerPayrollContext(ids, chantierId, from, to) : null;
+  const settledByWorker = new Map<string, ReturnType<typeof settleDailyPayroll>>();
+  if (payrollContext) {
+    const settleWorkers = await prisma.workforce.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, dailySalary: true, salaryPeriod: true, contractType: true },
+    });
+    const settlePointages = await attachOvertimeHours(payrollContext.rawPointages);
+    const settleExtras = await listPayrollExtras({
+      workforceIds: ids,
+      chantierId,
+      from: payrollContext.spanFrom,
+      to: payrollContext.spanTo,
+    });
+    for (const worker of settleWorkers) {
+      if (isMonthlyWorkforce(worker)) continue;
+      const daily = roundSalaryAmount(worker.dailySalary);
+      settledByWorker.set(worker.id, settleDailyPayroll({
+        days: settlePointages.filter((p) => p.workforceId === worker.id).map((p) => ({
+          date: p.date,
+          totalDay: p.totalDay,
+          rate: daily > 0 ? daily : Number(p.dayRate) || 0,
+          bonus: resolvedOvertimeAmount(p, daily),
+          advance: p.advance,
+          chantierId: p.chantierId,
+        })),
+        payments: payrollContext.paymentsByWorker.get(worker.id) || [],
+        extras: settleExtras.filter((row) => row.workforceId === worker.id).map((row) => ({
+          date: new Date(row.occurredAt),
+          kind: row.kind,
+          amount: row.amount,
+          chantierId: row.chantierId,
+        })),
+        viewFrom: from,
+        viewTo: to,
+        chantierId,
+      }));
+    }
+  }
+
   const lines = [...buckets.values()]
     .map((b) => {
-      const brutRound = b.monthly ? roundSalaryAmount(b.brut) : roundSalaryAmount(b.brut);
+      const brutRound = b.monthly ? roundSalaryAmount(b.brut) : roundMoneyAmount(b.brut);
       const bonusRound = roundMoneyAmount(b.bonuses);
       const advanceRound = roundMoneyAmount(b.advances);
       const dueRound = Math.max(0, roundMoneyAmount(brutRound + bonusRound - advanceRound));
-      const own = records.filter((r) => r.workforceId === b.workforceId && r.chantierId === (b.monthly ? '' : chantierId));
+      const own = records.filter((r) => r.workforceId === b.workforceId && r.periodYear === py && r.periodMonth === pm && r.chantierId === (b.monthly ? '' : chantierId));
       const record = own.find((r) => String(r.tranche || '') === (b.monthly ? '' : b.tranche));
-      const workerPaid = roundMoneyAmount(records
-        .filter((r) => r.workforceId === b.workforceId && (b.monthly
-          ? !String(r.chantierId || '')
-          : r.chantierId === chantierId || !String(r.chantierId || '')))
-        .reduce((s, r) => s + payrollRecordPaid(r), 0));
-      const workerDue = [...buckets.values()]
-        .filter((row) => row.workforceId === b.workforceId)
-        .reduce((s, row) => {
-          const brut = roundSalaryAmount(row.brut);
-          return s + Math.max(0, roundMoneyAmount(brut + roundMoneyAmount(row.bonuses) - roundMoneyAmount(row.advances)));
-        }, 0);
+      const settled = settledByWorker.get(b.workforceId);
+      const workerPaid = settled
+        ? settled.amountPaid
+        : roundMoneyAmount(records
+          .filter((r) => r.workforceId === b.workforceId && r.periodYear === py && r.periodMonth === pm && (b.monthly
+            ? !String(r.chantierId || '')
+            : r.chantierId === chantierId || !String(r.chantierId || '')))
+          .reduce((s, r) => s + payrollRecordPaid(r), 0));
+      const workerDue = settled
+        ? settled.netDue
+        : [...buckets.values()]
+          .filter((row) => row.workforceId === b.workforceId)
+          .reduce((s, row) => {
+            const brut = row.monthly ? roundSalaryAmount(row.brut) : roundMoneyAmount(row.brut);
+            return s + Math.max(0, roundMoneyAmount(brut + roundMoneyAmount(row.bonuses) - roundMoneyAmount(row.advances)));
+          }, 0);
       const paid = workerDue > 0
         ? roundMoneyAmount(workerPaid * (dueRound / workerDue))
         : (workerPaid > 0 ? workerPaid : 0);
@@ -2157,13 +2569,57 @@ router.get('/salaries/:workforceId', async (req, res) => {
   });
 
   const salary = computeWorkerPeriodSalary(worker, pointages);
+  let settled = null as null | ReturnType<typeof settleDailyPayroll>;
+  let coveragePayments: PayrollCoverPayment[] = [];
+  if (!isMonthlyWorkforce(worker)) {
+    const context = await loadWorkerPayrollContext([workforceId], '', from, to);
+    coveragePayments = context.paymentsByWorker.get(workforceId) || [];
+    const spanPointages = (await attachOvertimeHours(context.rawPointages)).map((p) => ({
+      ...p,
+      bonus: resolvedOvertimeAmount(p, worker.dailySalary || 0),
+    }));
+    const extras = await listPayrollExtras({
+      workforceId,
+      from: context.spanFrom,
+      to: context.spanTo,
+    });
+    const rate = roundSalaryAmount(worker.dailySalary);
+    settled = settleDailyPayroll({
+      days: spanPointages.map((p) => ({
+        date: p.date,
+        totalDay: p.totalDay,
+        rate: rate > 0 ? rate : Number(p.dayRate) || 0,
+        bonus: p.bonus,
+        advance: p.advance,
+        chantierId: p.chantierId,
+      })),
+      payments: context.paymentsByWorker.get(workforceId) || [],
+      extras: extras.map((row) => ({
+        date: new Date(row.occurredAt),
+        kind: row.kind,
+        amount: row.amount,
+        chantierId: row.chantierId,
+      })),
+      viewFrom: from,
+      viewTo: to,
+    });
+  }
   res.json({
     worker,
     salary: {
       ...salary,
+      ...(settled || {}),
+      net: settled ? settled.netDue : salary.net,
       dailySalary: roundSalaryAmount(worker.dailySalary),
       monthlySalary: roundSalaryAmount(worker.monthlySalary),
       salaryPeriod: salary.salaryPeriod,
+      coverageReview: settled && legacyPartialNeedsReview(
+        coveragePayments,
+        settled.netDue,
+        settled.remaining,
+        from,
+        to,
+      ) ? 'manual' : null,
     },
     pointages: isMonthlyWorkforce(worker) ? [] : pointages,
   });
@@ -3005,20 +3461,20 @@ router.get('/pointage/by-worker', async (req, res) => {
     req.query.dateTo ? String(req.query.dateTo) : undefined,
   );
   const paidIds = [...map.keys()];
-  if (paidIds.length && chantierFilter) {
-    const extras = await listPayrollExtras({
-      workforceIds: paidIds,
-      chantierId: chantierFilter,
-      tranche: trancheFilter || undefined,
-      from: paidFrom,
-      to: paidTo,
-    });
-    for (const row of extras) {
-      const entry = map.get(row.workforceId);
-      if (!entry) continue;
-      if (row.kind === 'bonus') entry.bonuses += row.amount;
-      else if (row.kind === 'advance') entry.advances += row.amount;
-    }
+  const byWorkerExtras = paidIds.length
+    ? await listPayrollExtras({
+        workforceIds: paidIds,
+        ...(chantierFilter ? { chantierId: chantierFilter } : {}),
+        ...(trancheFilter ? { tranche: trancheFilter } : {}),
+        from: paidFrom,
+        to: paidTo,
+      })
+    : [];
+  for (const row of byWorkerExtras) {
+    const entry = map.get(row.workforceId);
+    if (!entry) continue;
+    if (row.kind === 'bonus') entry.bonuses += row.amount;
+    else if (row.kind === 'advance') entry.advances += row.amount;
   }
   const paidRecords = paidIds.length
     ? await prisma.workforcePayrollRecord.findMany({
@@ -3040,6 +3496,10 @@ router.get('/pointage/by-worker', async (req, res) => {
     if (paidTo && start > paidTo) return false;
     return true;
   };
+  const byWorkerContext = paidIds.length
+    ? await loadWorkerPayrollContext(paidIds, chantierFilter, paidFrom, paidTo)
+    : null;
+  const byWorkerPointages = byWorkerContext ? await attachOvertimeHours(byWorkerContext.rawPointages) : [];
   const items = [...map.values()]
     .map((e) => {
       const payments = paidRecords
@@ -3068,11 +3528,34 @@ router.get('/pointage/by-worker', async (req, res) => {
             legacy: true,
           }];
         });
-      const amountPaid = roundMoneyAmount(payments.reduce((s, r) => s + r.amount, 0));
-      const brut = roundSalaryAmount(e.brut);
-      const bonuses = roundMoneyAmount(e.bonuses);
-      const advances = roundMoneyAmount(e.advances);
-      const due = Math.max(0, roundMoneyAmount(brut + bonuses - advances));
+      const rate = roundSalaryAmount(e.workforce.dailySalary || 0);
+      const settled = byWorkerContext
+        ? settleDailyPayroll({
+            days: byWorkerPointages.filter((p) => p.workforceId === e.workforce.id).map((p) => ({
+              date: p.date,
+              totalDay: p.totalDay,
+              rate: rate > 0 ? rate : Number(p.dayRate) || 0,
+              bonus: resolvedOvertimeAmount(p, rate),
+              advance: p.advance,
+              chantierId: p.chantierId,
+            })),
+            payments: byWorkerContext.paymentsByWorker.get(e.workforce.id) || [],
+            extras: byWorkerExtras.filter((row) => row.workforceId === e.workforce.id).map((row) => ({
+              date: new Date(row.occurredAt),
+              kind: row.kind,
+              amount: row.amount,
+              chantierId: row.chantierId,
+            })),
+            viewFrom: paidFrom,
+            viewTo: paidTo,
+            chantierId: chantierFilter || undefined,
+          })
+        : null;
+      const amountPaid = settled ? settled.amountPaid : roundMoneyAmount(payments.reduce((s, r) => s + r.amount, 0));
+      const brut = settled ? settled.brut : roundMoneyAmount(e.brut);
+      const bonuses = settled ? settled.bonuses : roundMoneyAmount(e.bonuses);
+      const advances = settled ? settled.advances : roundMoneyAmount(e.advances);
+      const due = settled ? settled.netDue : Math.max(0, roundMoneyAmount(brut + bonuses - advances));
       return {
         workforceId: e.workforce.id,
         workforce: {
@@ -3094,7 +3577,7 @@ router.get('/pointage/by-worker', async (req, res) => {
         advances,
         amountPaid,
         payments,
-        remaining: Math.max(0, roundMoneyAmount(due - amountPaid)),
+        remaining: settled ? settled.remaining : Math.max(0, roundMoneyAmount(due - amountPaid)),
         firstDate: e.firstDate,
         lastDate: e.lastDate,
       };

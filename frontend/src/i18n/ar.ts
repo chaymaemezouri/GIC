@@ -2494,6 +2494,7 @@ const ar: Dict = {
     dayStepHint: 'خطوة 0,125 ي (= 1 س)',
     daysStepTitle: 'أيام (0,125)',
     debitBalanceHint: 'سيُخصم المبلغ تلقائياً من الرصيد.',
+    legacyCoverageWarning: 'دفعة قديمة جزئية بلا فترة أيام محددة. تحقق من التغطية قبل أي دفع أو تسوية جديدة.',
     deleteAttendance: 'حذف الحضور',
     deletePaymentHint: 'سيتم خصم المبلغ من إجماليات البيع/الإيجار المرتبطة. الإجراء مسجّل في السجل.',
     deleteTaskRecalc: 'الحذف يعيد حساب التقدم الإجمالي للورشة.',

@@ -52,6 +52,7 @@ type SalaryRow = {
     pointageCount: number;
     payrollId?: string | null;
     salaryPeriod?: string;
+    coverageReview?: 'manual' | null;
   };
 };
 
@@ -83,7 +84,12 @@ type SalaryPayment = {
 
 function monthStartISO() {
   const d = new Date();
-  return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+}
+
+function todayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 function localDateValue(value: string) {
@@ -133,7 +139,7 @@ export default function SalairesPage({
     totalAdvances: 0, totalBonuses: 0, totalPaid: 0, totalRemaining: 0,
   });
   const [dateFrom, setDateFrom] = useState(monthStartISO);
-  const [dateTo, setDateTo] = useState(new Date().toISOString().slice(0, 10));
+  const [dateTo, setDateTo] = useState(todayISO);
   const [q, setQ] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [activeFilter, setActiveFilter] = useState('true');
@@ -154,7 +160,7 @@ export default function SalairesPage({
   const [payLoading, setPayLoading] = useState(false);
   const [payError, setPayError] = useState('');
   const [bulkOpen, setBulkOpen] = useState(false);
-  const [bulkLines, setBulkLines] = useState<{ id: string; name: string; max: number; amount: string }[]>([]);
+  const [bulkLines, setBulkLines] = useState<{ id: string; name: string; max: number; amount: string; coverageReview?: 'manual' | null }[]>([]);
   const [historyRow, setHistoryRow] = useState<SalaryRow | null>(null);
   const [historyItems, setHistoryItems] = useState<SalaryPayment[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -286,6 +292,7 @@ export default function SalairesPage({
         name: `${row.firstName} ${row.lastName}`,
         max: payableOf(row),
         amount: String(payableOf(row)),
+        coverageReview: row.salary.coverageReview,
       }));
     if (!lines.length) {
       void appAlert(t('pages.salaryPayNone'));
@@ -316,7 +323,7 @@ export default function SalairesPage({
     }
     setPayLoading(true);
     setPayError('');
-    const d = new Date(dateFrom);
+    const d = new Date(`${dateFrom}T12:00:00`);
     const paid = new Set<string>();
     try {
       for (const line of ready) {
@@ -330,6 +337,7 @@ export default function SalairesPage({
             cashAccountId: payAccount,
             dateFrom,
             dateTo,
+            clientRequestId: crypto.randomUUID(),
             ...((lockChantierId || chantierFilter) ? { chantierId: lockChantierId || chantierFilter } : {}),
           }),
         });
@@ -358,7 +366,7 @@ export default function SalairesPage({
     }
     setPayLoading(true);
     try {
-      const d = new Date(dateFrom);
+      const d = new Date(`${dateFrom}T12:00:00`);
       await api(`/chantiers/salaries/${payOpen.id}/pay`, {
         method: 'POST',
         body: JSON.stringify({
@@ -369,6 +377,7 @@ export default function SalairesPage({
           cashAccountId: payAccount,
           dateFrom,
           dateTo,
+          clientRequestId: crypto.randomUUID(),
           ...((lockChantierId || chantierFilter) ? { chantierId: lockChantierId || chantierFilter } : {}),
         }),
       });
@@ -383,7 +392,7 @@ export default function SalairesPage({
   }
 
   function paymentPeriod() {
-    const d = new Date(dateFrom);
+    const d = new Date(`${dateFrom}T12:00:00`);
     return { periodYear: d.getFullYear(), periodMonth: d.getMonth() + 1 };
   }
 
@@ -396,6 +405,8 @@ export default function SalairesPage({
         periodYear: String(periodYear),
         periodMonth: String(periodMonth),
       });
+      if (dateFrom) qs.set('dateFrom', dateFrom);
+      if (dateTo) qs.set('dateTo', dateTo);
       const site = lockChantierId || chantierFilter;
       if (site) qs.set('chantierId', site);
       const res = await api<{ items: SalaryPayment[] }>(`/chantiers/salaries/${row.id}/payments?${qs}`);
@@ -841,7 +852,12 @@ export default function SalairesPage({
                   <Td mac className="font-semibold">{formatMad(r.salary.netDue)}</Td>
                   <Td mac className="text-gic-emerald">{formatMad(r.salary.amountPaid)}</Td>
                   <Td mac>{r.salary.remaining > 0 ? formatMad(r.salary.remaining) : '—'}</Td>
-                  <Td mac><StatusPill status={r.salary.status} quiet /></Td>
+                  <Td mac>
+                    <StatusPill status={r.salary.status} quiet />
+                    {r.salary.coverageReview === 'manual' && (
+                      <p className="text-[11px] text-gic-coral mt-1">{t('msg.legacyCoverageWarning')}</p>
+                    )}
+                  </Td>
                   <Td mac>
                     <span className="mac-chip mac-chip-blue">{isMois ? '—' : r.salary.pointageCount}</span>
                   </Td>
@@ -908,6 +924,9 @@ export default function SalairesPage({
               <option value="versement">{t('fields.modeVersement')}</option>
             </Select>
             <p className="text-[11px] text-gic-muted">{t('msg.debitBalanceHint')}</p>
+            {payOpen.salary.coverageReview === 'manual' && (
+              <p className="text-[12px] text-gic-coral">{t('msg.legacyCoverageWarning')}</p>
+            )}
             {payError && <p className="text-[12px] text-gic-coral">{payError}</p>}
           </form>
         )}
@@ -971,6 +990,9 @@ export default function SalairesPage({
           </TableWrap>
           <p className="text-[13px] font-semibold text-right">{t('listPrint.total')} {formatMad(bulkTotal())}</p>
           <p className="text-[11px] text-gic-muted">{t('msg.debitBalanceHint')}</p>
+          {bulkLines.some((line) => line.coverageReview === 'manual') && (
+            <p className="text-[12px] text-gic-coral">{t('msg.legacyCoverageWarning')}</p>
+          )}
           {payError && <p className="text-[12px] text-gic-coral">{payError}</p>}
         </form>
       </Modal>

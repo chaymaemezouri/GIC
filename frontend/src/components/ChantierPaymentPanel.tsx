@@ -548,6 +548,7 @@ export function ChantierPaymentPanel({
             paidAt: payDate,
             dateFrom,
             dateTo,
+            clientRequestId: crypto.randomUUID(),
             remark: payRemark.trim() || undefined,
             ...(row.monthly ? {} : { chantierId, tranche: row.tranche }),
           }),

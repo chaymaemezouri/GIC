@@ -2494,6 +2494,7 @@ const en: Dict = {
     "dayStepHint": "Steps of 0.125 days (= 1 hour)",
     "daysStepTitle": "Days (0.125)",
     "debitBalanceHint": "The amount will be automatically debited from the balance.",
+    "legacyCoverageWarning": "Old partial payment without a day range. Check the covered days before any new payment or adjustment.",
     "deleteAttendance": "Delete score",
     "deletePaymentHint": "The amount will be deducted from the related sale/rental totals. Action traced in history.",
     "deleteTaskRecalc": "The deletion recalculates the overall progress of the construction site.",

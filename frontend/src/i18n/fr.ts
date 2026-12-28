@@ -2494,6 +2494,7 @@ const fr: Dict = {
     dayStepHint: 'Pas de 0,125 j (= 1 h)',
     daysStepTitle: 'Jours (0,125)',
     debitBalanceHint: 'Le montant sera débité automatiquement de la balance.',
+    legacyCoverageWarning: 'Paiement ancien partiel sans intervalle de journées. Vérifiez la couverture avant tout nouveau paiement ou régularisation.',
     deleteAttendance: 'Supprimer le pointage',
     deletePaymentHint: "Le montant sera déduit des totaux vente/location liés. Action tracée dans l'historique.",
     deleteTaskRecalc: "La suppression recalcule l'avancement global du chantier.",

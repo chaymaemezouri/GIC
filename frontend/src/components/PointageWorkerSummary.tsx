@@ -312,6 +312,7 @@ export default function PointageWorkerSummary({
           paymentMode: payMode,
           cashAccountId: payAccount,
           paidAt: payDate,
+          clientRequestId: crypto.randomUUID(),
           remark: payRemark.trim() || undefined,
           ...(chantierId ? { chantierId } : {}),
           ...(tranche ? { tranche } : {}),

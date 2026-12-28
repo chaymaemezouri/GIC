@@ -405,6 +405,122 @@ export async function syncWorkforcePayrollMovement(
   return movement;
 }
 
+type CashSql = {
+  $queryRawUnsafe: typeof prisma.$queryRawUnsafe;
+  $executeRawUnsafe: typeof prisma.$executeRawUnsafe;
+};
+
+/** Écrit le mouvement de balance dans la même transaction que le paiement. */
+export async function writePayrollCashMovementTx(
+  db: CashSql,
+  record: {
+    id: string;
+    amountPaid: number;
+    paymentMode?: string | null;
+    paidAt?: Date | null;
+    periodYear: number;
+    periodMonth: number;
+    reference?: string | null;
+    workforce?: { firstName: string; lastName: string } | null;
+  },
+  accountId: string,
+) {
+  if (record.amountPaid <= 0) {
+    await db.$executeRawUnsafe(
+      `DELETE FROM "CashMovement" WHERE "sourceType" = 'main_oeuvre' AND "sourceId" = ?`,
+      record.id,
+    );
+    return;
+  }
+  const existing = await db.$queryRawUnsafe<Array<{ id: string }>>(
+    `SELECT id FROM "CashMovement" WHERE "sourceType" = 'main_oeuvre' AND "sourceId" = ?`,
+    record.id,
+  );
+  if (existing.length > 1) {
+    throw new Error('Plusieurs mouvements de caisse existent pour ce salaire. Validation manuelle requise.');
+  }
+  const name = record.workforce
+    ? `${record.workforce.firstName} ${record.workforce.lastName}`
+    : 'Ouvrier';
+  const period = `${String(record.periodMonth).padStart(2, '0')}/${record.periodYear}`;
+  const designation = `Main-d'œuvre ${name} — ${period}`;
+  const remark = [`GIC_MAIN_OEUVRE:${record.id}`, record.reference || period].filter(Boolean).join(' · ');
+  const paidAt = (record.paidAt || new Date()).toISOString();
+  if (existing.length === 1) {
+    await db.$executeRawUnsafe(
+      `UPDATE "CashMovement"
+       SET "date" = ?, "designation" = ?, "accountId" = ?, "mode" = ?, "debit" = ?, "credit" = 0,
+           "remark" = ?, "isAutomatic" = 1, "sourceType" = 'main_oeuvre', "sourceId" = ?
+       WHERE "id" = ?`,
+      paidAt,
+      designation,
+      accountId,
+      record.paymentMode || null,
+      record.amountPaid,
+      remark,
+      record.id,
+      existing[0].id,
+    );
+    return;
+  }
+  await db.$executeRawUnsafe(
+    `INSERT INTO "CashMovement"
+      ("id", "workspaceId", "date", "designation", "accountId", "mode", "debit", "credit", "remark",
+       "sourceType", "sourceId", "isAutomatic", "createdAt")
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 'main_oeuvre', ?, 1, ?)`,
+    `cm-${record.id}`,
+    getWorkspaceId(),
+    paidAt,
+    designation,
+    accountId,
+    record.paymentMode || null,
+    record.amountPaid,
+    remark,
+    record.id,
+    new Date().toISOString(),
+  );
+}
+
+export async function inspectPayrollCashMovement(recordId: string, expectedDebit: number) {
+  const rows = await prisma.$queryRawUnsafe<Array<{ id: string; debit: number }>>(
+    `SELECT id, debit FROM "CashMovement" WHERE "sourceType" = 'main_oeuvre' AND "sourceId" = ?`,
+    recordId,
+  );
+  return {
+    count: rows.length,
+    debit: rows.reduce((sum, row) => sum + (Number(row.debit) || 0), 0),
+    missing: rows.length === 0,
+    duplicate: rows.length > 1,
+    mismatch: rows.length === 1 && Math.abs(Number(rows[0].debit) - expectedDebit) > 0.01,
+  };
+}
+
+export async function reportPayrollCashGaps() {
+  const rows = await prisma.$queryRawUnsafe<Array<{
+    id: string;
+    amountPaid: number;
+    movements: number;
+    debit: number;
+  }>>(
+    `SELECT r.id, r.amountPaid,
+            (SELECT COUNT(*) FROM "CashMovement" m WHERE m.sourceType = 'main_oeuvre' AND m.sourceId = r.id) AS movements,
+            (SELECT COALESCE(SUM(m.debit), 0) FROM "CashMovement" m WHERE m.sourceType = 'main_oeuvre' AND m.sourceId = r.id) AS debit
+     FROM "WorkforcePayrollRecord" r
+     WHERE r.amountPaid > 0`,
+  );
+  const missing = rows.filter((row) => Number(row.movements) === 0);
+  const duplicates = rows.filter((row) => Number(row.movements) > 1);
+  const mismatch = rows.filter((row) => Number(row.movements) === 1 && Math.abs(Number(row.debit) - Number(row.amountPaid)) > 0.01);
+  if (missing.length || duplicates.length || mismatch.length) {
+    console.error('Caisse paie : écarts détectés', {
+      missing: missing.map((row) => row.id),
+      duplicates: duplicates.map((row) => row.id),
+      mismatch: mismatch.map((row) => row.id),
+    });
+  }
+  return { missing: missing.length, duplicates: duplicates.length, mismatch: mismatch.length };
+}
+
 function advanceSourceId(kind: 'pointage' | 'adjustment', id: string) {
   return kind === 'pointage' ? `avance:${id}` : `avance-adj:${id}`;
 }
