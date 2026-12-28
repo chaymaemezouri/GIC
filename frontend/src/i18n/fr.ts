@@ -2413,6 +2413,7 @@ const fr: Dict = {
     emptyAssignmentFromSite: 'Aucune affectation — affectez depuis la fiche chantier',
     emptyPointageOnPeriod: 'Aucun pointage sur cette période',
     seeSalariesModule: 'Voir module Salaires →',
+    emptyWorkforcePayments: 'Aucun paiement versé.',
     brutFormula: 'Brut = {{days}} j × {{daily}} = {{brut}} · Avances −{{advances}}',
     documentsInternalGenerated: 'Documents internes et générés',
     workAttestation: 'Attestation de travail',

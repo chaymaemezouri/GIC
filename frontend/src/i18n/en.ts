@@ -2413,6 +2413,7 @@ const en: Dict = {
     "emptyAssignmentFromSite": "No assignment — assign from the site file",
     "emptyPointageOnPeriod": "No scores over this period",
     "seeSalariesModule": "See Salaries module →",
+    "emptyWorkforcePayments": "No payment made.",
     "brutFormula": "Gross = {{days}} j × {{daily}} = {{brut}} · Advances −{{advances}}",
     "documentsInternalGenerated": "Internal and generated documents",
     "workAttestation": "Work certificate",

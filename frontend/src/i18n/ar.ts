@@ -2413,6 +2413,7 @@ const ar: Dict = {
     emptyAssignmentFromSite: 'لا تعيين — عيّن من بطاقة الورش',
     emptyPointageOnPeriod: 'لا حضور في هذه الفترة',
     seeSalariesModule: 'عرض وحدة الأجور →',
+    emptyWorkforcePayments: 'لا توجد مدفوعات.',
     brutFormula: 'الإجمالي = {{days}} ي × {{daily}} = {{brut}} · سلف −{{advances}}',
     documentsInternalGenerated: 'مستندات داخلية ومُولّدة',
     workAttestation: 'شهادة عمل',

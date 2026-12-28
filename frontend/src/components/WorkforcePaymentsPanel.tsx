@@ -253,7 +253,7 @@ export default function WorkforcePaymentsPanel({
           <div>
             <h2 className="text-sm font-semibold mb-3">{t('detail.paymentHistory')}</h2>
             {payments.length === 0 ? (
-              <p className="text-[12px] text-gic-muted py-4">{t('msg.noPayments')}</p>
+              <p className="text-[12px] text-gic-muted py-4">{t('msg.emptyWorkforcePayments')}</p>
             ) : (
               <ul className="space-y-2">
                 {payments.map((payment) => (
