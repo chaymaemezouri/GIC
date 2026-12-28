@@ -9,6 +9,17 @@
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <title>GIC — Gestion Immobilière & Chantier</title>
     <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('gic_theme') || 'system';
+          var dark = mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.classList.toggle('dark', dark);
+          document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        } catch (e) {}
+      })();
+    </script>
+    <script>
       window.addEventListener('vite:preloadError', function (event) {
         var key = 'gic_chunk_reload';
         if (sessionStorage.getItem(key)) return;

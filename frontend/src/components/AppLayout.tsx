@@ -1,6 +1,6 @@
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  LogOut, ChevronDown, User, LayoutDashboard, Menu, Languages,
+  LogOut, ChevronDown, User, LayoutDashboard, Menu, Languages, Moon,
 } from 'lucide-react';
 import UserAvatar from './UserAvatar';
 import { useAuth } from '../context/AuthContext';
@@ -24,6 +24,7 @@ import MobileNavDrawer from './MobileNavDrawer';
 import MobileBottomBar from './MobileBottomBar';
 import { useI18n } from '../i18n/I18nContext';
 import GlobalSearch from './GlobalSearch';
+import ThemeToggle from './ThemeToggle';
 
 function NavDirectLink({ item, accent = false }: { item: NavItem; accent?: boolean }) {
   const { t } = useI18n();
@@ -229,6 +230,9 @@ function UserMenu({ onLogout, photoBust }: { onLogout: () => void; photoBust: nu
           <button type="button" className="shell-dropdown-item w-full" onClick={() => { navigate('/parametres?tab=langue'); setOpen(false); }}>
             <Languages size={14} strokeWidth={1.85} /> {t('settings.language')}
           </button>
+          <button type="button" className="shell-dropdown-item w-full" onClick={() => { navigate('/parametres?tab=apparence'); setOpen(false); }}>
+            <Moon size={14} strokeWidth={1.85} /> {t('settings.appearance')}
+          </button>
           <div className="shell-dropdown-sep" />
           <button type="button" className="shell-dropdown-item w-full shell-dropdown-item-danger" onClick={() => { onLogout(); setOpen(false); }}>
             <LogOut size={14} strokeWidth={1.85} /> {t('auth.logout')}
@@ -387,6 +391,7 @@ export default function AppLayout() {
                 </div>
               </div>
               <div className="shell-tools">
+                <ThemeToggle />
                 <NotificationsDropdown />
               </div>
               <div className="shell-header-sep" aria-hidden />

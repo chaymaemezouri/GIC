@@ -3,8 +3,10 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Shield, Key, User as UserIcon, Activity, Bell, Download, Printer, CheckCircle, XCircle,
   SlidersHorizontal, Check, ArrowUp, ArrowDown, Plus, X, Eye, ChevronRight, Settings, Building2,
-  Languages,
+  Languages, Moon,
 } from 'lucide-react';
+import { useTheme } from '../context/ThemeContext';
+import type { ThemeMode } from '../lib/theme';
 import { api, downloadCsv, downloadExcel, uploadForm, type PaginatedResponse } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import MacProfilePhoto from '../components/MacProfilePhoto';
@@ -32,7 +34,7 @@ import { useRowSelection } from '../hooks/useRowSelection';
 import { useI18n } from '../i18n/I18nContext';
 import type { Lang } from '../i18n/types';
 
-type Tab = 'profil' | 'securite' | 'activite' | 'navigation' | 'systeme' | 'liste_banque' | 'langue';
+type Tab = 'profil' | 'securite' | 'activite' | 'navigation' | 'systeme' | 'liste_banque' | 'langue' | 'apparence';
 
 type CompanyForm = {
   companyName: string;
@@ -108,12 +110,13 @@ type ActivityOverrides = Partial<{
 export default function ParametresPage() {
   const { user, refreshUser, patchUser, photoBust } = useAuth();
   const { t, lang, setLang } = useI18n();
+  const { mode, setMode } = useTheme();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const initialTab = (searchParams.get('tab') as Tab) || 'profil';
   const [tab, setTab] = useState<Tab>(
-    ['profil', 'securite', 'activite', 'navigation', 'systeme', 'liste_banque', 'langue'].includes(initialTab)
+    ['profil', 'securite', 'activite', 'navigation', 'systeme', 'liste_banque', 'langue', 'apparence'].includes(initialTab)
       ? initialTab
       : 'profil',
   );
@@ -683,6 +686,7 @@ export default function ParametresPage() {
                 items: [
                   { id: 'profil', label: t('settings.profile'), icon: UserIcon },
                   { id: 'langue', label: t('settings.language'), icon: Languages },
+                  { id: 'apparence', label: t('settings.appearance'), icon: Moon },
                   { id: 'navigation', label: t('settings.navigation'), icon: SlidersHorizontal },
                 ],
               },
@@ -759,6 +763,53 @@ export default function ParametresPage() {
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <p className="text-[22px] font-semibold tracking-tight leading-none mb-2">{opt.flag}</p>
+                      <p className="text-[14px] font-semibold">{opt.title}</p>
+                      <p className="text-[12px] text-gic-muted mt-1">{opt.desc}</p>
+                    </div>
+                    {active && (
+                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-gic-violet text-white shrink-0">
+                        <Check size={14} strokeWidth={2.5} />
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+      {tab === 'apparence' && (
+        <Card>
+          <div className="flex items-center gap-2 mb-2">
+            <Moon size={18} className="text-gic-violet" />
+            <h2 className="text-[15px] font-semibold tracking-tight">{t('settings.appearance')}</h2>
+          </div>
+          <p className="text-[12px] text-gic-muted mb-4">{t('settings.appearanceHint')}</p>
+          <div className="grid sm:grid-cols-3 gap-3">
+            {([
+              { id: 'light' as ThemeMode, title: t('settings.themeLight'), desc: t('settings.themeLightDesc') },
+              { id: 'dark' as ThemeMode, title: t('settings.themeDark'), desc: t('settings.themeDarkDesc') },
+              { id: 'system' as ThemeMode, title: t('settings.themeSystem'), desc: t('settings.themeSystemDesc') },
+            ]).map((opt) => {
+              const active = mode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setMode(opt.id);
+                    setErr('');
+                    setMsg(t('settings.themeSaved'));
+                  }}
+                  className={[
+                    'text-start rounded-xl border p-4 transition-all',
+                    active
+                      ? 'border-gic-violet bg-gic-violet-soft/60 shadow-panel ring-2 ring-gic-violet/25'
+                      : 'border-gic-border bg-white hover:border-gic-violet/40 hover:bg-gic-violet-soft/20',
+                  ].join(' ')}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
                       <p className="text-[14px] font-semibold">{opt.title}</p>
                       <p className="text-[12px] text-gic-muted mt-1">{opt.desc}</p>
                     </div>

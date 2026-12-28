@@ -8,6 +8,7 @@ import { GIC_DEMO_ACCOUNTS } from '../lib/companyBrand';
 import { Btn, Card, Input } from '../components/ui';
 import EccBrandFooter from '../components/EccBrandFooter';
 import { useI18n } from '../i18n/I18nContext';
+import ThemeToggle from '../components/ThemeToggle';
 
 export default function LoginPage() {
   const { user, login, verify2FA, loading } = useAuth();
@@ -112,6 +113,7 @@ export default function LoginPage() {
 
   return (
     <div className="login-page">
+      <ThemeToggle className="login-theme-toggle" />
       <div className="login-page-inner">
         <div className="login-page-brand">
           <div className="login-gic-icon">
