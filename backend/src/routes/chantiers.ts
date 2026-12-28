@@ -1779,11 +1779,12 @@ router.get('/salaries/:workforceId/payments', async (req, res) => {
 
   const dateFrom = String(req.query.dateFrom || '');
   const dateTo = String(req.query.dateTo || '');
-  const range = dateFrom || dateTo ? parseDateRange(dateFrom || undefined, dateTo || undefined) : null;
+  const allPeriods = String(req.query.all || '') === '1';
+  const range = !allPeriods && (dateFrom || dateTo) ? parseDateRange(dateFrom || undefined, dateTo || undefined) : null;
   const records = await prisma.workforcePayrollRecord.findMany({
     where: {
       workforceId,
-      ...(range ? {} : { periodYear, periodMonth }),
+      ...(range || allPeriods ? {} : { periodYear, periodMonth }),
       ...(chantierId ? { OR: [{ chantierId }, { chantierId: '' }] } : {}),
     },
     include: { payments: { orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }] } },
@@ -2604,12 +2605,30 @@ router.get('/salaries/:workforceId', async (req, res) => {
       viewTo: to,
     });
   }
+  let amountPaid = settled ? settled.amountPaid : 0;
+  let remaining = settled ? settled.remaining : 0;
+  let netDue = settled ? settled.netDue : salary.net;
+  if (isMonthlyWorkforce(worker)) {
+    const periodYear = (from || new Date()).getFullYear();
+    const periodMonth = (from || new Date()).getMonth() + 1;
+    const records = await prisma.workforcePayrollRecord.findMany({
+      where: { workforceId, periodYear, periodMonth },
+      include: { payments: { select: { amount: true } } },
+    });
+    amountPaid = roundMoneyAmount(records.reduce((sum, record) => sum + payrollRecordPaid(record), 0));
+    netDue = Math.max(0, roundMoneyAmount(salary.net));
+    remaining = Math.max(0, roundMoneyAmount(netDue - amountPaid));
+  }
+
   res.json({
     worker,
     salary: {
       ...salary,
       ...(settled || {}),
-      net: settled ? settled.netDue : salary.net,
+      net: netDue,
+      netDue,
+      amountPaid,
+      remaining,
       dailySalary: roundSalaryAmount(worker.dailySalary),
       monthlySalary: roundSalaryAmount(worker.monthlySalary),
       salaryPeriod: salary.salaryPeriod,

@@ -4,7 +4,7 @@ import { printStandardTable } from '../lib/standardPrint';
 import { alertCinDuplicate, appAlert } from '../lib/dialog';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Pencil, Trash2, Printer, Clock, Wallet, Mail, Phone, Calendar, MapPin, Hash, FileText, User, BadgeCheck, Info as InfoIcon, History, MessageCircle, Truck } from 'lucide-react';
+import { Pencil, Trash2, Printer, Clock, Wallet, Mail, Phone, Calendar, MapPin, Hash, FileText, User, BadgeCheck, Info as InfoIcon, History, MessageCircle, Truck, Banknote } from 'lucide-react';
 import { api, formatDate, formatDateTime, formatMad, openPrintUrl, uploadForm } from '../lib/api';
 import { PrintHistory, isPrintLog } from '../components/PrintHistory';
 import { Btn, Card, KpiCard, MacActionBtn, MacDateInput, Modal, StatusPill, TableWrap, Td, Th, PageBackLink } from '../components/ui';
@@ -17,6 +17,7 @@ import { uploadEntityPhoto } from '../components/FormPhotoField';
 import MacProfilePhoto from '../components/MacProfilePhoto';
 import ConversationsPanel from '../components/ConversationsPanel';
 import DriverVehiclePanel from '../components/DriverVehiclePanel';
+import WorkforcePaymentsPanel from '../components/WorkforcePaymentsPanel';
 import {
   CHAUFFEUR_CATEGORY,
   workforceListPath,
@@ -24,7 +25,7 @@ import {
   type WorkforceScope,
 } from '../lib/workforceScope';
 
-type Tab = 'infos' | 'vehicules' | 'pointages' | 'salaire' | 'documents' | 'echanges' | 'historique';
+type Tab = 'infos' | 'vehicules' | 'pointages' | 'salaire' | 'paiements' | 'documents' | 'echanges' | 'historique';
 
 type WorkforceDocBundle = {
   uploaded: Array<{ id: string; name: string; category?: string | null; path: string; createdAt: string }>;
@@ -61,6 +62,8 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
   });
   const [pointageTo, setPointageTo] = useState(new Date().toISOString().slice(0, 10));
   const [pointageLoading, setPointageLoading] = useState(false);
+  const [paymentCount, setPaymentCount] = useState(0);
+  const [paymentsPrint, setPaymentsPrint] = useState<Array<{ amount: number; paidAt?: string | null; paymentMode?: string | null; remark?: string | null }>>([]);
   const [docPeriodFrom, setDocPeriodFrom] = useState(defaultPeriodFrom);
   const [docPeriodTo, setDocPeriodTo] = useState(new Date().toISOString().slice(0, 10));
   const [tab, setTab] = useState<Tab>('infos');
@@ -110,9 +113,24 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
     api(`/chantiers/pointage/salary-summary?workforceId=${id}`).then(setSalary).catch(() => setSalary(null));
   }
 
+  function loadPayments() {
+    if (!id) return;
+    api<{ items: Array<{ amount: number; paidAt?: string | null; paymentMode?: string | null; remark?: string | null }> }>(`/chantiers/salaries/${id}/payments?all=1`)
+      .then((res) => {
+        const items = res.items || [];
+        setPaymentsPrint(items);
+        setPaymentCount(items.length);
+      })
+      .catch(() => {
+        setPaymentsPrint([]);
+        setPaymentCount(0);
+      });
+  }
+
   useEffect(() => {
     load();
     loadDocuments();
+    loadPayments();
   }, [id]);
 
   useEffect(() => {
@@ -209,6 +227,7 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
     loadHistory();
     loadSalary();
     loadDocuments();
+    loadPayments();
     setPrintOpen(true);
   }
 
@@ -391,6 +410,7 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
                     : []),
                   { id: 'pointages', label: t('tabs.attendances'), icon: Clock, badge: pointageCount },
                   { id: 'salaire', label: t('tabs.salary'), icon: Wallet },
+                  { id: 'paiements', label: t('tabs.payments'), icon: Banknote, badge: paymentCount },
                 ],
               },
               {
@@ -536,10 +556,21 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
                 </div>
               </>
             )}
-            <Link to="/salaires" className="inline-block mt-3 text-[11px] text-gic-violet hover:underline">
-              {t('msg.seeSalariesModule')}
-            </Link>
+            <div className="flex flex-wrap items-center gap-3 mt-3">
+              <Btn variant="secondary" icon={Banknote} onClick={() => setTab('paiements')}>{t('tabs.payments')}</Btn>
+              <Link to="/salaires" className="inline-block text-[11px] text-gic-violet hover:underline">
+                {t('msg.seeSalariesModule')}
+              </Link>
+            </div>
           </div>
+        )}
+
+        {tab === 'paiements' && id && (
+          <WorkforcePaymentsPanel
+            workforceId={id}
+            workerName={`${worker.firstName} ${worker.lastName}`}
+            onCount={setPaymentCount}
+          />
         )}
 
         {tab === 'historique' && (
@@ -740,6 +771,21 @@ export default function WorkforceDetailPage({ mode = 'main_oeuvre' }: { mode?: W
           [t('columns.advances'), salary ? formatMad(salary.advances) : ''],
           [t('columns.netDue'), salary ? formatMad(salary.net) : ''],
         ]),
+      },
+      {
+        id: 'paiements',
+        label: t('tabs.payments'),
+        hint: lines(paymentsPrint.length),
+        html: printTable(
+          [t('columns.date'), t('columns.amount'), t('fields.mode'), t('fields.remark')],
+          paymentsPrint.map((payment) => [
+            payment.paidAt ? formatDate(payment.paidAt) : '—',
+            formatMad(payment.amount),
+            payment.paymentMode || '—',
+            payment.remark || '—',
+          ]),
+          empty,
+        ),
       },
       {
         id: 'documents',

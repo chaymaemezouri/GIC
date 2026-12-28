@@ -210,7 +210,9 @@ export function grantsAllowApi(grants: AccessGrants, method: string, path: strin
     ? mergedActions(grants, ['/balance', '/caisse'])
     : section === '/main-oeuvre'
       ? mergedActions(grants, ['/main-oeuvre', '/chauffeurs'])
-      : actionsOf(grants, section);
+      : section === '/salaires'
+        ? mergedActions(grants, ['/salaires', '/main-oeuvre', '/chauffeurs'])
+        : actionsOf(grants, section);
   if (read) return hasAction(actions, 'read') || canReadSection(grants, section);
   if (section === '/achats' && isPurchaseStepRequest(method, path)) {
     const steps = grantedPurchaseSteps(grants);
