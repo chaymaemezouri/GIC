@@ -254,6 +254,11 @@ export default function WorkforcePaymentsPanel({
       advance,
     })),
   ].sort((a, b) => b.date.localeCompare(a.date));
+  const sumAmounts = (rows: Array<{ amount: number }>) =>
+    Math.round(rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0) * 100) / 100;
+  const paymentsTotal = sumAmounts(payments);
+  const advancesTotal = sumAmounts(advances);
+  const historyTotal = Math.round((paymentsTotal + advancesTotal) * 100) / 100;
 
   return (
     <div className="mt-1 space-y-4">
@@ -286,6 +291,16 @@ export default function WorkforcePaymentsPanel({
             {history.length === 0 ? (
               <p className="text-[12px] text-gic-muted py-4">{t('msg.emptyWorkforcePayments')}</p>
             ) : (
+              <>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gic-border bg-black/[0.03] px-3 py-2">
+                {advances.length > 0 && (
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-gic-muted">
+                    <span>{t('tabs.payments')} : <span className="font-medium text-gic-ink">{formatMad(paymentsTotal)}</span></span>
+                    <span>{t('columns.advances')} : <span className="font-medium text-gic-coral">{formatMad(advancesTotal)}</span></span>
+                  </div>
+                )}
+                <p className="text-[13px] font-semibold text-gic-ink">{t('columns.total')} : {formatMad(historyTotal)}</p>
+              </div>
               <ul className="space-y-2">
                 {history.map((row) => (
                   <li key={row.key} className="flex items-center justify-between gap-2 rounded-lg border border-gic-border px-3 py-2">
@@ -319,6 +334,7 @@ export default function WorkforcePaymentsPanel({
                   </li>
                 ))}
               </ul>
+              </>
             )}
           </div>
         </>

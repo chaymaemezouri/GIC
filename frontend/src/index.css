@@ -63,6 +63,19 @@ html.dark .mac-table tbody td,
 html.dark .mac-table tfoot td { border-bottom-color: rgba(255, 255, 255, 0.08); }
 html.dark .mac-select-menu,
 html.dark .shell-dropdown { border-color: rgba(255, 255, 255, 0.1); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35); }
+html.dark .mac-date-picker,
+html.dark .mac-filter-menu {
+  background: var(--gic-menu);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+html.dark .mac-select-search { background: var(--gic-surface); }
+html.dark .mac-date-picker-nav:hover,
+html.dark .pointage-mini-title:hover { background: rgba(255, 255, 255, 0.08); }
+html.dark .mac-date-picker-footer { border-top-color: rgba(255, 255, 255, 0.1); }
+html.dark .mac-filter-menu-sep { background: rgba(255, 255, 255, 0.1); }
+html.dark .mac-date-picker-clear { color: var(--color-gic-violet); }
+html.dark .mac-date-picker-clear:hover { background: rgba(10, 132, 255, 0.16); }
 html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
 html.dark select,
 html.dark textarea {
